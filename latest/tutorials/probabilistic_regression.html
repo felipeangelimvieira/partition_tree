@@ -2,13 +2,16 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.8.25">
+<meta name="generator" content="quarto-1.9.37">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>Probabilistic regression · skpro – Partition Tree</title>
+<title>Tutorial: Probabilistic Regression – Partition Tree</title>
 <style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
 code{white-space: pre-wrap;}
 span.smallcaps{font-variant: small-caps;}
 div.columns{display: flex; gap: min(4vw, 1.5em);}
@@ -67,15 +70,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <meta name="quarto:offset" content="../">
 <script src="../site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
-<script src="../site_libs/quarto-html/axe/axe-check.js" type="module"></script>
 <script src="../site_libs/quarto-html/popper.min.js"></script>
 <script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="../site_libs/quarto-html/anchor.min.js"></script>
 <link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="../site_libs/quarto-html/quarto-syntax-highlighting-7b89279ff1a6dce999919e0e67d4d9ec.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-acf12a64177840b8d86f2d4f01b2e9fb.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-a8976c3e89df70b272bdfba3d2fda974.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-fc7876cc03e732b58c10ef6871c115d6.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -118,8 +120,6 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
-    <a href="../index.html" class="navbar-brand navbar-brand-logo">
-    </a>
     <a class="navbar-brand" href="../index.html">
     <span class="navbar-title">Partition Tree</span>
     </a>
@@ -131,86 +131,52 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link" href="../start.html"> 
-<span class="menu-text">Get started</span></a>
-  </li>  
-  <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-use-cases" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Use cases</span>
-    </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-use-cases">    
-        <li>
-    <a class="dropdown-item" href="../tutorials/classification.html">
- <span class="dropdown-text">Classification · sklearn</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="../tutorials/regression.html">
- <span class="dropdown-text">Regression · sklearn</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="../tutorials/probabilistic_regression.html">
- <span class="dropdown-text">Probabilistic regression · skpro</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="../tutorials/treatment.html">
- <span class="dropdown-text">Sample weighting · skcausal</span></a>
-  </li>  
-    </ul>
-  </li>
-  <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-practical-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Practical guides</span>
-    </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-practical-guides">    
-        <li>
-    <a class="dropdown-item" href="../data.html">
- <span class="dropdown-text">Use your own data</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="../marginal.html">
- <span class="dropdown-text">Predict with a subset of features</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="../persistence.html">
- <span class="dropdown-text">Save and load models</span></a>
-  </li>  
-    </ul>
-  </li>
-  <li class="nav-item">
-    <a class="nav-link" href="../estimators.html"> 
-<span class="menu-text">Estimator Guide</span></a>
+    <a class="nav-link" href="../index.html"> 
+<span class="menu-text">Get Started</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="../theory.html"> 
-<span class="menu-text">How it works</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="../api.html"> 
-<span class="menu-text">API reference</span></a>
+<span class="menu-text">Theory</span></a>
   </li>  
   <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-citation" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Citation</span>
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-tutorials" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Tutorials</span>
     </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-citation">    
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-tutorials">    
         <li>
-    <a class="dropdown-item" href="../citation.html#partition-tree-and-forest">
- <span class="dropdown-text">Partition Tree and Forest</span></a>
+    <a class="dropdown-item" href="../tutorials/sklearn.html">
+ <span class="dropdown-text">sklearn Interface</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../citation.html#balancing-weights">
- <span class="dropdown-text">Balancing weights</span></a>
+    <a class="dropdown-item" href="../tutorials/classification.html">
+ <span class="dropdown-text">Classification</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../citation.html#python-package">
- <span class="dropdown-text">Python package</span></a>
+    <a class="dropdown-item" href="../tutorials/regression.html">
+ <span class="dropdown-text">Regression</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../tutorials/probabilistic_regression.html">
+ <span class="dropdown-text">Probabilistic Regression</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../tutorials/skpro.html">
+ <span class="dropdown-text">skpro Interface</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../tutorials/quantized_target_skpro.html">
+ <span class="dropdown-text">Quantized Targets</span></a>
   </li>  
     </ul>
   </li>
+  <li class="nav-item">
+    <a class="nav-link" href="../api.html"> 
+<span class="menu-text">API Reference</span></a>
+  </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
   <li class="nav-item compact">
-    <a class="nav-link" href="https://github.com/felipeangelimvieira/partition_tree"> <i class="bi bi-github" role="img" aria-label="GitHub repository">
+    <a class="nav-link" href="https://github.com/felipeangelimvieira/partition_tree"> <i class="bi bi-github" role="img">
 </i> 
 <span class="menu-text"></span></a>
   </li>  
@@ -230,10 +196,25 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#read-the-forecast-for-one-shipment" id="toc-read-the-forecast-for-one-shipment" class="nav-link active" data-scroll-target="#read-the-forecast-for-one-shipment">Read the forecast for one shipment</a></li>
-  <li><a href="#compare-three-predictive-distributions" id="toc-compare-three-predictive-distributions" class="nav-link" data-scroll-target="#compare-three-predictive-distributions">Compare three predictive distributions</a></li>
-  <li><a href="#rounded-outcomes" id="toc-rounded-outcomes" class="nav-link" data-scroll-target="#rounded-outcomes">Work with rounded outcomes</a></li>
-  <li><a href="#validate-intervals-and-the-full-distribution" id="toc-validate-intervals-and-the-full-distribution" class="nav-link" data-scroll-target="#validate-intervals-and-the-full-distribution">Validate intervals and the full distribution</a></li>
+  <li><a href="#setup" id="toc-setup" class="nav-link active" data-scroll-target="#setup">Setup</a></li>
+  <li><a href="#baseline-decision-tree-cart" id="toc-baseline-decision-tree-cart" class="nav-link" data-scroll-target="#baseline-decision-tree-cart">1. Baseline — Decision Tree (CART)</a></li>
+  <li><a href="#single-partition-tree" id="toc-single-partition-tree" class="nav-link" data-scroll-target="#single-partition-tree">2. Single Partition Tree</a>
+  <ul class="collapse">
+  <li><a href="#fit-and-point-prediction" id="toc-fit-and-point-prediction" class="nav-link" data-scroll-target="#fit-and-point-prediction">Fit and point prediction</a></li>
+  <li><a href="#comparison-with-cart" id="toc-comparison-with-cart" class="nav-link" data-scroll-target="#comparison-with-cart">Comparison with CART</a></li>
+  <li><a href="#probabilistic-prediction" id="toc-probabilistic-prediction" class="nav-link" data-scroll-target="#probabilistic-prediction">Probabilistic prediction</a></li>
+  </ul></li>
+  <li><a href="#the-intervaldistribution-api" id="toc-the-intervaldistribution-api" class="nav-link" data-scroll-target="#the-intervaldistribution-api">3. The <code>IntervalDistribution</code> API</a></li>
+  <li><a href="#prediction-intervals" id="toc-prediction-intervals" class="nav-link" data-scroll-target="#prediction-intervals">4. Prediction Intervals</a></li>
+  <li><a href="#visualizing-the-predictive-pdf" id="toc-visualizing-the-predictive-pdf" class="nav-link" data-scroll-target="#visualizing-the-predictive-pdf">5. Visualizing the Predictive PDF</a></li>
+  <li><a href="#partition-forest-better-calibrated-distributions" id="toc-partition-forest-better-calibrated-distributions" class="nav-link" data-scroll-target="#partition-forest-better-calibrated-distributions">6. Partition Forest — Better Calibrated Distributions</a></li>
+  <li><a href="#random-forest-comparison" id="toc-random-forest-comparison" class="nav-link" data-scroll-target="#random-forest-comparison">7. Random Forest comparison</a>
+  <ul class="collapse">
+  <li><a href="#point-metrics-comparison" id="toc-point-metrics-comparison" class="nav-link" data-scroll-target="#point-metrics-comparison">Point metrics comparison</a></li>
+  <li><a href="#coverage-comparison" id="toc-coverage-comparison" class="nav-link" data-scroll-target="#coverage-comparison">Coverage comparison</a></li>
+  <li><a href="#output_distribution-option" id="toc-output_distribution-option" class="nav-link" data-scroll-target="#output_distribution-option"><code>output_distribution</code> option</a></li>
+  </ul></li>
+  <li><a href="#feature-importances" id="toc-feature-importances" class="nav-link" data-scroll-target="#feature-importances">8. Feature Importances</a></li>
   </ul>
 <div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/tutorials/probabilistic_regression.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></nav>
     </div>
@@ -242,8 +223,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
-<h1 class="title">Probabilistic regression · skpro</h1>
-<p class="subtitle lead">Predict distributions, intervals, and event probabilities with the skpro interface.</p>
+<h1 class="title">Tutorial: Probabilistic Regression</h1>
+<p class="subtitle lead">Full predictive distributions with the skpro interface</p>
 </div>
 
 
@@ -260,204 +241,103 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>How likely is each shipment to miss a <strong>35-minute deadline</strong>? Use <code>partition_tree.skpro</code> to fit conditional distributions, select a shipment by ID, and query its arrival time. Install <code>partition-tree[skpro]</code> to follow along.</p>
-<div id="cf3337ee" class="cell" data-execution_count="1">
-<details class="code-fold">
-<summary>Simulate training and held-out shipments</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">numpy</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">np</span></span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">skpro</span></span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="pt-n">rng</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-n">random</span><span class="pt-o">.</span><span class="pt-nf">default_rng</span><span class="pt-p">(</span><span class="pt-mi">1607</span><span class="pt-p">)</span></span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<p>The <code>partition_tree.skpro</code> module exposes the same Partition Tree algorithm through the <a href="https://github.com/sktime/skpro">skpro</a> <code>BaseProbaRegressor</code> interface. Instead of a scalar prediction, <code>predict_proba</code> returns an <strong><code>IntervalDistribution</code></strong> — a piecewise-constant density that you can query for PDF values, CDFs, quantiles, prediction intervals, and random samples.</p>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Just want point predictions?
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>See the <a href="../tutorials/regression.html">Regression</a> tutorial, which uses the lighter-weight <code>partition_tree.sklearn</code> interface and returns plain NumPy arrays.</p>
+</div>
+</div>
+<section id="setup" class="level2">
+<h2 class="anchored" data-anchor-id="setup">Setup</h2>
+<div id="4fb2ac56" class="cell" data-execution_count="1">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> pandas <span class="im">as</span> pd</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.datasets <span class="im">import</span> fetch_california_housing</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.model_selection <span class="im">import</span> train_test_split</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>housing <span class="op">=</span> fetch_california_housing(as_frame<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>X <span class="op">=</span> housing.data</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>y <span class="op">=</span> housing.target.rename(<span class="st">"MedHouseVal"</span>)</span>
 <span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="pt-k">def</span><span class="pt-w"> </span><span class="pt-nf">shipments</span><span class="pt-p">(</span><span class="pt-n">n</span><span class="pt-p">,</span> <span class="pt-n">prefix</span><span class="pt-p">):</span></span>
-<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">route_km</span> <span class="pt-o">=</span> <span class="pt-n">rng</span><span class="pt-o">.</span><span class="pt-nf">uniform</span><span class="pt-p">(</span><span class="pt-mi">2</span><span class="pt-p">,</span> <span class="pt-mi">18</span><span class="pt-p">,</span> <span class="pt-n">n</span><span class="pt-p">)</span></span>
-<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">rain</span> <span class="pt-o">=</span> <span class="pt-n">rng</span><span class="pt-o">.</span><span class="pt-nf">integers</span><span class="pt-p">(</span><span class="pt-mi">0</span><span class="pt-p">,</span> <span class="pt-mi">2</span><span class="pt-p">,</span> <span class="pt-n">n</span><span class="pt-p">)</span></span>
-<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">minutes</span> <span class="pt-o">=</span> <span class="pt-mi">14</span> <span class="pt-o">+</span> <span class="pt-mf">1.5</span> <span class="pt-o">*</span> <span class="pt-n">route_km</span> <span class="pt-o">+</span> <span class="pt-p">(</span><span class="pt-mi">3</span> <span class="pt-o">+</span> <span class="pt-mi">4</span> <span class="pt-o">*</span> <span class="pt-n">rain</span><span class="pt-p">)</span> <span class="pt-o">*</span> <span class="pt-n">rng</span><span class="pt-o">.</span><span class="pt-nf">uniform</span><span class="pt-p">(</span><span class="pt-o">-</span><span class="pt-mi">1</span><span class="pt-p">,</span> <span class="pt-mi">1</span><span class="pt-p">,</span> <span class="pt-n">n</span><span class="pt-p">)</span></span>
-<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">index</span> <span class="pt-o">=</span> <span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">Index</span><span class="pt-p">([</span><span class="pt-sa">f</span><span class="pt-s2">&quot;</span><span class="pt-si">{</span><span class="pt-n">prefix</span><span class="pt-si">}</span><span class="pt-s2">-</span><span class="pt-si">{</span><span class="pt-n">i</span><span class="pt-si">}</span><span class="pt-s2">&quot;</span> <span class="pt-k">for</span> <span class="pt-n">i</span> <span class="pt-ow">in</span> <span class="pt-nb">range</span><span class="pt-p">(</span><span class="pt-n">n</span><span class="pt-p">)],</span> <span class="pt-n">name</span><span class="pt-o">=</span><span class="pt-s2">&quot;shipment&quot;</span><span class="pt-p">)</span></span>
-<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">X</span> <span class="pt-o">=</span> <span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">({</span><span class="pt-s2">&quot;route_km&quot;</span><span class="pt-p">:</span> <span class="pt-n">route_km</span><span class="pt-p">,</span> <span class="pt-s2">&quot;rain&quot;</span><span class="pt-p">:</span> <span class="pt-n">rain</span><span class="pt-p">},</span> <span class="pt-n">index</span><span class="pt-o">=</span><span class="pt-n">index</span><span class="pt-p">)</span></span>
-<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">y</span> <span class="pt-o">=</span> <span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">({</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">:</span> <span class="pt-n">minutes</span><span class="pt-p">},</span> <span class="pt-n">index</span><span class="pt-o">=</span><span class="pt-n">index</span><span class="pt-p">)</span></span>
-<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-k">return</span> <span class="pt-n">X</span><span class="pt-p">,</span> <span class="pt-n">y</span></span>
-<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span> <span class="pt-o">=</span> <span class="pt-nf">shipments</span><span class="pt-p">(</span><span class="pt-mi">1600</span><span class="pt-p">,</span> <span class="pt-s2">&quot;train&quot;</span><span class="pt-p">)</span></span>
-<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a><span class="pt-n">X_test</span><span class="pt-p">,</span> <span class="pt-n">y_test</span> <span class="pt-o">=</span> <span class="pt-nf">shipments</span><span class="pt-p">(</span><span class="pt-mi">400</span><span class="pt-p">,</span> <span class="pt-s2">&quot;test&quot;</span><span class="pt-p">)</span></span>
-<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a><span class="pt-n">shipment_id</span> <span class="pt-o">=</span> <span class="pt-s2">&quot;test-7&quot;</span></span>
-<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a><span class="pt-n">deadline</span> <span class="pt-o">=</span> <span class="pt-mi">35</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-</details>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>X_train, X_test, y_train, y_test <span class="op">=</span> train_test_split(</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    X, y, test_size<span class="op">=</span><span class="fl">0.2</span>, random_state<span class="op">=</span><span class="dv">42</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<section id="read-the-forecast-for-one-shipment" class="level2">
-<h2 class="anchored" data-anchor-id="read-the-forecast-for-one-shipment">Read the forecast for one shipment</h2>
-<p>Each row of <code>X_train</code> describes a route, and the matching row in <code>y_train</code> gives its delivery time in minutes. <code>predict_proba</code> returns a distribution for every supplied row. Select one with its shipment ID.</p>
-<div id="375cca3c" class="cell" data-execution_count="2">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">tree</span> <span class="pt-o">=</span> <span class="pt-n">skpro</span><span class="pt-o">.</span><span class="pt-nf">PartitionTreeRegressor</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">1607</span><span class="pt-p">)</span></span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">tree</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="pt-n">test_law</span> <span class="pt-o">=</span> <span class="pt-n">tree</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">)</span></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="pt-n">one</span> <span class="pt-o">=</span> <span class="pt-n">test_law</span><span class="pt-o">.</span><span class="pt-n">loc</span><span class="pt-p">[[</span><span class="pt-n">shipment_id</span><span class="pt-p">]]</span></span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="pt-n">density_at_deadline</span> <span class="pt-o">=</span> <span class="pt-n">one</span><span class="pt-o">.</span><span class="pt-nf">pdf</span><span class="pt-p">(</span><span class="pt-n">deadline</span><span class="pt-p">)</span></span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="pt-n">arrival_probability</span> <span class="pt-o">=</span> <span class="pt-n">one</span><span class="pt-o">.</span><span class="pt-nf">cdf</span><span class="pt-p">(</span><span class="pt-n">deadline</span><span class="pt-p">)</span></span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="pt-n">late_probability</span> <span class="pt-o">=</span> <span class="pt-mi">1</span> <span class="pt-o">-</span> <span class="pt-n">arrival_probability</span></span>
+<hr>
+</section>
+<section id="baseline-decision-tree-cart" class="level2">
+<h2 class="anchored" data-anchor-id="baseline-decision-tree-cart">1. Baseline — Decision Tree (CART)</h2>
+<p>CART produces only point predictions, so we use MAE and R² as the comparison baseline.</p>
+<div id="80a3c223" class="cell" data-execution_count="2">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.tree <span class="im">import</span> DecisionTreeRegressor</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.metrics <span class="im">import</span> root_mean_squared_error, r2_score</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>cart <span class="op">=</span> DecisionTreeRegressor(random_state<span class="op">=</span><span class="dv">42</span>)</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>cart.fit(X_train, y_train)</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>y_pred_cart <span class="op">=</span> cart.predict(X_test)</span>
 <span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">(</span></span>
-<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">{</span></span>
-<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;density per minute&quot;</span><span class="pt-p">:</span> <span class="pt-n">density_at_deadline</span><span class="pt-p">[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">],</span></span>
-<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;P(arrival by 35 min)&quot;</span><span class="pt-p">:</span> <span class="pt-n">arrival_probability</span><span class="pt-p">[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">],</span></span>
-<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;P(arrival after 35 min)&quot;</span><span class="pt-p">:</span> <span class="pt-n">late_probability</span><span class="pt-p">[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">],</span></span>
-<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">}</span></span>
-<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="cell-output cell-output-display" data-execution_count="2">
-<div>
-
-
-<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
-<thead>
-<tr class="header">
-<th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th">density per minute</th>
-<th data-quarto-table-cell-role="th">P(arrival by 35 min)</th>
-<th data-quarto-table-cell-role="th">P(arrival after 35 min)</th>
-</tr>
-<tr class="even">
-<th data-quarto-table-cell-role="th">shipment</th>
-<th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th"></th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<th data-quarto-table-cell-role="th">test-7</th>
-<td>0.11507</td>
-<td>0.443792</td>
-<td>0.556208</td>
-</tr>
-</tbody>
-</table>
-
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"=== DecisionTreeRegressor (CART) ==="</span>)</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"RMSE : </span><span class="sc">{</span>root_mean_squared_error(y_test, y_pred_cart)<span class="sc">:.4f}</span><span class="ss">"</span>)</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"R²  : </span><span class="sc">{</span>r2_score(y_test, y_pred_cart)<span class="sc">:.4f}</span><span class="ss">"</span>)</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"(no probabilistic output available)"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>=== DecisionTreeRegressor (CART) ===
+RMSE : 0.7037
+R²  : 0.6221
+(no probabilistic output available)</code></pre>
 </div>
 </div>
-</div>
-<p>At the deadline, <code>one.pdf(35)</code> is a density in inverse minutes. The probability that a delivery takes more than 35 minutes is the area beyond that point, computed by <code>1 - one.cdf(35)</code>.</p>
+<hr>
 </section>
-<section id="compare-three-predictive-distributions" class="level2">
-<h2 class="anchored" data-anchor-id="compare-three-predictive-distributions">Compare three predictive distributions</h2>
-<p>Start with <strong>test-7</strong>, a 14.6 km trip in the rain. Its observed time was 33.9 minutes. Each panel shows the full density for this shipment after fitting on the same 1,600 training examples. Compare the rust tail with the <code>1 - one.cdf(35)</code> query above: that area is the chance of missing the deadline.</p>
-<div id="9c14a45a" class="cell" data-execution_count="3">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forest</span> <span class="pt-o">=</span> <span class="pt-n">skpro</span><span class="pt-o">.</span><span class="pt-nf">PartitionForestRegressor</span><span class="pt-p">(</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">1607</span><span class="pt-p">,</span></span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
-<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="pt-n">flow</span> <span class="pt-o">=</span> <span class="pt-n">skpro</span><span class="pt-o">.</span><span class="pt-nf">FlowPartitionTreeRegressor</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">1607</span><span class="pt-p">)</span></span>
-<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forest</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span>
-<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="pt-n">flow</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span>
-<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="pt-n">shipment</span> <span class="pt-o">=</span> <span class="pt-n">X_test</span><span class="pt-o">.</span><span class="pt-n">loc</span><span class="pt-p">[[</span><span class="pt-n">shipment_id</span><span class="pt-p">]]</span></span>
-<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a><span class="pt-n">continuous_laws</span> <span class="pt-o">=</span> <span class="pt-p">{</span></span>
-<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-s2">&quot;Partition tree&quot;</span><span class="pt-p">:</span> <span class="pt-n">one</span><span class="pt-p">,</span></span>
-<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-s2">&quot;Partition forest&quot;</span><span class="pt-p">:</span> <span class="pt-n">forest</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">shipment</span><span class="pt-p">),</span></span>
-<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-s2">&quot;Flow&quot;</span><span class="pt-p">:</span> <span class="pt-n">flow</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">shipment</span><span class="pt-p">),</span></span>
-<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a><span class="pt-p">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-</div>
-<div id="6c58c565" class="cell" data-execution_count="4">
-<details class="code-fold">
-<summary>Draw the exact PDF between each pair of fitted boundaries</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">matplotlib.pyplot</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">plt</span></span>
+<section id="single-partition-tree" class="level2">
+<h2 class="anchored" data-anchor-id="single-partition-tree">2. Single Partition Tree</h2>
+<section id="fit-and-point-prediction" class="level3">
+<h3 class="anchored" data-anchor-id="fit-and-point-prediction">Fit and point prediction</h3>
+<div id="b0a958d9" class="cell" data-execution_count="3">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> partition_tree.skpro <span class="im">import</span> PartitionTreeRegressor</span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">teal</span><span class="pt-p">,</span> <span class="pt-n">rust</span><span class="pt-p">,</span> <span class="pt-n">paper</span> <span class="pt-o">=</span> <span class="pt-s2">&quot;#006d68&quot;</span><span class="pt-p">,</span> <span class="pt-s2">&quot;#b74d26&quot;</span><span class="pt-p">,</span> <span class="pt-s2">&quot;#fbfaf6&quot;</span></span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-n">rcParams</span><span class="pt-o">.</span><span class="pt-nf">update</span><span class="pt-p">(</span></span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">{</span></span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;axes.spines.top&quot;</span><span class="pt-p">:</span> <span class="pt-kc">False</span><span class="pt-p">,</span></span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;axes.spines.right&quot;</span><span class="pt-p">:</span> <span class="pt-kc">False</span><span class="pt-p">,</span></span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;figure.facecolor&quot;</span><span class="pt-p">:</span> <span class="pt-n">paper</span><span class="pt-p">,</span></span>
-<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;axes.facecolor&quot;</span><span class="pt-p">:</span> <span class="pt-n">paper</span><span class="pt-p">,</span></span>
-<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;font.size&quot;</span><span class="pt-p">:</span> <span class="pt-mi">11</span><span class="pt-p">,</span></span>
-<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">}</span></span>
-<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
-<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a><span class="pt-n">actual</span> <span class="pt-o">=</span> <span class="pt-n">y_test</span><span class="pt-o">.</span><span class="pt-n">loc</span><span class="pt-p">[</span><span class="pt-n">shipment_id</span><span class="pt-p">,</span> <span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">]</span></span>
-<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a><span class="pt-n">route</span> <span class="pt-o">=</span> <span class="pt-n">shipment</span><span class="pt-o">.</span><span class="pt-n">loc</span><span class="pt-p">[</span><span class="pt-n">shipment_id</span><span class="pt-p">]</span></span>
-<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a><span class="pt-n">center</span> <span class="pt-o">=</span> <span class="pt-mi">14</span> <span class="pt-o">+</span> <span class="pt-mf">1.5</span> <span class="pt-o">*</span> <span class="pt-n">route</span><span class="pt-o">.</span><span class="pt-n">route_km</span></span>
-<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a><span class="pt-n">radius</span> <span class="pt-o">=</span> <span class="pt-mi">3</span> <span class="pt-o">+</span> <span class="pt-mi">4</span> <span class="pt-o">*</span> <span class="pt-n">route</span><span class="pt-o">.</span><span class="pt-n">rain</span></span>
-<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a><span class="pt-n">true_edges</span> <span class="pt-o">=</span> <span class="pt-p">[</span><span class="pt-n">center</span> <span class="pt-o">-</span> <span class="pt-n">radius</span><span class="pt-p">,</span> <span class="pt-n">center</span> <span class="pt-o">+</span> <span class="pt-n">radius</span><span class="pt-p">]</span></span>
-<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a><span class="pt-n">true_height</span> <span class="pt-o">=</span> <span class="pt-mi">1</span> <span class="pt-o">/</span> <span class="pt-p">(</span><span class="pt-mi">2</span> <span class="pt-o">*</span> <span class="pt-n">radius</span><span class="pt-p">)</span></span>
-<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a><span class="pt-n">fig</span><span class="pt-p">,</span> <span class="pt-n">axes</span> <span class="pt-o">=</span> <span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-nf">subplots</span><span class="pt-p">(</span></span>
-<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-nb">len</span><span class="pt-p">(</span><span class="pt-n">continuous_laws</span><span class="pt-p">),</span></span>
-<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-mi">1</span><span class="pt-p">,</span></span>
-<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">sharex</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">sharey</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">figsize</span><span class="pt-o">=</span><span class="pt-p">(</span><span class="pt-mi">8</span><span class="pt-p">,</span> <span class="pt-mf">8.6</span><span class="pt-p">),</span></span>
-<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">layout</span><span class="pt-o">=</span><span class="pt-s2">&quot;constrained&quot;</span><span class="pt-p">,</span></span>
-<span id="cb4-27"><a href="#cb4-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
-<span id="cb4-28"><a href="#cb4-28" aria-hidden="true" tabindex="-1"></a><span class="pt-k">for</span> <span class="pt-n">ax</span><span class="pt-p">,</span> <span class="pt-p">(</span><span class="pt-n">name</span><span class="pt-p">,</span> <span class="pt-n">row_law</span><span class="pt-p">)</span> <span class="pt-ow">in</span> <span class="pt-nb">zip</span><span class="pt-p">(</span><span class="pt-n">axes</span><span class="pt-p">,</span> <span class="pt-n">continuous_laws</span><span class="pt-o">.</span><span class="pt-nf">items</span><span class="pt-p">()):</span></span>
-<span id="cb4-29"><a href="#cb4-29" aria-hidden="true" tabindex="-1"></a>    <span class="pt-k">assert</span> <span class="pt-n">row_law</span><span class="pt-o">.</span><span class="pt-nf">get_tag</span><span class="pt-p">(</span><span class="pt-s2">&quot;distr:measuretype&quot;</span><span class="pt-p">)</span> <span class="pt-o">==</span> <span class="pt-s2">&quot;continuous&quot;</span></span>
-<span id="cb4-30"><a href="#cb4-30" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries</span> <span class="pt-o">=</span> <span class="pt-p">[(</span><span class="pt-n">part</span><span class="pt-p">[</span><span class="pt-mi">0</span><span class="pt-p">],</span> <span class="pt-n">part</span><span class="pt-p">[</span><span class="pt-mi">1</span><span class="pt-p">])</span> <span class="pt-k">for</span> <span class="pt-n">part</span> <span class="pt-ow">in</span> <span class="pt-n">row_law</span><span class="pt-o">.</span><span class="pt-n">intervals</span><span class="pt-p">[</span><span class="pt-mi">0</span><span class="pt-p">]]</span></span>
-<span id="cb4-31"><a href="#cb4-31" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">edges</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">unique</span><span class="pt-p">(</span><span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-n">r_</span><span class="pt-p">[</span><span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">ravel</span><span class="pt-p">(</span><span class="pt-n">boundaries</span><span class="pt-p">),</span> <span class="pt-n">deadline</span><span class="pt-p">])</span></span>
-<span id="cb4-32"><a href="#cb4-32" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">widths</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">diff</span><span class="pt-p">(</span><span class="pt-n">edges</span><span class="pt-p">)</span></span>
-<span id="cb4-33"><a href="#cb4-33" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">midpoints</span> <span class="pt-o">=</span> <span class="pt-n">edges</span><span class="pt-p">[:</span><span class="pt-o">-</span><span class="pt-mi">1</span><span class="pt-p">]</span> <span class="pt-o">+</span> <span class="pt-n">widths</span> <span class="pt-o">/</span> <span class="pt-mi">2</span></span>
-<span id="cb4-34"><a href="#cb4-34" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">heights</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">array</span><span class="pt-p">([</span><span class="pt-n">row_law</span><span class="pt-o">.</span><span class="pt-nf">pdf</span><span class="pt-p">(</span><span class="pt-n">t</span><span class="pt-p">)[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">item</span><span class="pt-p">()</span> <span class="pt-k">for</span> <span class="pt-n">t</span> <span class="pt-ow">in</span> <span class="pt-n">midpoints</span><span class="pt-p">])</span></span>
-<span id="cb4-35"><a href="#cb4-35" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">late</span> <span class="pt-o">=</span> <span class="pt-mi">1</span> <span class="pt-o">-</span> <span class="pt-n">row_law</span><span class="pt-o">.</span><span class="pt-nf">cdf</span><span class="pt-p">(</span><span class="pt-n">deadline</span><span class="pt-p">)[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">item</span><span class="pt-p">()</span></span>
-<span id="cb4-36"><a href="#cb4-36" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-n">testing</span><span class="pt-o">.</span><span class="pt-nf">assert_allclose</span><span class="pt-p">(</span><span class="pt-n">heights</span> <span class="pt-o">@</span> <span class="pt-n">widths</span><span class="pt-p">,</span> <span class="pt-mf">1.0</span><span class="pt-p">,</span> <span class="pt-n">atol</span><span class="pt-o">=</span><span class="pt-mf">1e-8</span><span class="pt-p">)</span></span>
-<span id="cb4-37"><a href="#cb4-37" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-n">testing</span><span class="pt-o">.</span><span class="pt-nf">assert_allclose</span><span class="pt-p">(</span></span>
-<span id="cb4-38"><a href="#cb4-38" aria-hidden="true" tabindex="-1"></a>        <span class="pt-p">(</span><span class="pt-n">heights</span> <span class="pt-o">*</span> <span class="pt-p">(</span><span class="pt-n">midpoints</span> <span class="pt-o">&gt;</span> <span class="pt-n">deadline</span><span class="pt-p">))</span> <span class="pt-o">@</span> <span class="pt-n">widths</span><span class="pt-p">,</span> <span class="pt-n">late</span><span class="pt-p">,</span> <span class="pt-n">atol</span><span class="pt-o">=</span><span class="pt-mf">1e-8</span></span>
-<span id="cb4-39"><a href="#cb4-39" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">)</span></span>
-<span id="cb4-40"><a href="#cb4-40" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">stairs</span><span class="pt-p">(</span><span class="pt-n">heights</span><span class="pt-p">,</span> <span class="pt-n">edges</span><span class="pt-p">,</span> <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-n">teal</span><span class="pt-p">,</span> <span class="pt-n">linewidth</span><span class="pt-o">=</span><span class="pt-mf">1.2</span><span class="pt-p">,</span> <span class="pt-n">fill</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span> <span class="pt-n">alpha</span><span class="pt-o">=</span><span class="pt-mf">0.85</span><span class="pt-p">)</span></span>
-<span id="cb4-41"><a href="#cb4-41" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">stairs</span><span class="pt-p">(</span><span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">where</span><span class="pt-p">(</span><span class="pt-n">midpoints</span> <span class="pt-o">&gt;</span> <span class="pt-n">deadline</span><span class="pt-p">,</span> <span class="pt-n">heights</span><span class="pt-p">,</span> <span class="pt-mi">0</span><span class="pt-p">),</span> <span class="pt-n">edges</span><span class="pt-p">,</span> <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-n">rust</span><span class="pt-p">,</span> <span class="pt-n">fill</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">)</span></span>
-<span id="cb4-42"><a href="#cb4-42" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">stairs</span><span class="pt-p">(</span></span>
-<span id="cb4-43"><a href="#cb4-43" aria-hidden="true" tabindex="-1"></a>        <span class="pt-p">[</span><span class="pt-n">true_height</span><span class="pt-p">],</span></span>
-<span id="cb4-44"><a href="#cb4-44" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">true_edges</span><span class="pt-p">,</span></span>
-<span id="cb4-45"><a href="#cb4-45" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-s2">&quot;#213b40&quot;</span><span class="pt-p">,</span></span>
-<span id="cb4-46"><a href="#cb4-46" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">ls</span><span class="pt-o">=</span><span class="pt-s2">&quot;-.&quot;</span><span class="pt-p">,</span></span>
-<span id="cb4-47"><a href="#cb4-47" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">lw</span><span class="pt-o">=</span><span class="pt-mf">1.5</span><span class="pt-p">,</span></span>
-<span id="cb4-48"><a href="#cb4-48" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">label</span><span class="pt-o">=</span><span class="pt-s2">&quot;Simulator truth&quot;</span><span class="pt-p">,</span></span>
-<span id="cb4-49"><a href="#cb4-49" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">)</span></span>
-<span id="cb4-50"><a href="#cb4-50" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">axvline</span><span class="pt-p">(</span></span>
-<span id="cb4-51"><a href="#cb4-51" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">actual</span><span class="pt-p">,</span> <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-s2">&quot;#213b40&quot;</span><span class="pt-p">,</span> <span class="pt-n">ls</span><span class="pt-o">=</span><span class="pt-s2">&quot;--&quot;</span><span class="pt-p">,</span> <span class="pt-n">lw</span><span class="pt-o">=</span><span class="pt-mf">1.1</span><span class="pt-p">,</span> <span class="pt-n">label</span><span class="pt-o">=</span><span class="pt-sa">f</span><span class="pt-s2">&quot;Observed: </span><span class="pt-si">{</span><span class="pt-n">actual</span><span class="pt-si">:</span><span class="pt-s2">.1f</span><span class="pt-si">}</span><span class="pt-s2"> min&quot;</span></span>
-<span id="cb4-52"><a href="#cb4-52" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">)</span></span>
-<span id="cb4-53"><a href="#cb4-53" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">axvline</span><span class="pt-p">(</span><span class="pt-n">deadline</span><span class="pt-p">,</span> <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-n">rust</span><span class="pt-p">,</span> <span class="pt-n">ls</span><span class="pt-o">=</span><span class="pt-s2">&quot;:&quot;</span><span class="pt-p">,</span> <span class="pt-n">lw</span><span class="pt-o">=</span><span class="pt-mi">1</span><span class="pt-p">,</span> <span class="pt-n">label</span><span class="pt-o">=</span><span class="pt-s2">&quot;Deadline: 35 min&quot;</span><span class="pt-p">)</span></span>
-<span id="cb4-54"><a href="#cb4-54" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">set_title</span><span class="pt-p">(</span><span class="pt-sa">f</span><span class="pt-s2">&quot;</span><span class="pt-si">{</span><span class="pt-n">name</span><span class="pt-si">}</span><span class="pt-s2">   ·   </span><span class="pt-si">{</span><span class="pt-n">late</span><span class="pt-si">:</span><span class="pt-s2">.0%</span><span class="pt-si">}</span><span class="pt-s2"> beyond 35 min&quot;</span><span class="pt-p">,</span> <span class="pt-n">loc</span><span class="pt-o">=</span><span class="pt-s2">&quot;left&quot;</span><span class="pt-p">,</span> <span class="pt-n">fontsize</span><span class="pt-o">=</span><span class="pt-mi">11</span><span class="pt-p">)</span></span>
-<span id="cb4-55"><a href="#cb4-55" aria-hidden="true" tabindex="-1"></a><span class="pt-n">axes</span><span class="pt-p">[</span><span class="pt-o">-</span><span class="pt-mi">1</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">set_xlabel</span><span class="pt-p">(</span><span class="pt-s2">&quot;Delivery time (minutes)&quot;</span><span class="pt-p">)</span></span>
-<span id="cb4-56"><a href="#cb4-56" aria-hidden="true" tabindex="-1"></a><span class="pt-n">axes</span><span class="pt-p">[</span><span class="pt-o">-</span><span class="pt-mi">1</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">set_ylim</span><span class="pt-p">(</span><span class="pt-n">bottom</span><span class="pt-o">=</span><span class="pt-mi">0</span><span class="pt-p">)</span></span>
-<span id="cb4-57"><a href="#cb4-57" aria-hidden="true" tabindex="-1"></a><span class="pt-n">axes</span><span class="pt-p">[</span><span class="pt-mi">0</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">legend</span><span class="pt-p">(</span><span class="pt-n">frameon</span><span class="pt-o">=</span><span class="pt-kc">False</span><span class="pt-p">)</span></span>
-<span id="cb4-58"><a href="#cb4-58" aria-hidden="true" tabindex="-1"></a><span class="pt-n">fig</span><span class="pt-o">.</span><span class="pt-nf">supylabel</span><span class="pt-p">(</span><span class="pt-s2">&quot;Density per minute&quot;</span><span class="pt-p">,</span> <span class="pt-n">fontsize</span><span class="pt-o">=</span><span class="pt-mi">11</span><span class="pt-p">)</span></span>
-<span id="cb4-59"><a href="#cb4-59" aria-hidden="true" tabindex="-1"></a><span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-nf">show</span><span class="pt-p">()</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-</details>
-<div class="cell-output cell-output-display">
-<div>
-<figure class="figure">
-<p><img src="probabilistic_regression_files/figure-html/cell-5-output-1.svg" class="img-fluid figure-img" alt="Three panels compare the fitted conditional PDFs for shipment test-7 with the simulator's uniform density. The observed time is marked and the fitted probability beyond 35 minutes is shaded in rust."></p>
-</figure>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>pt <span class="op">=</span> PartitionTreeRegressor(</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>pt.fit(X_train, y_train)</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Point prediction — posterior mean of the conditional density</span></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>y_pred_pt <span class="op">=</span> pt.predict(X_test)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<div id="d9538d1a" class="cell" data-execution_count="4">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"=== PartitionTreeRegressor ==="</span>)</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"RMSE : </span><span class="sc">{</span>root_mean_squared_error(y_test, y_pred_pt)<span class="sc">:.4f}</span><span class="ss">"</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"R²  : </span><span class="sc">{</span>r2_score(y_test, y_pred_pt)<span class="sc">:.4f}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>=== PartitionTreeRegressor ===
+RMSE : 0.5879
+R²  : 0.7362</code></pre>
 </div>
 </div>
-</div>
-<p>Read vertically at the dashed line to see the density each model assigns around the observed duration. The dash-dot outline shows the simulator’s uniform density for this route. A narrow spike concentrates probability in a small time range. The rust <strong>area</strong> gives the fitted late risk shown above each panel. Each panel uses the same linear scales and includes every fitted interval.</p>
 </section>
-<section id="rounded-outcomes" class="level2">
-<h2 class="anchored" data-anchor-id="rounded-outcomes">Work with rounded outcomes</h2>
-<p>Suppose delivery times are recorded to the nearest two minutes. Round the training outcomes to that grid and pass the known recording resolution to Flow with <code>Domain.quantized_continuous(2.0)</code>.</p>
-<div id="ec1e2851" class="cell" data-execution_count="5">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">Domain</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">resolution</span> <span class="pt-o">=</span> <span class="pt-mf">2.0</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="pt-n">y_recorded_train</span> <span class="pt-o">=</span> <span class="pt-n">resolution</span> <span class="pt-o">*</span> <span class="pt-p">(</span><span class="pt-n">y_train</span> <span class="pt-o">/</span> <span class="pt-n">resolution</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">round</span><span class="pt-p">()</span></span>
-<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="pt-n">recorded_flow</span> <span class="pt-o">=</span> <span class="pt-n">skpro</span><span class="pt-o">.</span><span class="pt-nf">FlowPartitionTreeRegressor</span><span class="pt-p">(</span></span>
-<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">1607</span><span class="pt-p">,</span></span>
-<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-p">{</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">:</span> <span class="pt-n">Domain</span><span class="pt-o">.</span><span class="pt-nf">quantized_continuous</span><span class="pt-p">(</span><span class="pt-n">resolution</span><span class="pt-p">)},</span></span>
-<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
-<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a><span class="pt-n">recorded_flow</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_recorded_train</span><span class="pt-p">)</span></span>
-<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a><span class="pt-n">recorded_law</span> <span class="pt-o">=</span> <span class="pt-n">recorded_flow</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">shipment</span><span class="pt-p">)</span></span>
-<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a><span class="pt-n">exact</span> <span class="pt-o">=</span> <span class="pt-n">recorded_law</span><span class="pt-o">.</span><span class="pt-nf">pmf</span><span class="pt-p">(</span><span class="pt-mi">36</span><span class="pt-p">)</span></span>
-<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a><span class="pt-n">late</span> <span class="pt-o">=</span> <span class="pt-mi">1</span> <span class="pt-o">-</span> <span class="pt-n">recorded_law</span><span class="pt-o">.</span><span class="pt-nf">cdf</span><span class="pt-p">(</span><span class="pt-n">deadline</span><span class="pt-p">)</span></span>
-<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a><span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">(</span></span>
-<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">{</span></span>
-<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;P(recorded as 36 min)&quot;</span><span class="pt-p">:</span> <span class="pt-n">exact</span><span class="pt-p">[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">],</span></span>
-<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;P(recorded after 35 min)&quot;</span><span class="pt-p">:</span> <span class="pt-n">late</span><span class="pt-p">[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">],</span></span>
-<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">}</span></span>
-<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="comparison-with-cart" class="level3">
+<h3 class="anchored" data-anchor-id="comparison-with-cart">Comparison with CART</h3>
+<div id="89548443" class="cell" data-execution_count="5">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>pd.DataFrame({</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    <span class="st">"Model"</span>: [<span class="st">"DecisionTree (CART)"</span>, <span class="st">"PartitionTree"</span>],</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="st">"RMSE"</span>: [</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>        root_mean_squared_error(y_test, y_pred_cart),</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>        root_mean_squared_error(y_test, y_pred_pt),</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    ],</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="st">"R²"</span>: [</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>        r2_score(y_test, y_pred_cart),</span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>        r2_score(y_test, y_pred_pt),</span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    ],</span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>}).<span class="bu">round</span>(<span class="dv">4</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="5">
 <div>
 
@@ -466,20 +346,23 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <thead>
 <tr class="header">
 <th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th">P(recorded as 36 min)</th>
-<th data-quarto-table-cell-role="th">P(recorded after 35 min)</th>
-</tr>
-<tr class="even">
-<th data-quarto-table-cell-role="th">shipment</th>
-<th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">Model</th>
+<th data-quarto-table-cell-role="th">RMSE</th>
+<th data-quarto-table-cell-role="th">R²</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
-<th data-quarto-table-cell-role="th">test-7</th>
-<td>0.149836</td>
-<td>0.630009</td>
+<th data-quarto-table-cell-role="th">0</th>
+<td>DecisionTree (CART)</td>
+<td>0.7037</td>
+<td>0.6221</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">1</th>
+<td>PartitionTree</td>
+<td>0.5879</td>
+<td>0.7362</td>
 </tr>
 </tbody>
 </table>
@@ -487,77 +370,235 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 </div>
-<p><code>pmf(36)</code> gives the probability of the 36-minute recording. The late probability includes every recording from 36 minutes onward.</p>
-<div id="14c2fcca" class="cell" data-execution_count="6">
-<details class="code-fold">
-<summary>Plot the probability of every possible recorded time</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">recorded_actual</span> <span class="pt-o">=</span> <span class="pt-n">resolution</span> <span class="pt-o">*</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">round</span><span class="pt-p">(</span><span class="pt-n">actual</span> <span class="pt-o">/</span> <span class="pt-n">resolution</span><span class="pt-p">)</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">first</span> <span class="pt-o">=</span> <span class="pt-n">recorded_law</span><span class="pt-o">.</span><span class="pt-nf">ppf</span><span class="pt-p">(</span><span class="pt-mi">0</span><span class="pt-p">)[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">item</span><span class="pt-p">()</span></span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">last</span> <span class="pt-o">=</span> <span class="pt-n">recorded_law</span><span class="pt-o">.</span><span class="pt-nf">ppf</span><span class="pt-p">(</span><span class="pt-mi">1</span><span class="pt-p">)[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">item</span><span class="pt-p">()</span></span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="pt-n">recordings</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">arange</span><span class="pt-p">(</span><span class="pt-n">first</span><span class="pt-p">,</span> <span class="pt-n">last</span> <span class="pt-o">+</span> <span class="pt-n">resolution</span> <span class="pt-o">/</span> <span class="pt-mi">2</span><span class="pt-p">,</span> <span class="pt-n">resolution</span><span class="pt-p">)</span></span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="pt-n">masses</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">array</span><span class="pt-p">([</span><span class="pt-n">recorded_law</span><span class="pt-o">.</span><span class="pt-nf">pmf</span><span class="pt-p">(</span><span class="pt-n">t</span><span class="pt-p">)[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">item</span><span class="pt-p">()</span> <span class="pt-k">for</span> <span class="pt-n">t</span> <span class="pt-ow">in</span> <span class="pt-n">recordings</span><span class="pt-p">])</span></span>
-<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="pt-n">is_late</span> <span class="pt-o">=</span> <span class="pt-n">recordings</span> <span class="pt-o">&gt;</span> <span class="pt-n">deadline</span></span>
-<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a><span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-n">testing</span><span class="pt-o">.</span><span class="pt-nf">assert_allclose</span><span class="pt-p">(</span><span class="pt-n">masses</span><span class="pt-o">.</span><span class="pt-nf">sum</span><span class="pt-p">(),</span> <span class="pt-mf">1.0</span><span class="pt-p">,</span> <span class="pt-n">atol</span><span class="pt-o">=</span><span class="pt-mf">1e-8</span><span class="pt-p">)</span></span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a><span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-n">testing</span><span class="pt-o">.</span><span class="pt-nf">assert_allclose</span><span class="pt-p">(</span><span class="pt-n">masses</span><span class="pt-p">[</span><span class="pt-n">is_late</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">sum</span><span class="pt-p">(),</span> <span class="pt-n">late</span><span class="pt-p">[</span><span class="pt-s2">&quot;minutes&quot;</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">item</span><span class="pt-p">(),</span> <span class="pt-n">atol</span><span class="pt-o">=</span><span class="pt-mf">1e-8</span><span class="pt-p">)</span></span>
-<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="pt-n">fig</span><span class="pt-p">,</span> <span class="pt-n">ax</span> <span class="pt-o">=</span> <span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-nf">subplots</span><span class="pt-p">(</span><span class="pt-n">figsize</span><span class="pt-o">=</span><span class="pt-p">(</span><span class="pt-mi">8</span><span class="pt-p">,</span> <span class="pt-mf">3.6</span><span class="pt-p">),</span> <span class="pt-n">layout</span><span class="pt-o">=</span><span class="pt-s2">&quot;constrained&quot;</span><span class="pt-p">)</span></span>
-<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a><span class="pt-k">for</span> <span class="pt-n">selected</span><span class="pt-p">,</span> <span class="pt-n">color</span><span class="pt-p">,</span> <span class="pt-n">marker</span><span class="pt-p">,</span> <span class="pt-n">label</span> <span class="pt-ow">in</span> <span class="pt-p">[</span></span>
-<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">(</span><span class="pt-o">~</span><span class="pt-n">is_late</span><span class="pt-p">,</span> <span class="pt-n">teal</span><span class="pt-p">,</span> <span class="pt-s2">&quot;o&quot;</span><span class="pt-p">,</span> <span class="pt-s2">&quot;Recorded by deadline&quot;</span><span class="pt-p">),</span></span>
-<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">(</span><span class="pt-n">is_late</span><span class="pt-p">,</span> <span class="pt-n">rust</span><span class="pt-p">,</span> <span class="pt-s2">&quot;^&quot;</span><span class="pt-p">,</span> <span class="pt-s2">&quot;Recorded after deadline&quot;</span><span class="pt-p">),</span></span>
-<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a><span class="pt-p">]:</span></span>
-<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">vlines</span><span class="pt-p">(</span><span class="pt-n">recordings</span><span class="pt-p">[</span><span class="pt-n">selected</span><span class="pt-p">],</span> <span class="pt-mi">0</span><span class="pt-p">,</span> <span class="pt-n">masses</span><span class="pt-p">[</span><span class="pt-n">selected</span><span class="pt-p">],</span> <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-n">color</span><span class="pt-p">,</span> <span class="pt-n">linewidth</span><span class="pt-o">=</span><span class="pt-mf">1.2</span><span class="pt-p">)</span></span>
-<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">scatter</span><span class="pt-p">(</span></span>
-<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">recordings</span><span class="pt-p">[</span><span class="pt-n">selected</span><span class="pt-p">],</span> <span class="pt-n">masses</span><span class="pt-p">[</span><span class="pt-n">selected</span><span class="pt-p">],</span> <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-n">color</span><span class="pt-p">,</span> <span class="pt-n">marker</span><span class="pt-o">=</span><span class="pt-n">marker</span><span class="pt-p">,</span> <span class="pt-n">label</span><span class="pt-o">=</span><span class="pt-n">label</span></span>
-<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">)</span></span>
-<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a><span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">axvline</span><span class="pt-p">(</span></span>
-<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">recorded_actual</span><span class="pt-p">,</span></span>
-<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-s2">&quot;#213b40&quot;</span><span class="pt-p">,</span></span>
-<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ls</span><span class="pt-o">=</span><span class="pt-s2">&quot;--&quot;</span><span class="pt-p">,</span></span>
-<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">label</span><span class="pt-o">=</span><span class="pt-sa">f</span><span class="pt-s2">&quot;Observed recording: </span><span class="pt-si">{</span><span class="pt-n">recorded_actual</span><span class="pt-si">:</span><span class="pt-s2">.0f</span><span class="pt-si">}</span><span class="pt-s2"> min&quot;</span><span class="pt-p">,</span></span>
-<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
-<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a><span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">axvline</span><span class="pt-p">(</span><span class="pt-n">deadline</span><span class="pt-p">,</span> <span class="pt-n">color</span><span class="pt-o">=</span><span class="pt-n">rust</span><span class="pt-p">,</span> <span class="pt-n">ls</span><span class="pt-o">=</span><span class="pt-s2">&quot;:&quot;</span><span class="pt-p">,</span> <span class="pt-n">label</span><span class="pt-o">=</span><span class="pt-s2">&quot;Deadline: 35 min&quot;</span><span class="pt-p">)</span></span>
-<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a><span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">set</span><span class="pt-p">(</span></span>
-<span id="cb6-26"><a href="#cb6-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">xlabel</span><span class="pt-o">=</span><span class="pt-s2">&quot;Recorded delivery time (minutes)&quot;</span><span class="pt-p">,</span></span>
-<span id="cb6-27"><a href="#cb6-27" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ylabel</span><span class="pt-o">=</span><span class="pt-s2">&quot;Probability of recording&quot;</span><span class="pt-p">,</span></span>
-<span id="cb6-28"><a href="#cb6-28" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">ylim</span><span class="pt-o">=</span><span class="pt-p">(</span><span class="pt-mi">0</span><span class="pt-p">,</span> <span class="pt-kc">None</span><span class="pt-p">),</span></span>
-<span id="cb6-29"><a href="#cb6-29" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">title</span><span class="pt-o">=</span><span class="pt-sa">f</span><span class="pt-s2">&quot;test-7 · </span><span class="pt-si">{</span><span class="pt-n">late</span><span class="pt-p">[</span><span class="pt-s1">&#39;minutes&#39;</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">item</span><span class="pt-p">()</span><span class="pt-si">:</span><span class="pt-s2">.0%</span><span class="pt-si">}</span><span class="pt-s2"> recorded after 35 min&quot;</span><span class="pt-p">,</span></span>
-<span id="cb6-30"><a href="#cb6-30" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
-<span id="cb6-31"><a href="#cb6-31" aria-hidden="true" tabindex="-1"></a><span class="pt-n">ax</span><span class="pt-o">.</span><span class="pt-nf">legend</span><span class="pt-p">(</span><span class="pt-n">frameon</span><span class="pt-o">=</span><span class="pt-kc">False</span><span class="pt-p">,</span> <span class="pt-n">fontsize</span><span class="pt-o">=</span><span class="pt-mi">9</span><span class="pt-p">)</span></span>
-<span id="cb6-32"><a href="#cb6-32" aria-hidden="true" tabindex="-1"></a><span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-nf">show</span><span class="pt-p">()</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-</details>
+</section>
+<section id="probabilistic-prediction" class="level3">
+<h3 class="anchored" data-anchor-id="probabilistic-prediction">Probabilistic prediction</h3>
+<p><code>predict_proba</code> returns an <code>IntervalDistribution</code>:</p>
+<div id="0a10da8a" class="cell" data-execution_count="6">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>dist <span class="op">=</span> pt.predict_proba(X_test)</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="bu">type</span>(dist))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>&lt;class 'partition_tree.skpro.distribution.IntervalDistribution'&gt;</code></pre>
+</div>
+</div>
+<hr>
+</section>
+</section>
+<section id="the-intervaldistribution-api" class="level2">
+<h2 class="anchored" data-anchor-id="the-intervaldistribution-api">3. The <code>IntervalDistribution</code> API</h2>
+<p>From the distribution object you can extract:</p>
+<div id="f979b17f" class="cell" data-execution_count="7">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Posterior mean (same as predict)</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>mean <span class="op">=</span> dist.mean()</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Posterior variance</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>var <span class="op">=</span> dist.var()</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Quantiles via the inverse CDF (percent-point function)</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>median   <span class="op">=</span> dist.ppf(<span class="fl">0.5</span>)</span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>lower_90 <span class="op">=</span> dist.ppf(<span class="fl">0.05</span>)</span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>upper_90 <span class="op">=</span> dist.ppf(<span class="fl">0.95</span>)</span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a><span class="co"># Random samples from the predictive distribution</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>samples <span class="op">=</span> dist.sample(n_samples<span class="op">=</span><span class="dv">100</span>)</span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a><span class="co"># PDF / CDF evaluated at specific points</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>pdf_vals <span class="op">=</span> dist.pdf(y_test.to_frame())</span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>cdf_vals <span class="op">=</span> dist.cdf(y_test.to_frame())</span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"mean shape :"</span>, mean.shape)</span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"var  shape :"</span>, var.shape)</span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"ppf  shape :"</span>, median.shape)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>mean shape : (4128, 1)
+var  shape : (4128, 1)
+ppf  shape : (4128, 1)</code></pre>
+</div>
+</div>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>mean()</code></td>
+<td>Posterior mean — <code>pd.DataFrame</code></td>
+</tr>
+<tr class="even">
+<td><code>var()</code></td>
+<td>Posterior variance — <code>pd.DataFrame</code></td>
+</tr>
+<tr class="odd">
+<td><code>pdf(x)</code></td>
+<td>Density at <code>x</code> — <code>pd.DataFrame</code></td>
+</tr>
+<tr class="even">
+<td><code>log_pdf(x)</code></td>
+<td>Log-density at <code>x</code> — <code>pd.DataFrame</code></td>
+</tr>
+<tr class="odd">
+<td><code>cdf(x)</code></td>
+<td>CDF at <code>x</code> — <code>pd.DataFrame</code></td>
+</tr>
+<tr class="even">
+<td><code>ppf(q)</code></td>
+<td>Quantile at level <code>q</code> — <code>pd.DataFrame</code></td>
+</tr>
+<tr class="odd">
+<td><code>sample(n_samples)</code></td>
+<td>Random samples — <code>pd.DataFrame</code></td>
+</tr>
+<tr class="even">
+<td><code>energy(x)</code></td>
+<td>Energy score — <code>pd.DataFrame</code></td>
+</tr>
+<tr class="odd">
+<td><code>plot(ax)</code></td>
+<td>Plot the piecewise-constant PDF</td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+<section id="prediction-intervals" class="level2">
+<h2 class="anchored" data-anchor-id="prediction-intervals">4. Prediction Intervals</h2>
+<p>Prediction intervals are constructed directly from the inverse CDF.</p>
+<div id="d4ff7509" class="cell" data-execution_count="8">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="co"># 80 % prediction interval: [10th percentile, 90th percentile]</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>lower_80 <span class="op">=</span> dist.ppf(<span class="fl">0.10</span>)[<span class="st">"MedHouseVal"</span>]</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>upper_80 <span class="op">=</span> dist.ppf(<span class="fl">0.90</span>)[<span class="st">"MedHouseVal"</span>]</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>y_true <span class="op">=</span> y_test.values</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>covered <span class="op">=</span> ((y_true <span class="op">&gt;=</span> lower_80.values) <span class="op">&amp;</span> (y_true <span class="op">&lt;=</span> upper_80.values)).mean()</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"80% PI empirical coverage: </span><span class="sc">{</span>covered<span class="sc">:.1%}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>80% PI empirical coverage: 76.1%</code></pre>
+</div>
+</div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Why coverage may differ from the nominal level
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>The Partition Tree density is learned from training data, so calibration improves with more data and better-tuned hyperparameters. Using <code>PartitionForestRegressor</code> (Section 5) typically yields better-calibrated intervals through density averaging.</p>
+</div>
+</div>
+<hr>
+</section>
+<section id="visualizing-the-predictive-pdf" class="level2">
+<h2 class="anchored" data-anchor-id="visualizing-the-predictive-pdf">5. Visualizing the Predictive PDF</h2>
+<p><code>IntervalDistribution</code> has a built-in <code>plot</code> method that renders the piecewise-constant density as histogram-like bars.</p>
+<div id="b1d88fac" class="cell" data-execution_count="9">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> matplotlib.pyplot <span class="im">as</span> plt</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Single test sample</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>idx <span class="op">=</span> y_test.index[<span class="dv">0</span>]</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>dist_single <span class="op">=</span> dist.loc[[idx]]</span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="dv">8</span>, <span class="dv">3</span>))</span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>dist_single.plot(ax<span class="op">=</span>ax, alpha<span class="op">=</span><span class="fl">0.7</span>)</span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>ax.axvline(</span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>    y_test.loc[idx],</span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>    color<span class="op">=</span><span class="st">"red"</span>,</span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>    linestyle<span class="op">=</span><span class="st">"--"</span>,</span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>    label<span class="op">=</span><span class="ss">f"Actual = </span><span class="sc">{</span>y_test<span class="sc">.</span>loc[idx]<span class="sc">:.2f}</span><span class="ss">"</span>,</span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"MedHouseVal (×$100k)"</span>)</span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>ax.set_ylabel(<span class="st">"PDF"</span>)</span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>ax.set_title(<span class="st">"Predictive PDF — Single Test Sample"</span>)</span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a>ax.legend()</span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>plt.tight_layout()</span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
 <div>
 <figure class="figure">
-<p><img src="probabilistic_regression_files/figure-html/cell-7-output-1.svg" class="img-fluid figure-img" alt="A stem plot shows Flow's probability for each two-minute delivery recording for test-7. Circles mark on-time recordings and triangles mark late recordings from 36 minutes onward. A dashed line marks the observed rounded duration and a dotted line marks the 35-minute deadline."></p>
+<p><img src="probabilistic_regression_files/figure-html/cell-10-output-1.png" width="767" height="278" class="figure-img"></p>
 </figure>
 </div>
 </div>
 </div>
-<p>The observed 33.9-minute trip is recorded as 34 minutes, on the on-time side of the deadline. Each dot or triangle is a probability <strong>mass</strong>, so add the triangle heights to recover the forecast late probability. In the continuous plots, heights are densities per minute and probabilities come from <strong>areas</strong>. One observed trip lets you inspect this forecast; it does not establish calibration across shipments.</p>
+<div id="38d1e9a1" class="cell" data-execution_count="10">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Four samples side by side</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>fig, axes <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">4</span>, figsize<span class="op">=</span>(<span class="dv">16</span>, <span class="dv">3</span>))</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> ax, i <span class="kw">in</span> <span class="bu">zip</span>(axes, <span class="bu">range</span>(<span class="dv">4</span>)):</span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    row_idx <span class="op">=</span> y_test.index[i]</span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    dist.loc[[row_idx]].plot(ax<span class="op">=</span>ax, alpha<span class="op">=</span><span class="fl">0.7</span>)</span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    ax.axvline(y_test.iloc[i], color<span class="op">=</span><span class="st">"red"</span>, linestyle<span class="op">=</span><span class="st">"--"</span>, linewidth<span class="op">=</span><span class="fl">1.5</span>)</span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>    ax.set_title(<span class="ss">f"Sample </span><span class="sc">{</span>i<span class="sc">}</span><span class="ss">"</span>)</span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>    ax.set_xlabel(<span class="st">"y"</span>)</span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>plt.suptitle(<span class="st">"Predictive PDFs — PartitionTreeRegressor"</span>, y<span class="op">=</span><span class="fl">1.02</span>)</span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>plt.tight_layout()</span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="probabilistic_regression_files/figure-html/cell-11-output-1.png" width="1535" height="299" class="figure-img"></p>
+</figure>
+</div>
+</div>
+</div>
+<hr>
 </section>
-<section id="validate-intervals-and-the-full-distribution" class="level2">
-<h2 class="anchored" data-anchor-id="validate-intervals-and-the-full-distribution">Validate intervals and the full distribution</h2>
-<p>Evaluate all held-out shipments, not only <code>test-7</code>. A central 90% interval should contain roughly 90% of outcomes over repeated comparable forecasts. Report its average width too: coverage alone rewards unnecessarily wide intervals. CRPS evaluates the full predictive distribution and has the target’s units; lower is better.</p>
-<div id="5ff6242c" class="cell" data-execution_count="7">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">validation_rows</span> <span class="pt-o">=</span> <span class="pt-p">[]</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="pt-k">for</span> <span class="pt-n">name</span><span class="pt-p">,</span> <span class="pt-n">model</span> <span class="pt-ow">in</span> <span class="pt-p">{</span><span class="pt-s2">&quot;Partition tree&quot;</span><span class="pt-p">:</span> <span class="pt-n">tree</span><span class="pt-p">,</span> <span class="pt-s2">&quot;Partition forest&quot;</span><span class="pt-p">:</span> <span class="pt-n">forest</span><span class="pt-p">,</span> <span class="pt-s2">&quot;Flow&quot;</span><span class="pt-p">:</span> <span class="pt-n">flow</span><span class="pt-p">}</span><span class="pt-o">.</span><span class="pt-nf">items</span><span class="pt-p">():</span></span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">law</span> <span class="pt-o">=</span> <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">)</span></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">lower</span> <span class="pt-o">=</span> <span class="pt-n">law</span><span class="pt-o">.</span><span class="pt-nf">ppf</span><span class="pt-p">(</span><span class="pt-mf">0.05</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">to_numpy</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">ravel</span><span class="pt-p">()</span></span>
-<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">upper</span> <span class="pt-o">=</span> <span class="pt-n">law</span><span class="pt-o">.</span><span class="pt-nf">ppf</span><span class="pt-p">(</span><span class="pt-mf">0.95</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">to_numpy</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">ravel</span><span class="pt-p">()</span></span>
-<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">actual_minutes</span> <span class="pt-o">=</span> <span class="pt-n">y_test</span><span class="pt-o">.</span><span class="pt-nf">to_numpy</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">ravel</span><span class="pt-p">()</span></span>
-<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">crps</span> <span class="pt-o">=</span> <span class="pt-p">(</span><span class="pt-n">law</span><span class="pt-o">.</span><span class="pt-nf">energy</span><span class="pt-p">(</span><span class="pt-n">y_test</span><span class="pt-p">)</span> <span class="pt-o">-</span> <span class="pt-mf">0.5</span> <span class="pt-o">*</span> <span class="pt-n">law</span><span class="pt-o">.</span><span class="pt-nf">energy</span><span class="pt-p">())</span><span class="pt-o">.</span><span class="pt-nf">to_numpy</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">ravel</span><span class="pt-p">()</span></span>
-<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">valid</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">isfinite</span><span class="pt-p">(</span><span class="pt-n">lower</span><span class="pt-p">)</span> <span class="pt-o">&amp;</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">isfinite</span><span class="pt-p">(</span><span class="pt-n">upper</span><span class="pt-p">)</span> <span class="pt-o">&amp;</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">isfinite</span><span class="pt-p">(</span><span class="pt-n">crps</span><span class="pt-p">)</span></span>
-<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">validation_rows</span><span class="pt-o">.</span><span class="pt-nf">append</span><span class="pt-p">({</span></span>
-<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;model&quot;</span><span class="pt-p">:</span> <span class="pt-n">name</span><span class="pt-p">,</span></span>
-<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;finite_shipments&quot;</span><span class="pt-p">:</span> <span class="pt-nb">int</span><span class="pt-p">(</span><span class="pt-n">valid</span><span class="pt-o">.</span><span class="pt-nf">sum</span><span class="pt-p">()),</span></span>
-<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;coverage_90&quot;</span><span class="pt-p">:</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">mean</span><span class="pt-p">(</span></span>
-<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>            <span class="pt-p">(</span><span class="pt-n">actual_minutes</span><span class="pt-p">[</span><span class="pt-n">valid</span><span class="pt-p">]</span> <span class="pt-o">&gt;=</span> <span class="pt-n">lower</span><span class="pt-p">[</span><span class="pt-n">valid</span><span class="pt-p">])</span></span>
-<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>            <span class="pt-o">&amp;</span> <span class="pt-p">(</span><span class="pt-n">actual_minutes</span><span class="pt-p">[</span><span class="pt-n">valid</span><span class="pt-p">]</span> <span class="pt-o">&lt;=</span> <span class="pt-n">upper</span><span class="pt-p">[</span><span class="pt-n">valid</span><span class="pt-p">])</span></span>
-<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>        <span class="pt-p">),</span></span>
-<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;mean_width_minutes&quot;</span><span class="pt-p">:</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">mean</span><span class="pt-p">(</span><span class="pt-n">upper</span><span class="pt-p">[</span><span class="pt-n">valid</span><span class="pt-p">]</span> <span class="pt-o">-</span> <span class="pt-n">lower</span><span class="pt-p">[</span><span class="pt-n">valid</span><span class="pt-p">]),</span></span>
-<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">&quot;mean_CRPS_minutes&quot;</span><span class="pt-p">:</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">mean</span><span class="pt-p">(</span><span class="pt-n">crps</span><span class="pt-p">[</span><span class="pt-n">valid</span><span class="pt-p">]),</span></span>
-<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">})</span></span>
-<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a><span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">(</span><span class="pt-n">validation_rows</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">set_index</span><span class="pt-p">(</span><span class="pt-s2">&quot;model&quot;</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="cell-output cell-output-display" data-execution_count="7">
+<section id="partition-forest-better-calibrated-distributions" class="level2">
+<h2 class="anchored" data-anchor-id="partition-forest-better-calibrated-distributions">6. Partition Forest — Better Calibrated Distributions</h2>
+<p><code>PartitionForestRegressor</code> averages the conditional densities from multiple trees, producing smoother and better-calibrated distributions.</p>
+<div id="c6f06138" class="cell" data-execution_count="11">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> partition_tree.skpro <span class="im">import</span> PartitionForestRegressor</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>pf <span class="op">=</span> PartitionForestRegressor(</span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>    n_estimators<span class="op">=</span><span class="dv">50</span>,</span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>    random_state<span class="op">=</span><span class="dv">42</span>,</span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>    output_distribution<span class="op">=</span><span class="st">"mixture"</span>,</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>pf.fit(X_train, y_train)</span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>dist_forest <span class="op">=</span> pf.predict_proba(X_test)</span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>y_pred_forest <span class="op">=</span> pf.predict(X_test)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="random-forest-comparison" class="level2">
+<h2 class="anchored" data-anchor-id="random-forest-comparison">7. Random Forest comparison</h2>
+<div id="809e6133" class="cell" data-execution_count="12">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.ensemble <span class="im">import</span> RandomForestRegressor</span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>rf <span class="op">=</span> RandomForestRegressor(</span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    n_estimators<span class="op">=</span><span class="dv">50</span>,</span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    random_state<span class="op">=</span><span class="dv">42</span>,</span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>rf.fit(X_train, y_train)</span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>y_pred_rf <span class="op">=</span> rf.predict(X_test)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<section id="point-metrics-comparison" class="level3">
+<h3 class="anchored" data-anchor-id="point-metrics-comparison">Point metrics comparison</h3>
+<div id="436c20ea" class="cell" data-execution_count="13">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a>pd.DataFrame({</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>    <span class="st">"Model"</span>: [<span class="st">"DecisionTree (CART)"</span>, <span class="st">"PartitionTree"</span>, <span class="st">"PartitionForest"</span>, <span class="st">"RandomForest"</span>],</span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    <span class="st">"RMSE"</span>: [</span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>        root_mean_squared_error(y_test, y_pred_cart),</span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>        root_mean_squared_error(y_test, y_pred_pt),</span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>        root_mean_squared_error(y_test, y_pred_forest),</span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>        root_mean_squared_error(y_test, y_pred_rf),</span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>    ],</span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>    <span class="st">"R²"</span>: [</span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>        r2_score(y_test, y_pred_cart),</span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>        r2_score(y_test, y_pred_pt),</span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>        r2_score(y_test, y_pred_forest),</span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a>        r2_score(y_test, y_pred_rf),</span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a>    ],</span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a>}).<span class="bu">round</span>(<span class="dv">4</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-display" data-execution_count="13">
 <div>
 
 
@@ -565,40 +606,35 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <thead>
 <tr class="header">
 <th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th">finite_shipments</th>
-<th data-quarto-table-cell-role="th">coverage_90</th>
-<th data-quarto-table-cell-role="th">mean_width_minutes</th>
-<th data-quarto-table-cell-role="th">mean_CRPS_minutes</th>
-</tr>
-<tr class="even">
-<th data-quarto-table-cell-role="th">model</th>
-<th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">Model</th>
+<th data-quarto-table-cell-role="th">RMSE</th>
+<th data-quarto-table-cell-role="th">R²</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
-<th data-quarto-table-cell-role="th">Partition tree</th>
-<td>400</td>
-<td>0.8050</td>
-<td>9.776182</td>
-<td>2.171868</td>
+<th data-quarto-table-cell-role="th">0</th>
+<td>DecisionTree (CART)</td>
+<td>0.7037</td>
+<td>0.6221</td>
 </tr>
 <tr class="even">
-<th data-quarto-table-cell-role="th">Partition forest</th>
-<td>400</td>
-<td>0.9000</td>
-<td>10.584317</td>
-<td>1.986043</td>
+<th data-quarto-table-cell-role="th">1</th>
+<td>PartitionTree</td>
+<td>0.5879</td>
+<td>0.7362</td>
 </tr>
 <tr class="odd">
-<th data-quarto-table-cell-role="th">Flow</th>
-<td>400</td>
-<td>0.8975</td>
-<td>8.986856</td>
-<td>1.686872</td>
+<th data-quarto-table-cell-role="th">2</th>
+<td>PartitionForest</td>
+<td>0.5076</td>
+<td>0.8034</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">3</th>
+<td>RandomForest</td>
+<td>0.5072</td>
+<td>0.8037</td>
 </tr>
 </tbody>
 </table>
@@ -606,12 +642,293 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 </div>
-<p>Investigate nonfinite forecasts before comparing models on different subsets. Check coverage separately for rainy and dry routes as well: aggregate coverage can hide a poorly calibrated subgroup. For tuning, reserve a validation split inside the training data, compare a small set of depth or support settings by CRPS, then evaluate the selected settings once on untouched test shipments. Use time or group splits when shipments are dependent. See the <a href="../estimators.html">Estimator Guide</a> for family-specific controls.</p>
+</section>
+<section id="coverage-comparison" class="level3">
+<h3 class="anchored" data-anchor-id="coverage-comparison">Coverage comparison</h3>
+<div id="e06880c6" class="cell" data-execution_count="14">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>lower_f <span class="op">=</span> dist_forest.ppf(<span class="fl">0.10</span>)[<span class="st">"MedHouseVal"</span>]</span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>upper_f <span class="op">=</span> dist_forest.ppf(<span class="fl">0.90</span>)[<span class="st">"MedHouseVal"</span>]</span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>covered_f <span class="op">=</span> ((y_true <span class="op">&gt;=</span> lower_f.values) <span class="op">&amp;</span> (y_true <span class="op">&lt;=</span> upper_f.values)).mean()</span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Tree   80% PI coverage: </span><span class="sc">{</span>covered<span class="sc">:.1%}</span><span class="ss">"</span>)</span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Forest 80% PI coverage: </span><span class="sc">{</span>covered_f<span class="sc">:.1%}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>Tree   80% PI coverage: 76.1%
+Forest 80% PI coverage: 94.1%</code></pre>
+</div>
+</div>
+</section>
+<section id="output_distribution-option" class="level3">
+<h3 class="anchored" data-anchor-id="output_distribution-option"><code>output_distribution</code> option</h3>
+<p><code>PartitionForestRegressor</code> supports two strategies for combining per-tree distributions:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th><code>output_distribution</code></th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>"merged"</code> (default)</td>
+<td>Merges all tree breakpoints into one <code>IntervalDistribution</code>. Full API support, computed once at predict time.</td>
+</tr>
+<tr class="even">
+<td><code>"mixture"</code></td>
+<td>Returns a <code>MixtureIntervalDistribution</code>. PDF/CDF/quantiles computed on-the-fly; avoids the merge cost.</td>
+</tr>
+</tbody>
+</table>
+<div id="65a9d6b3" class="cell" data-execution_count="15">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb21"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a>pf_mix <span class="op">=</span> PartitionForestRegressor(</span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a>    n_estimators<span class="op">=</span><span class="dv">50</span>,</span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a>    random_state<span class="op">=</span><span class="dv">42</span>,</span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>    output_distribution<span class="op">=</span><span class="st">"mixture"</span>,</span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>pf_mix.fit(X_train, y_train)</span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>dist_mix <span class="op">=</span> pf_mix.predict_proba(X_test)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+</section>
+<section id="feature-importances" class="level2">
+<h2 class="anchored" data-anchor-id="feature-importances">8. Feature Importances</h2>
+<p>Feature importances are accumulated log-loss gain across all splits:</p>
+<div id="cac702c9" class="cell" data-execution_count="16">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a>importances <span class="op">=</span> pt.get_feature_importances(normalize<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> feat, imp <span class="kw">in</span> importances.items():</span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"  </span><span class="sc">{</span>feat<span class="sc">:&gt;20s}</span><span class="ss">: </span><span class="sc">{</span>imp<span class="sc">:.4f}</span><span class="ss">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>    target_MedHouseVal: 0.2436
+                MedInc: 0.1911
+             Longitude: 0.1513
+              Latitude: 0.1367
+              AveOccup: 0.1089
+              AveRooms: 0.0481
+              HouseAge: 0.0434
+            Population: 0.0411
+             AveBedrms: 0.0358</code></pre>
+</div>
+</div>
 
 
 </section>
 
 </main> <!-- /main -->
+<script>
+  (() => {
+    const pythonKeywords = new Set([
+      "False",
+      "None",
+      "True",
+      "and",
+      "as",
+      "assert",
+      "async",
+      "await",
+      "break",
+      "case",
+      "class",
+      "continue",
+      "def",
+      "del",
+      "elif",
+      "else",
+      "except",
+      "finally",
+      "for",
+      "from",
+      "global",
+      "if",
+      "import",
+      "in",
+      "is",
+      "lambda",
+      "match",
+      "nonlocal",
+      "not",
+      "or",
+      "pass",
+      "raise",
+      "return",
+      "try",
+      "while",
+      "with",
+      "yield"
+    ]);
+
+    function escapeHtml(text) {
+      return text
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+    }
+
+    function previousNonWhitespace(text, index) {
+      for (let position = index - 1; position >= 0; position -= 1) {
+        if (!/\s/.test(text[position])) {
+          return text[position];
+        }
+      }
+      return "";
+    }
+
+    function dedupeMatches(matches) {
+      matches.sort((left, right) => {
+        if (left.start !== right.start) {
+          return left.start - right.start;
+        }
+        if (left.end !== right.end) {
+          return right.end - left.end;
+        }
+        return left.kind.localeCompare(right.kind);
+      });
+
+      const deduped = [];
+      for (const match of matches) {
+        const last = deduped[deduped.length - 1];
+        if (last && last.start === match.start && last.end === match.end) {
+          continue;
+        }
+        if (last && match.start < last.end) {
+          continue;
+        }
+        deduped.push(match);
+      }
+      return deduped;
+    }
+
+    function findMatches(fullText) {
+      const matches = [];
+      const callablePattern = /\b([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()/g;
+      for (const capture of fullText.matchAll(callablePattern)) {
+        const name = capture[1];
+        const start = capture.index;
+        if (pythonKeywords.has(name)) {
+          continue;
+        }
+        matches.push({
+          start,
+          end: start + name.length,
+          kind: previousNonWhitespace(fullText, start) === "." ? "method" : "function",
+        });
+      }
+
+      const keywordArgumentPattern = /\b([A-Za-z_][A-Za-z0-9_]*)(?==(?!=))/g;
+      for (const capture of fullText.matchAll(keywordArgumentPattern)) {
+        const name = capture[1];
+        const start = capture.index;
+        const previous = previousNonWhitespace(fullText, start);
+        if (previous !== "(" && previous !== ",") {
+          continue;
+        }
+        matches.push({ start, end: start + name.length, kind: "argument" });
+      }
+
+      return dedupeMatches(matches);
+    }
+
+    function renderTextAtom(atomText, atomStart, matches) {
+      const localMatches = matches.filter(
+        (match) => match.start >= atomStart && match.end <= atomStart + atomText.length
+      );
+      if (!localMatches.length) {
+        return escapeHtml(atomText);
+      }
+
+      let cursor = 0;
+      let html = "";
+      for (const match of localMatches) {
+        const localStart = match.start - atomStart;
+        const localEnd = match.end - atomStart;
+        html += escapeHtml(atomText.slice(cursor, localStart));
+        html += `<span class="pt-code-${match.kind}">${escapeHtml(
+          atomText.slice(localStart, localEnd)
+        )}</span>`;
+        cursor = localEnd;
+      }
+      html += escapeHtml(atomText.slice(cursor));
+      return html;
+    }
+
+    function retokenizeLine(lineElement) {
+      const atoms = Array.from(lineElement.childNodes).map((node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          return { type: "text", text: node.textContent ?? "" };
+        }
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return {
+            type: "html",
+            text: node.textContent ?? "",
+            html: node.outerHTML,
+          };
+        }
+        return { type: "text", text: "" };
+      });
+
+      const fullText = atoms.map((atom) => atom.text).join("");
+      const matches = findMatches(fullText);
+      if (!matches.length) {
+        return;
+      }
+
+      let offset = 0;
+      const rendered = atoms
+        .map((atom) => {
+          const atomStart = offset;
+          offset += atom.text.length;
+          if (atom.type === "html") {
+            return atom.html;
+          }
+          return renderTextAtom(atom.text, atomStart, matches);
+        })
+        .join("");
+
+      lineElement.innerHTML = rendered;
+    }
+
+    function retokenizeCodeBlock(codeElement) {
+      if (codeElement.dataset.ptRetokenized === "true") {
+        return;
+      }
+      if (!codeElement.classList.contains("python")) {
+        return;
+      }
+
+      const lineElements = Array.from(codeElement.children).filter(
+        (child) => child.tagName === "SPAN"
+      );
+      if (!lineElements.length) {
+        codeElement.dataset.ptRetokenized = "true";
+        return;
+      }
+
+      for (const lineElement of lineElements) {
+        retokenizeLine(lineElement);
+      }
+      codeElement.dataset.ptRetokenized = "true";
+    }
+
+    function applyRetokenization() {
+      const codeBlocks = document.querySelectorAll("pre > code.sourceCode.python");
+      for (const codeBlock of codeBlocks) {
+        retokenizeCodeBlock(codeBlock);
+      }
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", applyRetokenization, {
+        once: true,
+      });
+    } else {
+      applyRetokenization();
+    }
+  })();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
   window.document.addEventListener("DOMContentLoaded", function (event) {
     const icon = "";
@@ -1013,8 +1330,21 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   });
   </script>
 </div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+      &nbsp;
+    </div>   
+    <div class="nav-footer-center">
+<p>Built with <a href="https://quarto.org/">Quarto</a></p>
+<div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/tutorials/probabilistic_regression.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div>
+    <div class="nav-footer-right">
+      &nbsp;
+    </div>
+  </div>
+</footer>
 
 
 
 
-<footer class="footer"><div class="nav-footer"><div class="nav-footer-center"><div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/tutorials/probabilistic_regression.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div></div></footer></body></html>
+</body></html>

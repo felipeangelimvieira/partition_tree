@@ -2,13 +2,16 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.8.25">
+<meta name="generator" content="quarto-1.9.37">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>Python API reference – Partition Tree</title>
+<title>API Reference – Partition Tree</title>
 <style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
 code{white-space: pre-wrap;}
 span.smallcaps{font-variant: small-caps;}
 div.columns{display: flex; gap: min(4vw, 1.5em);}
@@ -67,15 +70,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <meta name="quarto:offset" content="./">
 <script src="site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
-<script src="site_libs/quarto-html/axe/axe-check.js" type="module"></script>
 <script src="site_libs/quarto-html/popper.min.js"></script>
 <script src="site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="site_libs/quarto-html/anchor.min.js"></script>
 <link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="site_libs/quarto-html/quarto-syntax-highlighting-7b89279ff1a6dce999919e0e67d4d9ec.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-acf12a64177840b8d86f2d4f01b2e9fb.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-a8976c3e89df70b272bdfba3d2fda974.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-fc7876cc03e732b58c10ef6871c115d6.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -104,6 +106,35 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   }
 }</script>
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -115,8 +146,6 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
-    <a href="./index.html" class="navbar-brand navbar-brand-logo">
-    </a>
     <a class="navbar-brand" href="./index.html">
     <span class="navbar-title">Partition Tree</span>
     </a>
@@ -128,86 +157,52 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link" href="./start.html"> 
-<span class="menu-text">Get started</span></a>
-  </li>  
-  <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-use-cases" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Use cases</span>
-    </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-use-cases">    
-        <li>
-    <a class="dropdown-item" href="./tutorials/classification.html">
- <span class="dropdown-text">Classification · sklearn</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="./tutorials/regression.html">
- <span class="dropdown-text">Regression · sklearn</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="./tutorials/probabilistic_regression.html">
- <span class="dropdown-text">Probabilistic regression · skpro</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="./tutorials/treatment.html">
- <span class="dropdown-text">Sample weighting · skcausal</span></a>
-  </li>  
-    </ul>
-  </li>
-  <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-practical-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Practical guides</span>
-    </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-practical-guides">    
-        <li>
-    <a class="dropdown-item" href="./data.html">
- <span class="dropdown-text">Use your own data</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="./marginal.html">
- <span class="dropdown-text">Predict with a subset of features</span></a>
-  </li>  
-        <li>
-    <a class="dropdown-item" href="./persistence.html">
- <span class="dropdown-text">Save and load models</span></a>
-  </li>  
-    </ul>
-  </li>
-  <li class="nav-item">
-    <a class="nav-link" href="./estimators.html"> 
-<span class="menu-text">Estimator Guide</span></a>
+    <a class="nav-link" href="./index.html"> 
+<span class="menu-text">Get Started</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="./theory.html"> 
-<span class="menu-text">How it works</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link active" href="./api.html" aria-current="page"> 
-<span class="menu-text">API reference</span></a>
+<span class="menu-text">Theory</span></a>
   </li>  
   <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-citation" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Citation</span>
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-tutorials" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Tutorials</span>
     </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-citation">    
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-tutorials">    
         <li>
-    <a class="dropdown-item" href="./citation.html#partition-tree-and-forest">
- <span class="dropdown-text">Partition Tree and Forest</span></a>
+    <a class="dropdown-item" href="./tutorials/sklearn.html">
+ <span class="dropdown-text">sklearn Interface</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./citation.html#balancing-weights">
- <span class="dropdown-text">Balancing weights</span></a>
+    <a class="dropdown-item" href="./tutorials/classification.html">
+ <span class="dropdown-text">Classification</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./citation.html#python-package">
- <span class="dropdown-text">Python package</span></a>
+    <a class="dropdown-item" href="./tutorials/regression.html">
+ <span class="dropdown-text">Regression</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./tutorials/probabilistic_regression.html">
+ <span class="dropdown-text">Probabilistic Regression</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./tutorials/skpro.html">
+ <span class="dropdown-text">skpro Interface</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./tutorials/quantized_target_skpro.html">
+ <span class="dropdown-text">Quantized Targets</span></a>
   </li>  
     </ul>
   </li>
+  <li class="nav-item">
+    <a class="nav-link active" href="./api.html" aria-current="page"> 
+<span class="menu-text">API Reference</span></a>
+  </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
   <li class="nav-item compact">
-    <a class="nav-link" href="https://github.com/felipeangelimvieira/partition_tree"> <i class="bi bi-github" role="img" aria-label="GitHub repository">
+    <a class="nav-link" href="https://github.com/felipeangelimvieira/partition_tree"> <i class="bi bi-github" role="img">
 </i> 
 <span class="menu-text"></span></a>
   </li>  
@@ -227,39 +222,20 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#input-conventions" id="toc-input-conventions" class="nav-link active" data-scroll-target="#input-conventions">Input conventions</a>
+  <li><a href="#partition_tree.sklearn" id="toc-partition_tree.sklearn" class="nav-link active" data-scroll-target="#partition_tree.sklearn"><code>partition_tree.sklearn</code></a>
   <ul class="collapse">
-  <li><a href="#outcome-types-and-support" id="toc-outcome-types-and-support" class="nav-link" data-scroll-target="#outcome-types-and-support">Outcome types and support</a></li>
-  <li><a href="#growth-and-sampling" id="toc-growth-and-sampling" class="nav-link" data-scroll-target="#growth-and-sampling">Growth and sampling</a></li>
-  <li><a href="#validation-and-early-stopping" id="toc-validation-and-early-stopping" class="nav-link" data-scroll-target="#validation-and-early-stopping">Validation and early stopping</a></li>
-  </ul></li>
-  <li><a href="#partition_tree.sklearn" id="toc-partition_tree.sklearn" class="nav-link" data-scroll-target="#partition_tree.sklearn"><code>partition_tree.sklearn</code></a>
-  <ul class="collapse">
-  <li><a href="#sklearn-partitiontreeclassifier" id="toc-sklearn-partitiontreeclassifier" class="nav-link" data-scroll-target="#sklearn-partitiontreeclassifier">PartitionTreeClassifier</a></li>
-  <li><a href="#sklearn-partitiontreeregressor" id="toc-sklearn-partitiontreeregressor" class="nav-link" data-scroll-target="#sklearn-partitiontreeregressor">PartitionTreeRegressor</a></li>
-  <li><a href="#sklearn-partitionforestclassifier" id="toc-sklearn-partitionforestclassifier" class="nav-link" data-scroll-target="#sklearn-partitionforestclassifier">PartitionForestClassifier</a></li>
-  <li><a href="#sklearn-partitionforestregressor" id="toc-sklearn-partitionforestregressor" class="nav-link" data-scroll-target="#sklearn-partitionforestregressor">PartitionForestRegressor</a></li>
-  <li><a href="#sklearn-flowpartitiontreeregressor" id="toc-sklearn-flowpartitiontreeregressor" class="nav-link" data-scroll-target="#sklearn-flowpartitiontreeregressor">FlowPartitionTreeRegressor</a></li>
+  <li><a href="#partitiontreeclassifier" id="toc-partitiontreeclassifier" class="nav-link" data-scroll-target="#partitiontreeclassifier"><code>PartitionTreeClassifier</code></a></li>
+  <li><a href="#partitionforestclassifier" id="toc-partitionforestclassifier" class="nav-link" data-scroll-target="#partitionforestclassifier"><code>PartitionForestClassifier</code></a></li>
+  <li><a href="#partitiontreeregressor" id="toc-partitiontreeregressor" class="nav-link" data-scroll-target="#partitiontreeregressor"><code>PartitionTreeRegressor</code></a></li>
+  <li><a href="#partitionforestregressor" id="toc-partitionforestregressor" class="nav-link" data-scroll-target="#partitionforestregressor"><code>PartitionForestRegressor</code></a></li>
   </ul></li>
   <li><a href="#partition_tree.skpro" id="toc-partition_tree.skpro" class="nav-link" data-scroll-target="#partition_tree.skpro"><code>partition_tree.skpro</code></a>
   <ul class="collapse">
-  <li><a href="#skpro-partitiontreeregressor" id="toc-skpro-partitiontreeregressor" class="nav-link" data-scroll-target="#skpro-partitiontreeregressor">PartitionTreeRegressor</a></li>
-  <li><a href="#skpro-partitionforestregressor" id="toc-skpro-partitionforestregressor" class="nav-link" data-scroll-target="#skpro-partitionforestregressor">PartitionForestRegressor</a></li>
-  <li><a href="#skpro-flowpartitiontreeregressor" id="toc-skpro-flowpartitiontreeregressor" class="nav-link" data-scroll-target="#skpro-flowpartitiontreeregressor">FlowPartitionTreeRegressor</a></li>
-  <li><a href="#distribution-objects" id="toc-distribution-objects" class="nav-link" data-scroll-target="#distribution-objects">Distribution objects</a></li>
+  <li><a href="#partitiontreeregressor-skpro" id="toc-partitiontreeregressor-skpro" class="nav-link" data-scroll-target="#partitiontreeregressor-skpro"><code>PartitionTreeRegressor</code> (skpro)</a></li>
+  <li><a href="#partitionforestregressor-skpro" id="toc-partitionforestregressor-skpro" class="nav-link" data-scroll-target="#partitionforestregressor-skpro"><code>PartitionForestRegressor</code> (skpro)</a></li>
+  <li><a href="#intervaldistribution" id="toc-intervaldistribution" class="nav-link" data-scroll-target="#intervaldistribution"><code>IntervalDistribution</code></a></li>
   </ul></li>
-  <li><a href="#partition_tree.skcausal" id="toc-partition_tree.skcausal" class="nav-link" data-scroll-target="#partition_tree.skcausal"><code>partition_tree.skcausal</code></a>
-  <ul class="collapse">
-  <li><a href="#skcausal-partitiontreedensity" id="toc-skcausal-partitiontreedensity" class="nav-link" data-scroll-target="#skcausal-partitiontreedensity">PartitionTreeDensity</a></li>
-  <li><a href="#skcausal-partitionforestdensity" id="toc-skcausal-partitionforestdensity" class="nav-link" data-scroll-target="#skcausal-partitionforestdensity">PartitionForestDensity</a></li>
-  <li><a href="#skcausal-balancingpartitiontreedensity" id="toc-skcausal-balancingpartitiontreedensity" class="nav-link" data-scroll-target="#skcausal-balancingpartitiontreedensity">BalancingPartitionTreeDensity</a></li>
-  <li><a href="#skcausal-balancingpartitionforestdensity" id="toc-skcausal-balancingpartitionforestdensity" class="nav-link" data-scroll-target="#skcausal-balancingpartitionforestdensity">BalancingPartitionForestDensity</a></li>
-  <li><a href="#balancing-input-data" id="toc-balancing-input-data" class="nav-link" data-scroll-target="#balancing-input-data">Balancing input data</a></li>
-  <li><a href="#skcausal-flowpartitiontreedensity" id="toc-skcausal-flowpartitiontreedensity" class="nav-link" data-scroll-target="#skcausal-flowpartitiontreedensity">FlowPartitionTreeDensity</a></li>
-  </ul></li>
-  <li><a href="#marginal-prediction" id="toc-marginal-prediction" class="nav-link" data-scroll-target="#marginal-prediction">Marginal prediction</a></li>
-  <li><a href="#native-conditional-laws" id="toc-native-conditional-laws" class="nav-link" data-scroll-target="#native-conditional-laws">Native conditional laws</a></li>
-  <li><a href="#saving-a-fitted-estimator" id="toc-saving-a-fitted-estimator" class="nav-link" data-scroll-target="#saving-a-fitted-estimator">Saving a fitted estimator</a></li>
+  <li><a href="#common-parameters" id="toc-common-parameters" class="nav-link" data-scroll-target="#common-parameters">Common Parameters</a></li>
   </ul>
 <div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/api.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></nav>
     </div>
@@ -268,7 +244,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
-<h1 class="title">Python API reference</h1>
+<h1 class="title">API Reference</h1>
 </div>
 
 
@@ -285,249 +261,36 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>See the <a href="./estimators.html">Estimator Guide</a> for model selection and task links. The signatures below show the Python adapter defaults. The sklearn and skpro regressors with the same name are separate classes. For causal weighting with Balancing Partition Tree or Forest, use the skcausal density adapter. <a href="./tutorials/treatment.html">Stabilized treatment weighting</a>.</p>
-<section id="input-conventions" class="level2">
-<h2 class="anchored" data-anchor-id="input-conventions">Input conventions</h2>
-<p>Use a pandas DataFrame for <code>X</code> with one observation per row and one named column per covariate. Use the names and feature schema from fitting again at prediction. The sklearn adapters also accept array-like features. DataFrames preserve column names and categorical dtypes, including when features mix numbers and categories.</p>
-<ul>
-<li><strong>sklearn classifiers</strong> take one label per row, such as a Series or one-dimensional array. <code>classes_</code> records the class order.</li>
-<li><strong>sklearn regressors</strong> take numeric outcomes. A Series, one-dimensional array, or one-column DataFrame describes a scalar outcome. Ordinary Tree and Ordinary Forest also support multi-output numeric point prediction.</li>
-<li><strong>skpro regressors</strong> take <code>X</code> and a single numeric target column in a pandas DataFrame. The column name and prediction index are carried into distribution forecasts and prediction tables. The optional <code>C</code> argument in the skpro fit signature belongs to the framework’s censoring interface.</li>
-<li><strong>skcausal estimators</strong> take pandas DataFrames for both covariates <code>X</code> and observed treatments <code>t</code>. Supply one treatment row per feature row. For a joint treatment, each column describes a coordinate of the same treatment tuple. Keep the names and types used at fit. The balancing adapters also accept Polars DataFrames. See <a href="#balancing-input-data">balancing input data</a>.</li>
-<li>Pair training and evaluation rows in order. Sample weights, where exposed, supply one weight per fitting row. Check the exact fit signature below for the spelling and availability of weights and validation data.</li>
-</ul>
-<p>The sklearn and skpro regressors raise <code>ValueError</code> when the nonmissing training values in a numeric outcome column are constant, including with automatic or explicit domain overrides.</p>
-<section id="outcome-types-and-support" class="level3">
-<h3 class="anchored" data-anchor-id="outcome-types-and-support">Outcome types and support</h3>
-<p>Feature and outcome names must not begin with the reserved prefix <code>__partition_tree_target__</code>. Public outcome labels are preserved in predictions. See <a href="./data.html">Use your own data</a> for preparing features and outcomes.</p>
-<p><code>from partition_tree import Domain</code> supplies <code>Domain.continuous()</code>, <code>Domain.integer()</code>, <code>Domain.categorical()</code>, and <code>Domain.quantized_continuous(resolution)</code>. For an adapter that supports the desired kind, pass an explicit mapping such as <code>dtype_overrides={"outcome": Domain.quantized_continuous(0.1)}</code>. An override does not expand an adapter’s supported outcome types. Use <code>dtype_overrides="auto"</code> to infer a grid independently for each numeric outcome, or <code>dtype_overrides={"column": "auto"}</code> for a named column. For an outcome, auto searches for a width that puts at least 95% of finite training values in bins with at least two observations. Numeric features use measurement grid inference. Categorical columns retain their type. The resulting grid is subject to the estimator’s domain constraints. Specify a width when the measurement precision is known.</p>
-<p>For a geometric law, a continuous density has units of inverse outcome volume. A probability mass is dimensionless. On a quantized coordinate, density is atom mass divided by the bin width. For Balancing laws, density is relative to the weighted empirical target marginal. Multiply it by the marginal mass of the atom to obtain the conditional probability.</p>
-<p>The sklearn Tree and Forest classifiers treat target values as categorical labels regardless of dtype, including integer-valued and fractional floats. Predictions and <code>classes_</code> retain the original label values.</p>
-<p>Treatment-density adapters encode Boolean treatment columns as categorical labels internally. Public piecewise laws retain the original treatment names and category values. Marginal laws accept original treatment values for <code>density</code> and <code>probability_mass</code>, including nullable Booleans. Selecting or mixing marginal laws preserves this input contract.</p>
-<p>The sklearn Flow regressor’s <code>predict_proba</code> laws use the original target label in <code>mean()</code>, including named Series and integer column labels.</p>
-</section>
-<section id="growth-and-sampling" class="level3">
-<h3 class="anchored" data-anchor-id="growth-and-sampling">Growth and sampling</h3>
-<ul>
-<li><code>max_leaves</code> and <code>max_depth</code> bound each grown tree. Separate X and Y split caps count accepted splits per tree, per forest member, or per Flow stage tree. A cap of zero disables splits on that axis. Distribution families use <code>max_x_splits</code> and <code>max_y_splits</code>. A cap of <code>None</code> leaves the corresponding axis uncapped; this is the default for Partition Tree and Partition Forest. Where exposed, <code>"sqrt2"</code> and <code>"sqrt4"</code> use the floor of the square root and fourth root of the fitting row count. For weighted sklearn Tree and Forest fits, these named split caps use the total training weight, so integer frequency weights give the same caps as repeating rows. Growth minima measure the supplied weight mass. When a metaestimator normalizes weights to sum to one, configure minima below one to allow splits.</li>
-<li><code>min_samples_xy</code> limits joint child support. <code>min_samples_x</code> and <code>min_samples_y</code> limit the marginal child support on their respective axes. <code>min_samples_split</code> limits parent support. Named sample-size rules include <code>"sqrt"</code>, <code>"log"</code> (natural logarithm), <code>"log2"</code>, and <code>"log10"</code>. Python resolves these from the fitting row count before native holdouts or tree sampling. For a sampling or validation fraction that accepts a named rule, the resolved count is divided by the row count, with a minimum of one row.</li>
-<li>The sklearn classifiers warn when the resolved <code>min_samples_y</code> exceeds the minority-class support, measured by count or supplied weight mass. This restriction can prevent separating a minority class into its own outcome cell. Fitting continues with the configured restriction.</li>
-<li><code>row_subsampling_per_tree</code> draws rows once at the root. Where supported, <code>row_subsampling_per_tree_with_replacement=True</code> allows repeated rows at a fraction of one. Ordinary Tree, Forest, Balancing, and Flow round the sample size down with a minimum of one.</li>
-<li><code>col_subsample_per_node</code> sets the share of eligible X columns searched at a node. If <code>col_subsample_per_tree</code> is also set, each node samples within that tree’s column pool. Both counts round up. The fractions lie in <code>(0, 1]</code>. Target split eligibility follows the target growth limits.</li>
-<li>Bin limits select candidate thresholds. Ordinary partitions and Flow expose <code>x_split_backend="exact"</code> for a distinct-value scan of ordered numeric features. Balancing accepts <code>None</code> on either bin axis for exact search there.</li>
-<li><code>n_jobs</code>, where exposed, scopes native tree work to a reusable Rayon pool. <code>None</code> uses the current pool, a positive integer sets its size, and <code>-1</code> uses available CPUs. Forest members and their split scans share that budget.</li>
-</ul>
-</section>
-<section id="validation-and-early-stopping" class="level3">
-<h3 class="anchored" data-anchor-id="validation-and-early-stopping">Validation and early stopping</h3>
-<p>Flow adapters accept the external pair <code>X_val</code> and <code>y_val</code> in <code>fit</code>. Both Flow adapters also provide <code>fit_with_validation</code>. An explicit holdout takes precedence over the configured <code>validation_fraction</code>. When configured, <code>early_stopping_rounds</code> counts patience in Flow layers. Flow retains a prefix for each member and records attempted scores in <code>validation_losses_</code>. Read the family pages for support and criterion details.</p>
-</section>
-</section>
 <section id="partition_tree.sklearn" class="level2">
 <h2 class="anchored" data-anchor-id="partition_tree.sklearn"><code>partition_tree.sklearn</code></h2>
-<p>Use the <a href="./tutorials/classification.html">classification tutorial</a> for labels and class probabilities and the <a href="./tutorials/regression.html">point regression tutorial</a> for conditional means. Classifier <code>predict_proba(X)</code> returns a NumPy array of shape <code>(n_queries, n_classes)</code> in <code>classes_</code> order. Classifier <code>predict(X)</code> returns one original label per row. Regressor <code>predict(X)</code> returns a NumPy array of conditional means with shape <code>(n_queries,)</code> for a scalar target and <code>(n_queries, n_outputs)</code> for supported multi-output fits. <code>fit</code> and <code>fit_with_validation</code> return the estimator.</p>
-<section id="sklearn-partitiontreeclassifier" class="level3">
-<h3 class="anchored" data-anchor-id="sklearn-partitiontreeclassifier">PartitionTreeClassifier</h3>
-<p><a href="./families/partition-tree.html">Partition Tree guide</a> · <a href="./tutorials/classification.html">Classification tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeClassifier</span></span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionTreeClassifier</span><span class="pt-p">(</span></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_volume_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_split_backend</span><span class="pt-o">=</span><span class="pt-s2">&quot;histogram&quot;</span><span class="pt-p">,</span></span>
-<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">loss</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">42</span><span class="pt-p">,</span></span>
-<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
-<p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
-<ul>
-<li><code>apply_x(X)</code>. Return a list of reachable leaf indices for each feature row.</li>
-<li><code>apply_xy(X, y)</code>. Return the leaf reached by each paired feature and outcome row.</li>
-<li><code>get_leaves_info()</code>. Return fitted leaf metadata.</li>
-<li><code>predict_marginal(X, *, over, reference=None, reference_sample_weights=None)</code>. An indexed DataFrame of class probabilities in <code>classes_</code> order.</li>
-</ul>
+<p>Standard scikit-learn–compatible estimators for classification and regression.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> partition_tree.sklearn <span class="im">import</span> (</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    PartitionTreeClassifier,</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    PartitionForestClassifier,</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    PartitionTreeRegressor,</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    PartitionForestRegressor,</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<hr>
+<section id="partitiontreeclassifier" class="level3">
+<h3 class="anchored" data-anchor-id="partitiontreeclassifier"><code>PartitionTreeClassifier</code></h3>
+<p>A single Partition Tree for classification tasks.</p>
+<p><strong>Inherits:</strong> <code>sklearn.base.ClassifierMixin</code>, <code>sklearn.base.BaseEstimator</code></p>
+<section id="constructor" class="level4">
+<h4 class="anchored" data-anchor-id="constructor">Constructor</h4>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>PartitionTreeClassifier(</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    max_leaves<span class="op">=</span><span class="dv">101</span>,</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    boundaries_expansion_factor<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    min_samples_xy<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    min_samples_x<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    min_samples_y<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    min_gain<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    max_depth<span class="op">=</span><span class="dv">1000</span>,</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    min_samples_split<span class="op">=</span><span class="fl">2.0</span>,</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
-<section id="sklearn-partitiontreeregressor" class="level3">
-<h3 class="anchored" data-anchor-id="sklearn-partitiontreeregressor">PartitionTreeRegressor</h3>
-<p><a href="./families/partition-tree.html">Partition Tree guide</a> · <a href="./tutorials/regression.html">Regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeRegressor</span></span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionTreeRegressor</span><span class="pt-p">(</span></span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_volume_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_split_backend</span><span class="pt-o">=</span><span class="pt-s2">&quot;histogram&quot;</span><span class="pt-p">,</span></span>
-<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">loss</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">42</span><span class="pt-p">,</span></span>
-<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-s2">&quot;auto&quot;</span><span class="pt-p">,</span></span>
-<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb2-24"><a href="#cb2-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
-<p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
-<p>Use the skpro adapter for a labeled full-law prediction alongside the point estimate.</p>
-<ul>
-<li><code>predict_marginal(X, *, over, reference=None, reference_sample_weights=None)</code>. A native batch of row-aligned conditional target laws.</li>
-</ul>
-</section>
-<section id="sklearn-partitionforestclassifier" class="level3">
-<h3 class="anchored" data-anchor-id="sklearn-partitionforestclassifier">PartitionForestClassifier</h3>
-<p><a href="./families/partition-forest.html">Partition Forest guide</a> · <a href="./tutorials/classification.html">Classification tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestClassifier</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionForestClassifier</span><span class="pt-p">(</span></span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
-<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_volume_fraction</span><span class="pt-o">=</span><span class="pt-mi">0</span><span class="pt-p">,</span></span>
-<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-mf">0.8</span><span class="pt-p">,</span></span>
-<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-mf">0.8</span><span class="pt-p">,</span></span>
-<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_split_backend</span><span class="pt-o">=</span><span class="pt-s2">&quot;histogram&quot;</span><span class="pt-p">,</span></span>
-<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">loss</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
-<p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
-<ul>
-<li><code>predict_marginal(X, *, over, reference=None, reference_sample_weights=None)</code>. An indexed DataFrame of class probabilities in <code>classes_</code> order.</li>
-</ul>
-</section>
-<section id="sklearn-partitionforestregressor" class="level3">
-<h3 class="anchored" data-anchor-id="sklearn-partitionforestregressor">PartitionForestRegressor</h3>
-<p><a href="./families/partition-forest.html">Partition Forest guide</a> · <a href="./tutorials/regression.html">Regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestRegressor</span></span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionForestRegressor</span><span class="pt-p">(</span></span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_volume_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_split_backend</span><span class="pt-o">=</span><span class="pt-s2">&quot;histogram&quot;</span><span class="pt-p">,</span></span>
-<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">loss</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">42</span><span class="pt-p">,</span></span>
-<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-s2">&quot;auto&quot;</span><span class="pt-p">,</span></span>
-<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
-<p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
-<p>Use the skpro adapter for a labeled full-law prediction alongside the point estimate.</p>
-<ul>
-<li><code>predict_marginal(X, *, over, reference=None, reference_sample_weights=None)</code>. A native batch of row-aligned conditional target laws.</li>
-</ul>
-</section>
-<section id="sklearn-flowpartitiontreeregressor" class="level3">
-<h3 class="anchored" data-anchor-id="sklearn-flowpartitiontreeregressor">FlowPartitionTreeRegressor</h3>
-<p><a href="./families/flow.html">Flow Partition Tree guide</a> · <a href="./tutorials/regression.html">Regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">FlowPartitionTreeRegressor</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">FlowPartitionTreeRegressor</span><span class="pt-p">(</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_rounds</span><span class="pt-o">=</span><span class="pt-mi">10000</span><span class="pt-p">,</span></span>
-<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">learning_rate</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_smoothing_lambda</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">base_cdf</span><span class="pt-o">=</span><span class="pt-s2">&quot;affine&quot;</span><span class="pt-p">,</span></span>
-<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">base_cdf_knots</span><span class="pt-o">=</span><span class="pt-mi">64</span><span class="pt-p">,</span></span>
-<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-mi">4</span><span class="pt-p">,</span></span>
-<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_volume_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">validation_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.15</span><span class="pt-p">,</span></span>
-<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">early_stopping_rounds</span><span class="pt-o">=</span><span class="pt-mi">200</span><span class="pt-p">,</span></span>
-<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_split_backend</span><span class="pt-o">=</span><span class="pt-s2">&quot;histogram&quot;</span><span class="pt-p">,</span></span>
-<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_members</span><span class="pt-o">=</span><span class="pt-mi">5</span><span class="pt-p">,</span></span>
-<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_exhaustive_members</span><span class="pt-o">=</span><span class="pt-mi">1</span><span class="pt-p">,</span></span>
-<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">validation_criterion</span><span class="pt-o">=</span><span class="pt-s2">&quot;nll&quot;</span><span class="pt-p">,</span></span>
-<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">objective</span><span class="pt-o">=</span><span class="pt-s2">&quot;nll&quot;</span><span class="pt-p">,</span></span>
-<span id="cb5-27"><a href="#cb5-27" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_density_floor</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb5-28"><a href="#cb5-28" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_gain_mode</span><span class="pt-o">=</span><span class="pt-s2">&quot;unconstrained&quot;</span><span class="pt-p">,</span></span>
-<span id="cb5-29"><a href="#cb5-29" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-30"><a href="#cb5-30" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-31"><a href="#cb5-31" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">member_pair_budget</span><span class="pt-o">=</span><span class="pt-mi">32</span><span class="pt-p">,</span></span>
-<span id="cb5-32"><a href="#cb5-32" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-33"><a href="#cb5-33" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-34"><a href="#cb5-34" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-35"><a href="#cb5-35" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-36"><a href="#cb5-36" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">False</span><span class="pt-p">,</span></span>
-<span id="cb5-37"><a href="#cb5-37" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb5-38"><a href="#cb5-38" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb5-39"><a href="#cb5-39" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Fit with <code>fit(X, y, *, X_val=None, y_val=None)</code>.</p>
-<p>An external holdout can also be supplied with <code>fit_with_validation(X, y, X_val, y_val)</code>.</p>
-<ul>
-<li><code>predict_proba(X)</code>. A list of conditional distributions with public target labels, one per query row.</li>
-<li><code>predict_pdf(X, y)</code>. Return a conditional density per paired row.</li>
-<li><code>predict_pmf(X, y)</code>. Return a conditional atom mass per paired row.</li>
-<li><code>predict_cdf(X, y)</code>. Return a conditional cumulative probability per paired row.</li>
-<li><code>predict_quantiles(X, alphas)</code>. Return a NumPy array of shape <code>(n_queries, len(alphas))</code>.</li>
-<li><code>predict_log_prob(X, y)</code>. Return a log density or log atom mass per paired row.</li>
-<li><code>predict_marginal(X, *, over, reference, reference_sample_weights=None)</code>. A native batch of row-aligned conditional target laws.</li>
-</ul>
-<p>Fitted diagnostics include <code>member_layer_counts_</code>, <code>split_counts_</code>, and <code>validation_losses_</code>.</p>
-</section>
-</section>
-<section id="partition_tree.skpro" class="level2">
-<h2 class="anchored" data-anchor-id="partition_tree.skpro"><code>partition_tree.skpro</code></h2>
-<p>Keep the forecast from <code>predict_proba(X)</code> to query several outcomes or probability levels for the same feature rows. See the <a href="./tutorials/probabilistic_regression.html">probabilistic regression tutorial</a>.</p>
+<section id="methods" class="level4">
+<h4 class="anchored" data-anchor-id="methods">Methods</h4>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 50%">
@@ -536,160 +299,80 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <thead>
 <tr class="header">
 <th>Method</th>
-<th>Return</th>
+<th>Description</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
-<td><code>fit(X, y, C=None)</code></td>
-<td>The fitted estimator. Adapter-specific arguments appear below.</td>
+<td><code>fit(X, y, sample_weights=None)</code></td>
+<td>Fit the tree on training data</td>
 </tr>
 <tr class="even">
 <td><code>predict(X)</code></td>
-<td>A DataFrame of conditional means with the query index and fitted target column.</td>
+<td>Predict class labels</td>
 </tr>
 <tr class="odd">
 <td><code>predict_proba(X)</code></td>
-<td>A labeled skpro distribution, typically with shape <code>(n_queries, 1)</code> for scalar targets.</td>
+<td>Predict class probabilities — <code>np.ndarray</code> of shape <code>(n_samples, n_classes)</code></td>
 </tr>
 <tr class="even">
-<td><code>predict_quantiles(X, alpha=[0.1, 0.5, 0.9])</code></td>
-<td>A DataFrame with target and quantile-level columns.</td>
+<td><code>apply(X)</code></td>
+<td>Return the leaf index for each sample</td>
 </tr>
 <tr class="odd">
-<td><code>predict_interval(X, coverage=0.9)</code></td>
-<td>A DataFrame with target, coverage, and lower/upper bound columns for central intervals.</td>
-</tr>
-<tr class="even">
-<td><code>predict_marginal(X, *, over, reference, reference_sample_weights=None)</code></td>
-<td>Labeled distribution averaged over a reference population. For Tree and Forest the reference is optional.</td>
+<td><code>get_leaves_info()</code></td>
+<td>Return metadata for each leaf</td>
 </tr>
 </tbody>
 </table>
-<section id="skpro-partitiontreeregressor" class="level3">
-<h3 class="anchored" data-anchor-id="skpro-partitiontreeregressor">PartitionTreeRegressor</h3>
-<p><a href="./families/partition-tree.html">Partition Tree guide</a> · <a href="./tutorials/probabilistic_regression.html">Probabilistic regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeRegressor</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionTreeRegressor</span><span class="pt-p">(</span></span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_volume_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_split_backend</span><span class="pt-o">=</span><span class="pt-s2">&quot;histogram&quot;</span><span class="pt-p">,</span></span>
-<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">loss</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">42</span><span class="pt-p">,</span></span>
-<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-s2">&quot;auto&quot;</span><span class="pt-p">,</span></span>
-<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Fit with <code>fit(X, y, C=None)</code>.</p>
-<p><code>predict_proba(X)</code> returns <code>IntervalDistribution</code>. See <a href="#distribution-objects">distribution objects</a> for probability queries.</p>
-<ul>
-<li><code>apply_x(X)</code>. Return a list of reachable leaf indices for each feature row.</li>
-<li><code>apply_xy(X, y)</code>. Return the leaf reached by each paired feature and outcome row.</li>
-<li><code>get_leaves_info()</code>. Return fitted leaf metadata.</li>
-<li><code>get_feature_importances(normalize=True)</code>. Return feature split-gain importances by name.</li>
-</ul>
 </section>
-<section id="skpro-partitionforestregressor" class="level3">
-<h3 class="anchored" data-anchor-id="skpro-partitionforestregressor">PartitionForestRegressor</h3>
-<p><a href="./families/partition-forest.html">Partition Forest guide</a> · <a href="./tutorials/probabilistic_regression.html">Probabilistic regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestRegressor</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionForestRegressor</span><span class="pt-p">(</span></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
-<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_volume_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_split_backend</span><span class="pt-o">=</span><span class="pt-s2">&quot;histogram&quot;</span><span class="pt-p">,</span></span>
-<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">loss</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">42</span><span class="pt-p">,</span></span>
-<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-s2">&quot;auto&quot;</span><span class="pt-p">,</span></span>
-<span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb7-25"><a href="#cb7-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb7-26"><a href="#cb7-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Fit with <code>fit(X, y, C=None)</code>.</p>
-<p><code>predict_proba(X)</code> returns <code>IntervalDistribution</code>. See <a href="#distribution-objects">distribution objects</a> for probability queries.</p>
+<section id="attributes" class="level4">
+<h4 class="anchored" data-anchor-id="attributes">Attributes</h4>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Attribute</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>classes_</code></td>
+<td>Array of class labels learned during <code>fit</code></td>
+</tr>
+<tr class="even">
+<td><code>partition_tree_</code></td>
+<td>Internal tree object (available after <code>fit</code>)</td>
+</tr>
+</tbody>
+</table>
+<hr>
 </section>
-<section id="skpro-flowpartitiontreeregressor" class="level3">
-<h3 class="anchored" data-anchor-id="skpro-flowpartitiontreeregressor">FlowPartitionTreeRegressor</h3>
-<p><a href="./families/flow.html">Flow Partition Tree guide</a> · <a href="./tutorials/probabilistic_regression.html">Probabilistic regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">FlowPartitionTreeRegressor</span></span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">FlowPartitionTreeRegressor</span><span class="pt-p">(</span></span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_rounds</span><span class="pt-o">=</span><span class="pt-mi">10000</span><span class="pt-p">,</span></span>
-<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">learning_rate</span><span class="pt-o">=</span><span class="pt-mf">0.1</span><span class="pt-p">,</span></span>
-<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_smoothing_lambda</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">base_cdf</span><span class="pt-o">=</span><span class="pt-s2">&quot;affine&quot;</span><span class="pt-p">,</span></span>
-<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">base_cdf_knots</span><span class="pt-o">=</span><span class="pt-mi">64</span><span class="pt-p">,</span></span>
-<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-mi">4</span><span class="pt-p">,</span></span>
-<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_volume_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">validation_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.15</span><span class="pt-p">,</span></span>
-<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">early_stopping_rounds</span><span class="pt-o">=</span><span class="pt-mi">200</span><span class="pt-p">,</span></span>
-<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">False</span><span class="pt-p">,</span></span>
-<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_split_backend</span><span class="pt-o">=</span><span class="pt-s2">&quot;histogram&quot;</span><span class="pt-p">,</span></span>
-<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_members</span><span class="pt-o">=</span><span class="pt-mi">5</span><span class="pt-p">,</span></span>
-<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_exhaustive_members</span><span class="pt-o">=</span><span class="pt-mi">1</span><span class="pt-p">,</span></span>
-<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">validation_criterion</span><span class="pt-o">=</span><span class="pt-s2">&quot;nll&quot;</span><span class="pt-p">,</span></span>
-<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">objective</span><span class="pt-o">=</span><span class="pt-s2">&quot;nll&quot;</span><span class="pt-p">,</span></span>
-<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_density_floor</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_gain_mode</span><span class="pt-o">=</span><span class="pt-s2">&quot;unconstrained&quot;</span><span class="pt-p">,</span></span>
-<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">member_pair_budget</span><span class="pt-o">=</span><span class="pt-mi">32</span><span class="pt-p">,</span></span>
-<span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Fit with <code>fit(X, y, C=None, *, X_val=None, y_val=None)</code>.</p>
-<p>An external holdout can also be supplied with <code>fit_with_validation(X, y, X_val, y_val)</code>.</p>
-<p><code>predict_proba(X)</code> returns an <code>IntervalDistribution</code> for continuous targets or a <code>QuantizedDistribution</code> for lattice targets. See <a href="#distribution-objects">distribution objects</a> for probability queries.</p>
-<ul>
-<li><code>predict_pdf(X, y)</code>. Return a conditional density per paired row.</li>
-<li><code>predict_pmf(X, y)</code>. Return a conditional atom mass per paired row.</li>
-<li><code>predict_log_prob(X, y)</code>. Return a log density or log atom mass per paired row.</li>
-</ul>
-<p>Fitted diagnostics include <code>member_layer_counts_</code>, <code>split_counts_</code>, and <code>validation_losses_</code>.</p>
 </section>
-<section id="distribution-objects" class="level3">
-<h3 class="anchored" data-anchor-id="distribution-objects">Distribution objects</h3>
-<p><code>predict_proba(X)</code> on a skpro regressor returns an indexed distribution for an entire batch of feature rows. Methods accept a scalar broadcast to all rows or a pandas target frame with the forecast index and columns. The result of a row-wise query is a labeled DataFrame. Use <code>law.iloc[[0]]</code> to keep a one-row labeled forecast.</p>
+<section id="partitionforestclassifier" class="level3">
+<h3 class="anchored" data-anchor-id="partitionforestclassifier"><code>PartitionForestClassifier</code></h3>
+<p>Ensemble of Partition Trees for classification (bagging with density averaging).</p>
+<p><strong>Inherits:</strong> <code>sklearn.base.ClassifierMixin</code>, <code>sklearn.base.BaseEstimator</code></p>
+<section id="constructor-1" class="level4">
+<h4 class="anchored" data-anchor-id="constructor-1">Constructor</h4>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>PartitionForestClassifier(</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    n_estimators<span class="op">=</span><span class="dv">100</span>,</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    max_leaves<span class="op">=</span><span class="dv">101</span>,</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    boundaries_expansion_factor<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    min_samples_xy<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    min_samples_x<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    min_samples_y<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    min_gain<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    max_depth<span class="op">=</span><span class="dv">5</span>,</span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    min_samples_split<span class="op">=</span><span class="fl">2.0</span>,</span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    max_samples<span class="op">=</span><span class="fl">0.8</span>,</span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    max_features<span class="op">=</span><span class="fl">0.8</span>,</span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    random_state<span class="op">=</span><span class="va">None</span>,</span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="methods-1" class="level4">
+<h4 class="anchored" data-anchor-id="methods-1">Methods</h4>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 50%">
@@ -697,201 +380,668 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </colgroup>
 <thead>
 <tr class="header">
-<th>Query</th>
-<th>Meaning</th>
+<th>Method</th>
+<th>Description</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
-<td><code>law.pdf(y)</code>, <code>law.log_pdf(y)</code></td>
-<td>Density and its logarithm in the original outcome units.</td>
+<td><code>fit(X, y, sample_weights=None)</code></td>
+<td>Fit the forest on training data</td>
 </tr>
 <tr class="even">
-<td><code>law.pmf(y)</code></td>
-<td>Probability of an empirical atom or quantized outcome bin.</td>
+<td><code>predict(X)</code></td>
+<td>Predict class labels (majority vote from averaged probabilities)</td>
 </tr>
 <tr class="odd">
-<td><code>law.cdf(y)</code></td>
-<td>Probability of an outcome at or below the query.</td>
-</tr>
-<tr class="even">
-<td><code>law.ppf(p)</code></td>
-<td>Generalized inverse CDF at probabilities in <code>[0, 1]</code>.</td>
-</tr>
-<tr class="odd">
-<td><code>law.mean()</code>, <code>law.var()</code></td>
-<td>Conditional moments. Check the object’s skpro capabilities for exact and approximate methods.</td>
-</tr>
-<tr class="even">
-<td><code>law.energy(y)</code>, <code>law.energy()</code></td>
-<td>Expected absolute difference from a value or between independent draws. For scalar targets, CRPS is the former minus half the latter.</td>
+<td><code>predict_proba(X)</code></td>
+<td>Predict class probabilities — <code>np.ndarray</code> of shape <code>(n_samples, n_classes)</code></td>
 </tr>
 </tbody>
 </table>
+<hr>
+</section>
+</section>
+<section id="partitiontreeregressor" class="level3">
+<h3 class="anchored" data-anchor-id="partitiontreeregressor"><code>PartitionTreeRegressor</code></h3>
+<p>A single Partition Tree for regression tasks.</p>
+<p><strong>Inherits:</strong> <code>sklearn.base.RegressorMixin</code>, <code>sklearn.base.BaseEstimator</code></p>
+<section id="constructor-2" class="level4">
+<h4 class="anchored" data-anchor-id="constructor-2">Constructor</h4>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>PartitionTreeRegressor(</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    max_leaves<span class="op">=</span><span class="dv">101</span>,</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    boundaries_expansion_factor<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    min_samples_xy<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    min_samples_x<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    min_samples_y<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    min_gain<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    max_depth<span class="op">=</span><span class="dv">5</span>,</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    min_samples_split<span class="op">=</span><span class="fl">2.0</span>,</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="methods-2" class="level4">
+<h4 class="anchored" data-anchor-id="methods-2">Methods</h4>
 <table class="caption-top table">
-<colgroup>
-<col style="width: 50%">
-<col style="width: 50%">
-</colgroup>
 <thead>
 <tr class="header">
-<th>Public class</th>
-<th>Representation and where it appears</th>
+<th>Method</th>
+<th>Description</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
+<td><code>fit(X, y, sample_weights=None)</code></td>
+<td>Fit the tree on training data</td>
+</tr>
+<tr class="even">
+<td><code>predict(X)</code></td>
+<td>Predict target values — <code>np.ndarray</code></td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+</section>
+<section id="partitionforestregressor" class="level3">
+<h3 class="anchored" data-anchor-id="partitionforestregressor"><code>PartitionForestRegressor</code></h3>
+<p>Ensemble of Partition Trees for regression.</p>
+<p><strong>Inherits:</strong> <code>sklearn.base.RegressorMixin</code>, <code>sklearn.base.BaseEstimator</code></p>
+<section id="constructor-3" class="level4">
+<h4 class="anchored" data-anchor-id="constructor-3">Constructor</h4>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>PartitionForestRegressor(</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    n_estimators<span class="op">=</span><span class="dv">100</span>,</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    max_leaves<span class="op">=</span><span class="dv">101</span>,</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    boundaries_expansion_factor<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    min_samples_xy<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    min_samples_x<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    min_samples_y<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    min_gain<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    max_depth<span class="op">=</span><span class="dv">5</span>,</span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    min_samples_split<span class="op">=</span><span class="fl">2.0</span>,</span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>    max_samples<span class="op">=</span><span class="fl">0.8</span>,</span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>    max_features<span class="op">=</span><span class="fl">0.8</span>,</span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>    random_state<span class="op">=</span><span class="dv">42</span>,</span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="methods-3" class="level4">
+<h4 class="anchored" data-anchor-id="methods-3">Methods</h4>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fit(X, y, sample_weights=None)</code></td>
+<td>Fit the forest on training data</td>
+</tr>
+<tr class="even">
+<td><code>predict(X)</code></td>
+<td>Predict target values — <code>np.ndarray</code></td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+</section>
+</section>
+<section id="partition_tree.skpro" class="level2">
+<h2 class="anchored" data-anchor-id="partition_tree.skpro"><code>partition_tree.skpro</code></h2>
+<p>Probabilistic regressors that return full predictive distributions, based on skpro’s <code>BaseProbaRegressor</code>.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> partition_tree.skpro <span class="im">import</span> (</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    PartitionTreeRegressor,</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    PartitionForestRegressor,</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    IntervalDistribution,</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<hr>
+<section id="partitiontreeregressor-skpro" class="level3">
+<h3 class="anchored" data-anchor-id="partitiontreeregressor-skpro"><code>PartitionTreeRegressor</code> (skpro)</h3>
+<p>A single Partition Tree for probabilistic regression.</p>
+<p><strong>Inherits:</strong> <code>skpro.regression.base.BaseProbaRegressor</code></p>
+<section id="constructor-4" class="level4">
+<h4 class="anchored" data-anchor-id="constructor-4">Constructor</h4>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>PartitionTreeRegressor(</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    max_leaves<span class="op">=</span><span class="dv">101</span>,</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    boundaries_expansion_factor<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    min_samples_xy<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    min_samples_x<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    min_samples_y<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    min_gain<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    max_depth<span class="op">=</span><span class="dv">5</span>,</span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    min_samples_split<span class="op">=</span><span class="fl">2.0</span>,</span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="methods-4" class="level4">
+<h4 class="anchored" data-anchor-id="methods-4">Methods</h4>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Returns</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fit(X, y)</code></td>
+<td><code>self</code></td>
+<td>Fit the tree</td>
+</tr>
+<tr class="even">
+<td><code>predict(X)</code></td>
+<td><code>pd.DataFrame</code></td>
+<td>Point predictions (posterior mean)</td>
+</tr>
+<tr class="odd">
+<td><code>predict_proba(X)</code></td>
 <td><code>IntervalDistribution</code></td>
-<td>Piecewise-uniform law with density constant inside each interval. Tree and Forest return this object, as does continuous Flow. Provides exact mean, variance, density, CDF, quantiles, and energy. For Tree or Forest fit on a lattice, integrate across a full bin with a CDF difference to obtain its probability mass.</td>
+<td>Full predictive distribution</td>
 </tr>
 <tr class="even">
-<td><code>ConditionalDistribution</code></td>
-<td>Standalone wrapper for a native batch of scalar conditional laws. Supply the target column name and measure type. Discrete laws provide atom probabilities through <code>pmf</code> and return zero from <code>pdf</code>.</td>
+<td><code>apply(X)</code></td>
+<td>array</td>
+<td>Leaf index per sample</td>
 </tr>
 <tr class="odd">
-<td><code>QuantizedDistribution</code></td>
-<td>Lattice law for quantized Flow. The PMF gives bin mass and the PDF gives bin mass divided by resolution. Quantiles are lattice representatives.</td>
+<td><code>get_leaves_info()</code></td>
+<td><code>list[dict]</code></td>
+<td>Metadata for each leaf</td>
+</tr>
+<tr class="even">
+<td><code>get_feature_importances(normalize=True)</code></td>
+<td><code>dict</code></td>
+<td>Feature importances from split gains</td>
 </tr>
 </tbody>
 </table>
-<p>For a self-contained example, this interval law assigns density <code>0.5</code> throughout the interval from 0 to 2.</p>
-<p>The constructor is <code>IntervalDistribution(intervals, pdf_values, scalar=False, index=None, columns=None)</code>. Use <code>scalar=True</code> for one unlabeled distribution, or <code>index</code> and <code>columns</code> to label a batch.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">IntervalDistribution</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">law</span> <span class="pt-o">=</span> <span class="pt-nf">IntervalDistribution</span><span class="pt-p">([[(</span><span class="pt-mf">0.0</span><span class="pt-p">,</span> <span class="pt-mf">2.0</span><span class="pt-p">)]],</span> <span class="pt-p">[[</span><span class="pt-mf">0.5</span><span class="pt-p">]])</span></span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="pt-n">law</span><span class="pt-o">.</span><span class="pt-nf">cdf</span><span class="pt-p">(</span><span class="pt-mf">1.0</span><span class="pt-p">)</span>  <span class="pt-c1"># 0.5</span></span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="pt-n">law</span><span class="pt-o">.</span><span class="pt-nf">ppf</span><span class="pt-p">(</span><span class="pt-mf">0.75</span><span class="pt-p">)</span>  <span class="pt-c1"># 1.5</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<hr>
 </section>
 </section>
-<section id="partition_tree.skcausal" class="level2">
-<h2 class="anchored" data-anchor-id="partition_tree.skcausal"><code>partition_tree.skcausal</code></h2>
-<p>Follow the <a href="./tutorials/treatment.html">treatment tutorial</a> for a direct comparison of conditional treatment probabilities and stabilized ratios. <code>fit(X, t)</code> returns the fitted estimator. <code>predict_density(X, t)</code> returns a NumPy array of shape <code>(n_queries, 1)</code> with one score per paired row. For a joint treatment, the score is for the full treatment tuple.</p>
-<p>For a conditional adapter, pass an unfitted <code>estimator</code> to configure the underlying model. Use the corresponding skpro regressor for numeric treatment and the sklearn classifier for categorical treatment. For a joint fit, use the corresponding skpro regressor even when the tuple contains categorical coordinates. The two Balancing adapters accept their model parameters directly.</p>
-<p>Categorical treatment scores are class probabilities. Numeric Tree and Forest adapters evaluate interval densities per unit of treatment, including when the underlying model is fit on a quantized lattice. This convention applies to both scalar and joint treatments; categorical coordinates in a joint treatment use probability mass. The scalar Flow adapter evaluates bin mass when the fitted law is quantized.</p>
-<section id="skcausal-partitiontreedensity" class="level3">
-<h3 class="anchored" data-anchor-id="skcausal-partitiontreedensity">PartitionTreeDensity</h3>
-<p><a href="./families/partition-tree.html">Partition Tree guide</a> · <a href="./tutorials/treatment.html">Treatment tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeDensity</span></span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionTreeDensity</span><span class="pt-p">(</span><span class="pt-n">estimator</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Supports scalar numerical or categorical treatment, and joint treatment with numeric and categorical coordinates. See the framework methods above.</p>
+<section id="partitionforestregressor-skpro" class="level3">
+<h3 class="anchored" data-anchor-id="partitionforestregressor-skpro"><code>PartitionForestRegressor</code> (skpro)</h3>
+<p>Ensemble of Partition Trees for probabilistic regression.</p>
+<p><strong>Inherits:</strong> <code>skpro.regression.base.BaseProbaRegressor</code></p>
+<section id="constructor-5" class="level4">
+<h4 class="anchored" data-anchor-id="constructor-5">Constructor</h4>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>PartitionForestRegressor(</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    n_estimators<span class="op">=</span><span class="dv">100</span>,</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    max_leaves<span class="op">=</span><span class="dv">101</span>,</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    boundaries_expansion_factor<span class="op">=</span><span class="fl">0.1</span>,</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    min_samples_xy<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    min_samples_x<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    min_samples_y<span class="op">=</span><span class="fl">1.0</span>,</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    min_gain<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    min_volume_fraction<span class="op">=</span><span class="fl">0.0</span>,</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    max_depth<span class="op">=</span><span class="dv">5</span>,</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    min_samples_split<span class="op">=</span><span class="fl">2.0</span>,</span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    seed<span class="op">=</span><span class="dv">42</span>,</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
-<section id="skcausal-partitionforestdensity" class="level3">
-<h3 class="anchored" data-anchor-id="skcausal-partitionforestdensity">PartitionForestDensity</h3>
-<p><a href="./families/partition-forest.html">Partition Forest guide</a> · <a href="./tutorials/treatment.html">Treatment tutorial</a></p>
-<p>Constructor arguments and defaults match <a href="#skcausal-partitiontreedensity"><code>PartitionTreeDensity</code></a>.</p>
-<p>Supports scalar numerical or categorical treatment, and joint treatment with numeric and categorical coordinates. See the framework methods above.</p>
-</section>
-<section id="skcausal-balancingpartitiontreedensity" class="level3">
-<h3 class="anchored" data-anchor-id="skcausal-balancingpartitiontreedensity">BalancingPartitionTreeDensity</h3>
-<p><a href="./families/balancing-partition-tree.html">Balancing Partition Tree guide</a> · <a href="./tutorials/treatment.html">Treatment tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">BalancingPartitionTreeDensity</span></span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">BalancingPartitionTreeDensity</span><span class="pt-p">(</span></span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_exploration_rounds</span><span class="pt-o">=</span><span class="pt-mi">2</span><span class="pt-p">,</span></span>
-<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">loss</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">y_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">normalization</span><span class="pt-o">=</span><span class="pt-s2">&quot;conditional&quot;</span><span class="pt-p">,</span></span>
-<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-s2">&quot;sqrt2&quot;</span><span class="pt-p">,</span></span>
-<span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-s2">&quot;sqrt4&quot;</span><span class="pt-p">,</span></span>
-<span id="cb11-24"><a href="#cb11-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Returns the stabilized ratio with respect to the empirical treatment marginal. Accepts numeric, categorical, and joint treatments.</p>
-<ul>
-<li><code>predict_proba(X)</code> returns piecewise density-ratio distributions with public treatment names and category values.</li>
-<li><code>predict_marginal(X, *, over, reference, reference_sample_weights=None)</code> returns normalized treatment laws for the supplied reference.</li>
-</ul>
-</section>
-<section id="skcausal-balancingpartitionforestdensity" class="level3">
-<h3 class="anchored" data-anchor-id="skcausal-balancingpartitionforestdensity">BalancingPartitionForestDensity</h3>
-<p><a href="./families/balancing-partition-forest.html">Balancing Partition Forest guide</a> · <a href="./tutorials/treatment.html">Treatment tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">BalancingPartitionForestDensity</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">BalancingPartitionForestDensity</span><span class="pt-p">(</span></span>
-<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_exploration_rounds</span><span class="pt-o">=</span><span class="pt-mi">2</span><span class="pt-p">,</span></span>
-<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_xy</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_gain</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_depth</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_x</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_y</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
-<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
-<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">loss</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-20"><a href="#cb12-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">x_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb12-21"><a href="#cb12-21" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">y_max_bins</span><span class="pt-o">=</span><span class="pt-mi">256</span><span class="pt-p">,</span></span>
-<span id="cb12-22"><a href="#cb12-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">normalization</span><span class="pt-o">=</span><span class="pt-s2">&quot;conditional&quot;</span><span class="pt-p">,</span></span>
-<span id="cb12-23"><a href="#cb12-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">mean</span><span class="pt-o">=</span><span class="pt-s2">&quot;arithmetic&quot;</span><span class="pt-p">,</span></span>
-<span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-s2">&quot;sqrt2&quot;</span><span class="pt-p">,</span></span>
-<span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-s2">&quot;sqrt4&quot;</span><span class="pt-p">,</span></span>
-<span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Returns the stabilized ratio with respect to the empirical treatment marginal. Accepts numeric, categorical, and joint treatments.</p>
-<ul>
-<li><code>predict_proba(X)</code> returns piecewise density-ratio distributions with public treatment names and category values.</li>
-<li><code>predict_marginal(X, *, over, reference, reference_sample_weights=None)</code> returns normalized treatment laws for the supplied reference.</li>
-</ul>
-</section>
-<section id="balancing-input-data" class="level3">
-<h3 class="anchored" data-anchor-id="balancing-input-data">Balancing input data</h3>
-<p>Both balancing adapters accept pandas and Polars DataFrames for covariates and treatments. Covariate frames can mix floating-point and integer columns with string labels, including pandas object and categorical columns and Polars String, Categorical, and Enum columns. Keep the fitted column names and types when predicting. Missing covariate values and nullable integers are supported, including integers above <code>2**53</code>. Polars integer columns used in fitting, direct prediction, or a marginal reference must have type <code>Int32</code> or <code>Int64</code>.</p>
-<p>Treatment columns support nulls in fitting and paired prediction. Use a nullable column with the corresponding treatment dtype, including when every query value in that column is null. Each row still contributes one paired score. Null treatments follow the fitted native model’s routing.</p>
-</section>
-<section id="skcausal-flowpartitiontreedensity" class="level3">
-<h3 class="anchored" data-anchor-id="skcausal-flowpartitiontreedensity">FlowPartitionTreeDensity</h3>
-<p><a href="./families/flow.html">Flow Partition Tree guide</a> · <a href="./tutorials/treatment.html">Treatment tutorial</a></p>
-<p>Constructor arguments and defaults match <a href="#skcausal-partitiontreedensity"><code>PartitionTreeDensity</code></a>.</p>
-<p>Supports scalar continuous or explicitly quantized treatment. See the framework methods above.</p>
+<section id="methods-5" class="level4">
+<h4 class="anchored" data-anchor-id="methods-5">Methods</h4>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Returns</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fit(X, y)</code></td>
+<td><code>self</code></td>
+<td>Fit the forest</td>
+</tr>
+<tr class="even">
+<td><code>predict(X)</code></td>
+<td><code>pd.DataFrame</code></td>
+<td>Point predictions</td>
+</tr>
+<tr class="odd">
+<td><code>predict_proba(X)</code></td>
+<td><code>IntervalDistribution</code></td>
+<td>Mixed predictive distribution (averaged across trees)</td>
+</tr>
+<tr class="even">
+<td><code>predict_proba_per_tree(X)</code></td>
+<td><code>list[IntervalDistribution]</code></td>
+<td>Individual distribution from each tree</td>
+</tr>
+</tbody>
+</table>
+<hr>
 </section>
 </section>
-<section id="marginal-prediction" class="level2">
-<h2 class="anchored" data-anchor-id="marginal-prediction">Marginal prediction</h2>
-<p>Use <code>predict_marginal</code> to average predictions over omitted features. See <a href="./marginal.html">Predict with a subset of features</a> for reference-population requirements, return types, and a worked example.</p>
+<section id="intervaldistribution" class="level3">
+<h3 class="anchored" data-anchor-id="intervaldistribution"><code>IntervalDistribution</code></h3>
+<p>Piecewise-uniform distribution over disjoint intervals. Returned by <code>predict_proba</code> on the skpro estimators.</p>
+<p><strong>Inherits:</strong> <code>skpro.distributions.base.BaseDistribution</code></p>
+<section id="constructor-6" class="level4">
+<h4 class="anchored" data-anchor-id="constructor-6">Constructor</h4>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>IntervalDistribution(</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    intervals,          <span class="co"># list[list[tuple(low, high)]] per instance</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    pdf_values<span class="op">=</span><span class="va">None</span>,    <span class="co"># list[array] of densities per interval</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    index<span class="op">=</span><span class="va">None</span>,         <span class="co"># pd.Index</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    columns<span class="op">=</span><span class="va">None</span>,       <span class="co"># pd.Index</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
-<section id="native-conditional-laws" class="level2">
-<h2 class="anchored" data-anchor-id="native-conditional-laws">Native conditional laws</h2>
-<p>The Rust distribution estimators expose the same two query methods. Use a paired query when each feature row has one outcome to score. Keep the returned batch when evaluating several values or probabilities for the same feature rows.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">estimators::api::</span>Estimator<span class="op">;</span></span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">partition_tree::</span>PartitionTree<span class="op">;</span></span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">polars::</span>df<span class="op">;</span></span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> x <span class="op">=</span> <span class="pp">df!</span>(<span class="st">"x"</span> <span class="op">=&gt;</span> [<span class="dv">0.0</span><span class="op">,</span> <span class="dv">0.0</span><span class="op">,</span> <span class="dv">1.0</span><span class="op">,</span> <span class="dv">1.0</span>])<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> y <span class="op">=</span> <span class="pp">df!</span>(<span class="st">"y"</span> <span class="op">=&gt;</span> [<span class="dv">0.1</span><span class="op">,</span> <span class="dv">0.2</span><span class="op">,</span> <span class="dv">1.0</span><span class="op">,</span> <span class="dv">1.1</span>])<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> model <span class="op">=</span> <span class="pp">PartitionTree::</span>with_defaults()<span class="op">.</span>fit(<span class="op">&amp;</span>x<span class="op">,</span> <span class="op">&amp;</span>y<span class="op">,</span> <span class="cn">None</span>)<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> density <span class="op">=</span> model<span class="op">.</span>predict_density(<span class="op">&amp;</span>x<span class="op">,</span> <span class="op">&amp;</span>y)<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> laws <span class="op">=</span> model<span class="op">.</span>predict_distribution(<span class="op">&amp;</span>x)<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> medians <span class="op">=</span> laws<span class="op">.</span>quantile(<span class="op">&amp;</span>[<span class="dv">0.5</span><span class="op">;</span> <span class="dv">4</span>])<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> cumulative <span class="op">=</span> laws<span class="op">.</span>cdf(<span class="op">&amp;</span>y)<span class="op">.</span>unwrap()<span class="op">;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Density uses the fitted target measure. For geometric laws this is Lebesgue measure on continuous coordinates, counting measure on integers and categories, and bin width on quantized coordinates. Use <code>probability_mass</code> for the probability of an atomic tuple. CDFs and quantiles require one ordered coordinate. Flow exposes densities and quantiles in the outcome’s original units. The native Python classes in <code>pyo3_partition_tree</code> expose the same two calls for Polars frames.</p>
+<section id="methods-6" class="level4">
+<h4 class="anchored" data-anchor-id="methods-6">Methods</h4>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Signature</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>mean()</code></td>
+<td><code>() -&gt; pd.DataFrame</code></td>
+<td>Posterior mean</td>
+</tr>
+<tr class="even">
+<td><code>var()</code></td>
+<td><code>() -&gt; pd.DataFrame</code></td>
+<td>Posterior variance</td>
+</tr>
+<tr class="odd">
+<td><code>pdf(x)</code></td>
+<td><code>(x) -&gt; pd.DataFrame</code></td>
+<td>Density at points <code>x</code></td>
+</tr>
+<tr class="even">
+<td><code>log_pdf(x)</code></td>
+<td><code>(x) -&gt; pd.DataFrame</code></td>
+<td>Log-density at points <code>x</code></td>
+</tr>
+<tr class="odd">
+<td><code>cdf(x)</code></td>
+<td><code>(x) -&gt; pd.DataFrame</code></td>
+<td>CDF at points <code>x</code></td>
+</tr>
+<tr class="even">
+<td><code>ppf(q)</code></td>
+<td><code>(q) -&gt; pd.DataFrame</code></td>
+<td>Quantile function (inverse CDF)</td>
+</tr>
+<tr class="odd">
+<td><code>sample(n_samples)</code></td>
+<td><code>(int) -&gt; pd.DataFrame</code></td>
+<td>Random samples</td>
+</tr>
+<tr class="even">
+<td><code>energy(x)</code></td>
+<td><code>(x) -&gt; pd.DataFrame</code></td>
+<td>Energy score</td>
+</tr>
+<tr class="odd">
+<td><code>plot(ax, colors, alpha)</code></td>
+<td><code>(...) -&gt; Axes</code></td>
+<td>Plot the piecewise-constant PDF</td>
+</tr>
+</tbody>
+</table>
 </section>
-<section id="saving-a-fitted-estimator" class="level2">
-<h2 class="anchored" data-anchor-id="saving-a-fitted-estimator">Saving a fitted estimator</h2>
-<p>See <a href="./persistence.html">Save and load models</a> for adapter and forecast pickling, native artifacts, and Python/Rust deployment considerations.</p>
+<section id="class-methods" class="level4">
+<h4 class="anchored" data-anchor-id="class-methods">Class Methods</h4>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>IntervalDistribution.from_mixture(distributions, weights, index, columns)</code></td>
+<td>Create a mixture distribution by weighted averaging</td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+</section>
+</section>
+<section id="common-parameters" class="level2">
+<h2 class="anchored" data-anchor-id="common-parameters">Common Parameters</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Parameter</th>
+<th>Type</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>max_leaves</code></td>
+<td><code>int</code></td>
+<td>101</td>
+<td>Maximum number of tree leaves</td>
+</tr>
+<tr class="even">
+<td><code>max_depth</code></td>
+<td><code>int</code></td>
+<td>5</td>
+<td>Maximum depth of the tree</td>
+</tr>
+<tr class="odd">
+<td><code>min_samples_split</code></td>
+<td><code>float</code></td>
+<td>2.0</td>
+<td>Minimum samples required to split a node</td>
+</tr>
+<tr class="even">
+<td><code>min_samples_xy</code></td>
+<td><code>float</code></td>
+<td>1.0</td>
+<td>Minimum joint-cell sample count</td>
+</tr>
+<tr class="odd">
+<td><code>min_samples_x</code></td>
+<td><code>float</code></td>
+<td>1.0</td>
+<td>Minimum <span class="math inline">\(X\)</span>-projection sample count</td>
+</tr>
+<tr class="even">
+<td><code>min_samples_y</code></td>
+<td><code>float</code></td>
+<td>1.0</td>
+<td>Minimum <span class="math inline">\(Y\)</span>-projection sample count</td>
+</tr>
+<tr class="odd">
+<td><code>min_gain</code></td>
+<td><code>float</code></td>
+<td>0.0</td>
+<td>Minimum log-loss gain to accept a split</td>
+</tr>
+<tr class="even">
+<td><code>min_volume_fraction</code></td>
+<td><code>float</code></td>
+<td>0.0</td>
+<td>Minimum fraction of root <span class="math inline">\(Y\)</span>-volume for leaf</td>
+</tr>
+<tr class="odd">
+<td><code>boundaries_expansion_factor</code></td>
+<td><code>float</code></td>
+<td>0.1</td>
+<td>Padding for the outcome bounding box</td>
+</tr>
+<tr class="even">
+<td><code>n_estimators</code></td>
+<td><code>int</code></td>
+<td>100</td>
+<td>Number of trees in the forest</td>
+</tr>
+<tr class="odd">
+<td><code>max_samples</code></td>
+<td><code>float</code></td>
+<td>0.8</td>
+<td>Fraction of training samples per tree</td>
+</tr>
+<tr class="even">
+<td><code>max_features</code></td>
+<td><code>float</code></td>
+<td>0.8</td>
+<td>Fraction of features per split</td>
+</tr>
+<tr class="odd">
+<td><code>seed</code> / <code>random_state</code></td>
+<td><code>int \| None</code></td>
+<td>42</td>
+<td>Random seed for reproducibility</td>
+</tr>
+</tbody>
+</table>
 
 
 </section>
 
 </main> <!-- /main -->
+<script>
+  (() => {
+    const pythonKeywords = new Set([
+      "False",
+      "None",
+      "True",
+      "and",
+      "as",
+      "assert",
+      "async",
+      "await",
+      "break",
+      "case",
+      "class",
+      "continue",
+      "def",
+      "del",
+      "elif",
+      "else",
+      "except",
+      "finally",
+      "for",
+      "from",
+      "global",
+      "if",
+      "import",
+      "in",
+      "is",
+      "lambda",
+      "match",
+      "nonlocal",
+      "not",
+      "or",
+      "pass",
+      "raise",
+      "return",
+      "try",
+      "while",
+      "with",
+      "yield"
+    ]);
+
+    function escapeHtml(text) {
+      return text
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+    }
+
+    function previousNonWhitespace(text, index) {
+      for (let position = index - 1; position >= 0; position -= 1) {
+        if (!/\s/.test(text[position])) {
+          return text[position];
+        }
+      }
+      return "";
+    }
+
+    function dedupeMatches(matches) {
+      matches.sort((left, right) => {
+        if (left.start !== right.start) {
+          return left.start - right.start;
+        }
+        if (left.end !== right.end) {
+          return right.end - left.end;
+        }
+        return left.kind.localeCompare(right.kind);
+      });
+
+      const deduped = [];
+      for (const match of matches) {
+        const last = deduped[deduped.length - 1];
+        if (last && last.start === match.start && last.end === match.end) {
+          continue;
+        }
+        if (last && match.start < last.end) {
+          continue;
+        }
+        deduped.push(match);
+      }
+      return deduped;
+    }
+
+    function findMatches(fullText) {
+      const matches = [];
+      const callablePattern = /\b([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()/g;
+      for (const capture of fullText.matchAll(callablePattern)) {
+        const name = capture[1];
+        const start = capture.index;
+        if (pythonKeywords.has(name)) {
+          continue;
+        }
+        matches.push({
+          start,
+          end: start + name.length,
+          kind: previousNonWhitespace(fullText, start) === "." ? "method" : "function",
+        });
+      }
+
+      const keywordArgumentPattern = /\b([A-Za-z_][A-Za-z0-9_]*)(?==(?!=))/g;
+      for (const capture of fullText.matchAll(keywordArgumentPattern)) {
+        const name = capture[1];
+        const start = capture.index;
+        const previous = previousNonWhitespace(fullText, start);
+        if (previous !== "(" && previous !== ",") {
+          continue;
+        }
+        matches.push({ start, end: start + name.length, kind: "argument" });
+      }
+
+      return dedupeMatches(matches);
+    }
+
+    function renderTextAtom(atomText, atomStart, matches) {
+      const localMatches = matches.filter(
+        (match) => match.start >= atomStart && match.end <= atomStart + atomText.length
+      );
+      if (!localMatches.length) {
+        return escapeHtml(atomText);
+      }
+
+      let cursor = 0;
+      let html = "";
+      for (const match of localMatches) {
+        const localStart = match.start - atomStart;
+        const localEnd = match.end - atomStart;
+        html += escapeHtml(atomText.slice(cursor, localStart));
+        html += `<span class="pt-code-${match.kind}">${escapeHtml(
+          atomText.slice(localStart, localEnd)
+        )}</span>`;
+        cursor = localEnd;
+      }
+      html += escapeHtml(atomText.slice(cursor));
+      return html;
+    }
+
+    function retokenizeLine(lineElement) {
+      const atoms = Array.from(lineElement.childNodes).map((node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          return { type: "text", text: node.textContent ?? "" };
+        }
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return {
+            type: "html",
+            text: node.textContent ?? "",
+            html: node.outerHTML,
+          };
+        }
+        return { type: "text", text: "" };
+      });
+
+      const fullText = atoms.map((atom) => atom.text).join("");
+      const matches = findMatches(fullText);
+      if (!matches.length) {
+        return;
+      }
+
+      let offset = 0;
+      const rendered = atoms
+        .map((atom) => {
+          const atomStart = offset;
+          offset += atom.text.length;
+          if (atom.type === "html") {
+            return atom.html;
+          }
+          return renderTextAtom(atom.text, atomStart, matches);
+        })
+        .join("");
+
+      lineElement.innerHTML = rendered;
+    }
+
+    function retokenizeCodeBlock(codeElement) {
+      if (codeElement.dataset.ptRetokenized === "true") {
+        return;
+      }
+      if (!codeElement.classList.contains("python")) {
+        return;
+      }
+
+      const lineElements = Array.from(codeElement.children).filter(
+        (child) => child.tagName === "SPAN"
+      );
+      if (!lineElements.length) {
+        codeElement.dataset.ptRetokenized = "true";
+        return;
+      }
+
+      for (const lineElement of lineElements) {
+        retokenizeLine(lineElement);
+      }
+      codeElement.dataset.ptRetokenized = "true";
+    }
+
+    function applyRetokenization() {
+      const codeBlocks = document.querySelectorAll("pre > code.sourceCode.python");
+      for (const codeBlock of codeBlocks) {
+        retokenizeCodeBlock(codeBlock);
+      }
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", applyRetokenization, {
+        once: true,
+      });
+    } else {
+      applyRetokenization();
+    }
+  })();
+</script>
 <script id="quarto-html-after-body" type="application/javascript">
   window.document.addEventListener("DOMContentLoaded", function (event) {
     const icon = "";
@@ -1293,8 +1443,21 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   });
   </script>
 </div> <!-- /content -->
+<footer class="footer">
+  <div class="nav-footer">
+    <div class="nav-footer-left">
+      &nbsp;
+    </div>   
+    <div class="nav-footer-center">
+<p>Built with <a href="https://quarto.org/">Quarto</a></p>
+<div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/api.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div>
+    <div class="nav-footer-right">
+      &nbsp;
+    </div>
+  </div>
+</footer>
 
 
 
 
-<footer class="footer"><div class="nav-footer"><div class="nav-footer-center"><div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/api.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div></div></footer></body></html>
+</body></html>
