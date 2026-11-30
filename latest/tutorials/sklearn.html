@@ -2,16 +2,13 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.9.37">
+<meta name="generator" content="quarto-1.8.25">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>Tutorial: sklearn Interface – Partition Tree</title>
+<title>Use Partition Trees with scikit-learn – Partition Tree</title>
 <style>
-/* Default styles provided by pandoc.
-** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
-*/
 code{white-space: pre-wrap;}
 span.smallcaps{font-variant: small-caps;}
 div.columns{display: flex; gap: min(4vw, 1.5em);}
@@ -22,41 +19,6 @@ ul.task-list li input[type="checkbox"] {
   width: 0.8em;
   margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
   vertical-align: middle;
-}
-/* CSS for syntax highlighting */
-html { -webkit-text-size-adjust: 100%; }
-pre > code.sourceCode { white-space: pre; position: relative; }
-pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
-pre > code.sourceCode > span:empty { height: 1.2em; }
-.sourceCode { overflow: visible; }
-code.sourceCode > span { color: inherit; text-decoration: inherit; }
-div.sourceCode { margin: 1em 0; }
-pre.sourceCode { margin: 0; }
-@media screen {
-div.sourceCode { overflow: auto; }
-}
-@media print {
-pre > code.sourceCode { white-space: pre-wrap; }
-pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
-}
-pre.numberSource code
-  { counter-reset: source-line 0; }
-pre.numberSource code > span
-  { position: relative; left: -4em; counter-increment: source-line; }
-pre.numberSource code > span > a:first-child::before
-  { content: counter(source-line);
-    position: relative; left: -1em; text-align: right; vertical-align: baseline;
-    border: none; display: inline-block;
-    -webkit-touch-callout: none; -webkit-user-select: none;
-    -khtml-user-select: none; -moz-user-select: none;
-    -ms-user-select: none; user-select: none;
-    padding: 0 4px; width: 4em;
-  }
-pre.numberSource { margin-left: 3em;  padding-left: 4px; }
-div.sourceCode
-  {   }
-@media screen {
-pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
 }
 </style>
 
@@ -70,14 +32,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <meta name="quarto:offset" content="../">
 <script src="../site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../site_libs/quarto-html/axe/axe-check.js" type="module"></script>
 <script src="../site_libs/quarto-html/popper.min.js"></script>
 <script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="../site_libs/quarto-html/anchor.min.js"></script>
 <link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="../site_libs/quarto-html/quarto-syntax-highlighting-acf12a64177840b8d86f2d4f01b2e9fb.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-7b89279ff1a6dce999919e0e67d4d9ec.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-fc7876cc03e732b58c10ef6871c115d6.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-a8976c3e89df70b272bdfba3d2fda974.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -117,6 +80,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
+    <a href="../index.html" class="navbar-brand navbar-brand-logo">
+    </a>
     <a class="navbar-brand" href="../index.html">
     <span class="navbar-title">Partition Tree</span>
     </a>
@@ -128,52 +93,86 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link" href="../index.html"> 
-<span class="menu-text">Get Started</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="../theory.html"> 
-<span class="menu-text">Theory</span></a>
+    <a class="nav-link" href="../start.html"> 
+<span class="menu-text">Get started</span></a>
   </li>  
   <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-tutorials" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Tutorials</span>
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-use-cases" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Use cases</span>
     </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-tutorials">    
-        <li>
-    <a class="dropdown-item" href="../tutorials/sklearn.html">
- <span class="dropdown-text">sklearn Interface</span></a>
-  </li>  
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-use-cases">    
         <li>
     <a class="dropdown-item" href="../tutorials/classification.html">
- <span class="dropdown-text">Classification</span></a>
+ <span class="dropdown-text">Classification · sklearn</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../tutorials/regression.html">
- <span class="dropdown-text">Regression</span></a>
+ <span class="dropdown-text">Regression · sklearn</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="../tutorials/probabilistic_regression.html">
- <span class="dropdown-text">Probabilistic Regression</span></a>
+ <span class="dropdown-text">Probabilistic regression · skpro</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../tutorials/skpro.html">
- <span class="dropdown-text">skpro Interface</span></a>
+    <a class="dropdown-item" href="../tutorials/treatment.html">
+ <span class="dropdown-text">Sample weighting · skcausal</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-practical-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Practical guides</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-practical-guides">    
+        <li>
+    <a class="dropdown-item" href="../data.html">
+ <span class="dropdown-text">Use your own data</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../tutorials/quantized_target_skpro.html">
- <span class="dropdown-text">Quantized Targets</span></a>
+    <a class="dropdown-item" href="../marginal.html">
+ <span class="dropdown-text">Predict with a subset of features</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../persistence.html">
+ <span class="dropdown-text">Save and load models</span></a>
   </li>  
     </ul>
   </li>
   <li class="nav-item">
-    <a class="nav-link" href="../api.html"> 
-<span class="menu-text">API Reference</span></a>
+    <a class="nav-link" href="../estimators.html"> 
+<span class="menu-text">Estimator Guide</span></a>
   </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../theory.html"> 
+<span class="menu-text">How it works</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../api.html"> 
+<span class="menu-text">API reference</span></a>
+  </li>  
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-citation" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Citation</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-citation">    
+        <li>
+    <a class="dropdown-item" href="../citation.html#partition-tree-and-forest">
+ <span class="dropdown-text">Partition Tree and Forest</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../citation.html#balancing-weights">
+ <span class="dropdown-text">Balancing weights</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../citation.html#python-package">
+ <span class="dropdown-text">Python package</span></a>
+  </li>  
+    </ul>
+  </li>
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
   <li class="nav-item compact">
-    <a class="nav-link" href="https://github.com/felipeangelimvieira/partition_tree"> <i class="bi bi-github" role="img">
+    <a class="nav-link" href="https://github.com/felipeangelimvieira/partition_tree"> <i class="bi bi-github" role="img" aria-label="GitHub repository">
 </i> 
 <span class="menu-text"></span></a>
   </li>  
@@ -188,25 +187,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
 <!-- sidebar -->
 <!-- margin-sidebar -->
-    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
-        <nav id="TOC" role="doc-toc" class="toc-active">
-    <h2 id="toc-title">On this page</h2>
-   
-  <ul>
-  <li><a href="#available-estimators" id="toc-available-estimators" class="nav-link active" data-scroll-target="#available-estimators">Available estimators</a></li>
-  <li><a href="#choose-a-tutorial" id="toc-choose-a-tutorial" class="nav-link" data-scroll-target="#choose-a-tutorial">Choose a tutorial</a></li>
-  <li><a href="#minimal-example" id="toc-minimal-example" class="nav-link" data-scroll-target="#minimal-example">Minimal example</a></li>
-  <li><a href="#notes" id="toc-notes" class="nav-link" data-scroll-target="#notes">Notes</a></li>
-  </ul>
-<div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/tutorials/sklearn.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></nav>
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
+        
     </div>
 <!-- main -->
 <main class="content" id="quarto-document-content">
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
-<h1 class="title">Tutorial: sklearn Interface</h1>
-<p class="subtitle lead">scikit-learn compatible classification and regression</p>
+<h1 class="title">Use Partition Trees with scikit-learn</h1>
 </div>
 
 
@@ -223,269 +212,16 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>The <code>partition_tree.sklearn</code> module provides estimators that follow the familiar scikit-learn API: <code>fit</code>, <code>predict</code>, <code>predict_proba</code>, cross-validation, and pipeline compatibility.</p>
-<section id="available-estimators" class="level2">
-<h2 class="anchored" data-anchor-id="available-estimators">Available estimators</h2>
+<p>Choose the guide that matches your target. Fit on training rows, select a few held-out examples, and plot what each estimator predicts for them. The classification guide pairs probability columns with class labels. The regression guide shows predictions in the same units as the observed outcomes.</p>
 <ul>
-<li><code>PartitionTreeClassifier</code></li>
-<li><code>PartitionForestClassifier</code></li>
-<li><code>PartitionTreeRegressor</code></li>
-<li><code>PartitionForestRegressor</code></li>
+<li><a href="../tutorials/classification.html">Classification · sklearn</a></li>
+<li><a href="../tutorials/regression.html">Regression · sklearn</a></li>
 </ul>
-</section>
-<section id="choose-a-tutorial" class="level2">
-<h2 class="anchored" data-anchor-id="choose-a-tutorial">Choose a tutorial</h2>
-<p>Use the task-specific walkthroughs for concrete examples and metrics:</p>
-<ul>
-<li><a href="../tutorials/classification.html">Classification</a></li>
-<li><a href="../tutorials/regression.html">Regression</a></li>
-</ul>
-</section>
-<section id="minimal-example" class="level2">
-<h2 class="anchored" data-anchor-id="minimal-example">Minimal example</h2>
-<div id="ae628bfc" class="cell" data-execution_count="1">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.datasets <span class="im">import</span> load_iris</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.model_selection <span class="im">import</span> train_test_split</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> partition_tree.sklearn <span class="im">import</span> PartitionTreeClassifier</span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>X, y <span class="op">=</span> load_iris(return_X_y<span class="op">=</span><span class="va">True</span>)</span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>X_train, X_test, y_train, y_test <span class="op">=</span> train_test_split(X, y, random_state<span class="op">=</span><span class="dv">42</span>)</span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>clf <span class="op">=</span> PartitionTreeClassifier(max_leaves<span class="op">=</span><span class="dv">20</span>, random_state<span class="op">=</span><span class="dv">42</span>)</span>
-<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>clf.fit(X_train, y_train)</span>
-<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>clf.predict(X_test[:<span class="dv">5</span>])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="cell-output cell-output-stderr">
-<pre><code>/home/runner/work/partition_tree/partition_tree/partition_tree/src/partition_tree/sklearn/partition_tree.py:27: FutureWarning: Series.__getitem__ treating keys as positions is deprecated. In a future version, integer keys will always be treated as labels (consistent with DataFrame behavior). To access a value by position, use `ser.iloc[pos]`
-  y_dtype = y_df.dtypes[0]</code></pre>
-</div>
-<div class="cell-output cell-output-display" data-execution_count="1">
-<pre><code>array([1, 0, 2, 1, 1])</code></pre>
-</div>
-</div>
-</section>
-<section id="notes" class="level2">
-<h2 class="anchored" data-anchor-id="notes">Notes</h2>
-<ul>
-<li>Use the classifier variants for discrete targets.</li>
-<li>Use the regressor variants for numeric targets.</li>
-<li>For full predictive distributions, switch to the <a href="../tutorials/skpro.html">skpro tutorial</a>.</li>
-</ul>
+<p><a href="../estimators.html">Estimator Guide</a> or <a href="../api.html">look up an estimator</a>.</p>
 
 
-</section>
 
 </main> <!-- /main -->
-<script>
-  (() => {
-    const pythonKeywords = new Set([
-      "False",
-      "None",
-      "True",
-      "and",
-      "as",
-      "assert",
-      "async",
-      "await",
-      "break",
-      "case",
-      "class",
-      "continue",
-      "def",
-      "del",
-      "elif",
-      "else",
-      "except",
-      "finally",
-      "for",
-      "from",
-      "global",
-      "if",
-      "import",
-      "in",
-      "is",
-      "lambda",
-      "match",
-      "nonlocal",
-      "not",
-      "or",
-      "pass",
-      "raise",
-      "return",
-      "try",
-      "while",
-      "with",
-      "yield"
-    ]);
-
-    function escapeHtml(text) {
-      return text
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;");
-    }
-
-    function previousNonWhitespace(text, index) {
-      for (let position = index - 1; position >= 0; position -= 1) {
-        if (!/\s/.test(text[position])) {
-          return text[position];
-        }
-      }
-      return "";
-    }
-
-    function dedupeMatches(matches) {
-      matches.sort((left, right) => {
-        if (left.start !== right.start) {
-          return left.start - right.start;
-        }
-        if (left.end !== right.end) {
-          return right.end - left.end;
-        }
-        return left.kind.localeCompare(right.kind);
-      });
-
-      const deduped = [];
-      for (const match of matches) {
-        const last = deduped[deduped.length - 1];
-        if (last && last.start === match.start && last.end === match.end) {
-          continue;
-        }
-        if (last && match.start < last.end) {
-          continue;
-        }
-        deduped.push(match);
-      }
-      return deduped;
-    }
-
-    function findMatches(fullText) {
-      const matches = [];
-      const callablePattern = /\b([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()/g;
-      for (const capture of fullText.matchAll(callablePattern)) {
-        const name = capture[1];
-        const start = capture.index;
-        if (pythonKeywords.has(name)) {
-          continue;
-        }
-        matches.push({
-          start,
-          end: start + name.length,
-          kind: previousNonWhitespace(fullText, start) === "." ? "method" : "function",
-        });
-      }
-
-      const keywordArgumentPattern = /\b([A-Za-z_][A-Za-z0-9_]*)(?==(?!=))/g;
-      for (const capture of fullText.matchAll(keywordArgumentPattern)) {
-        const name = capture[1];
-        const start = capture.index;
-        const previous = previousNonWhitespace(fullText, start);
-        if (previous !== "(" && previous !== ",") {
-          continue;
-        }
-        matches.push({ start, end: start + name.length, kind: "argument" });
-      }
-
-      return dedupeMatches(matches);
-    }
-
-    function renderTextAtom(atomText, atomStart, matches) {
-      const localMatches = matches.filter(
-        (match) => match.start >= atomStart && match.end <= atomStart + atomText.length
-      );
-      if (!localMatches.length) {
-        return escapeHtml(atomText);
-      }
-
-      let cursor = 0;
-      let html = "";
-      for (const match of localMatches) {
-        const localStart = match.start - atomStart;
-        const localEnd = match.end - atomStart;
-        html += escapeHtml(atomText.slice(cursor, localStart));
-        html += `<span class="pt-code-${match.kind}">${escapeHtml(
-          atomText.slice(localStart, localEnd)
-        )}</span>`;
-        cursor = localEnd;
-      }
-      html += escapeHtml(atomText.slice(cursor));
-      return html;
-    }
-
-    function retokenizeLine(lineElement) {
-      const atoms = Array.from(lineElement.childNodes).map((node) => {
-        if (node.nodeType === Node.TEXT_NODE) {
-          return { type: "text", text: node.textContent ?? "" };
-        }
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          return {
-            type: "html",
-            text: node.textContent ?? "",
-            html: node.outerHTML,
-          };
-        }
-        return { type: "text", text: "" };
-      });
-
-      const fullText = atoms.map((atom) => atom.text).join("");
-      const matches = findMatches(fullText);
-      if (!matches.length) {
-        return;
-      }
-
-      let offset = 0;
-      const rendered = atoms
-        .map((atom) => {
-          const atomStart = offset;
-          offset += atom.text.length;
-          if (atom.type === "html") {
-            return atom.html;
-          }
-          return renderTextAtom(atom.text, atomStart, matches);
-        })
-        .join("");
-
-      lineElement.innerHTML = rendered;
-    }
-
-    function retokenizeCodeBlock(codeElement) {
-      if (codeElement.dataset.ptRetokenized === "true") {
-        return;
-      }
-      if (!codeElement.classList.contains("python")) {
-        return;
-      }
-
-      const lineElements = Array.from(codeElement.children).filter(
-        (child) => child.tagName === "SPAN"
-      );
-      if (!lineElements.length) {
-        codeElement.dataset.ptRetokenized = "true";
-        return;
-      }
-
-      for (const lineElement of lineElements) {
-        retokenizeLine(lineElement);
-      }
-      codeElement.dataset.ptRetokenized = "true";
-    }
-
-    function applyRetokenization() {
-      const codeBlocks = document.querySelectorAll("pre > code.sourceCode.python");
-      for (const codeBlock of codeBlocks) {
-        retokenizeCodeBlock(codeBlock);
-      }
-    }
-
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", applyRetokenization, {
-        once: true,
-      });
-    } else {
-      applyRetokenization();
-    }
-  })();
-</script>
 <script id="quarto-html-after-body" type="application/javascript">
   window.document.addEventListener("DOMContentLoaded", function (event) {
     const icon = "";
@@ -887,21 +623,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   });
   </script>
 </div> <!-- /content -->
-<footer class="footer">
-  <div class="nav-footer">
-    <div class="nav-footer-left">
-      &nbsp;
-    </div>   
-    <div class="nav-footer-center">
-<p>Built with <a href="https://quarto.org/">Quarto</a></p>
-<div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/tutorials/sklearn.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div>
-    <div class="nav-footer-right">
-      &nbsp;
-    </div>
-  </div>
-</footer>
 
 
 
 
-</body></html>
+<footer class="footer"><div class="nav-footer"><div class="nav-footer-center"><div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/tutorials/sklearn.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div></div></footer></body></html>

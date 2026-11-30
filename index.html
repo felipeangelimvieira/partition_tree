@@ -2,16 +2,13 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.9.37">
+<meta name="generator" content="quarto-1.8.25">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>Partition Tree — Conditional Density Estimation – Partition Tree</title>
+<title>Partition Tree</title>
 <style>
-/* Default styles provided by pandoc.
-** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
-*/
 code{white-space: pre-wrap;}
 span.smallcaps{font-variant: small-caps;}
 div.columns{display: flex; gap: min(4vw, 1.5em);}
@@ -22,41 +19,6 @@ ul.task-list li input[type="checkbox"] {
   width: 0.8em;
   margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
   vertical-align: middle;
-}
-/* CSS for syntax highlighting */
-html { -webkit-text-size-adjust: 100%; }
-pre > code.sourceCode { white-space: pre; position: relative; }
-pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
-pre > code.sourceCode > span:empty { height: 1.2em; }
-.sourceCode { overflow: visible; }
-code.sourceCode > span { color: inherit; text-decoration: inherit; }
-div.sourceCode { margin: 1em 0; }
-pre.sourceCode { margin: 0; }
-@media screen {
-div.sourceCode { overflow: auto; }
-}
-@media print {
-pre > code.sourceCode { white-space: pre-wrap; }
-pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
-}
-pre.numberSource code
-  { counter-reset: source-line 0; }
-pre.numberSource code > span
-  { position: relative; left: -4em; counter-increment: source-line; }
-pre.numberSource code > span > a:first-child::before
-  { content: counter(source-line);
-    position: relative; left: -1em; text-align: right; vertical-align: baseline;
-    border: none; display: inline-block;
-    -webkit-touch-callout: none; -webkit-user-select: none;
-    -khtml-user-select: none; -moz-user-select: none;
-    -ms-user-select: none; user-select: none;
-    padding: 0 4px; width: 4em;
-  }
-pre.numberSource { margin-left: 3em;  padding-left: 4px; }
-div.sourceCode
-  {   }
-@media screen {
-pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
 }
 </style>
 
@@ -70,14 +32,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <meta name="quarto:offset" content="./">
 <script src="site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="site_libs/quarto-html/axe/axe-check.js" type="module"></script>
 <script src="site_libs/quarto-html/popper.min.js"></script>
 <script src="site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="site_libs/quarto-html/anchor.min.js"></script>
 <link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="site_libs/quarto-html/quarto-syntax-highlighting-acf12a64177840b8d86f2d4f01b2e9fb.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-7b89279ff1a6dce999919e0e67d4d9ec.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-fc7876cc03e732b58c10ef6871c115d6.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-a8976c3e89df70b272bdfba3d2fda974.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -106,46 +69,19 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   }
 }</script>
 
-  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
-  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
-
-<script type="text/javascript">
-const typesetMath = (el) => {
-  if (window.MathJax) {
-    // MathJax Typeset
-    window.MathJax.typeset([el]);
-  } else if (window.katex) {
-    // KaTeX Render
-    var mathElements = el.getElementsByClassName("math");
-    var macros = [];
-    for (var i = 0; i < mathElements.length; i++) {
-      var texText = mathElements[i].firstChild;
-      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
-        window.katex.render(texText.data, mathElements[i], {
-          displayMode: mathElements[i].classList.contains('display'),
-          throwOnError: false,
-          macros: macros,
-          fleqn: false
-        });
-      }
-    }
-  }
-}
-window.Quarto = {
-  typesetMath
-};
-</script>
 
 <link rel="stylesheet" href="styles.css">
 </head>
 
-<body class="nav-fixed landing-page quarto-light">
+<body class="nav-fixed pt-home quarto-light">
 
 <div id="quarto-search-results"></div>
   <header id="quarto-header" class="headroom fixed-top">
     <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
+    <a href="./index.html" class="navbar-brand navbar-brand-logo">
+    </a>
     <a class="navbar-brand" href="./index.html">
     <span class="navbar-title">Partition Tree</span>
     </a>
@@ -157,52 +93,86 @@ window.Quarto = {
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link active" href="./index.html" aria-current="page"> 
-<span class="menu-text">Get Started</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="./theory.html"> 
-<span class="menu-text">Theory</span></a>
+    <a class="nav-link" href="./start.html"> 
+<span class="menu-text">Get started</span></a>
   </li>  
   <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-tutorials" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Tutorials</span>
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-use-cases" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Use cases</span>
     </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-tutorials">    
-        <li>
-    <a class="dropdown-item" href="./tutorials/sklearn.html">
- <span class="dropdown-text">sklearn Interface</span></a>
-  </li>  
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-use-cases">    
         <li>
     <a class="dropdown-item" href="./tutorials/classification.html">
- <span class="dropdown-text">Classification</span></a>
+ <span class="dropdown-text">Classification · sklearn</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="./tutorials/regression.html">
- <span class="dropdown-text">Regression</span></a>
+ <span class="dropdown-text">Regression · sklearn</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="./tutorials/probabilistic_regression.html">
- <span class="dropdown-text">Probabilistic Regression</span></a>
+ <span class="dropdown-text">Probabilistic regression · skpro</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/skpro.html">
- <span class="dropdown-text">skpro Interface</span></a>
+    <a class="dropdown-item" href="./tutorials/treatment.html">
+ <span class="dropdown-text">Sample weighting · skcausal</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-practical-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Practical guides</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-practical-guides">    
+        <li>
+    <a class="dropdown-item" href="./data.html">
+ <span class="dropdown-text">Use your own data</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/quantized_target_skpro.html">
- <span class="dropdown-text">Quantized Targets</span></a>
+    <a class="dropdown-item" href="./marginal.html">
+ <span class="dropdown-text">Predict with a subset of features</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./persistence.html">
+ <span class="dropdown-text">Save and load models</span></a>
   </li>  
     </ul>
   </li>
   <li class="nav-item">
-    <a class="nav-link" href="./api.html"> 
-<span class="menu-text">API Reference</span></a>
+    <a class="nav-link" href="./estimators.html"> 
+<span class="menu-text">Estimator Guide</span></a>
   </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="./theory.html"> 
+<span class="menu-text">How it works</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="./api.html"> 
+<span class="menu-text">API reference</span></a>
+  </li>  
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-citation" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Citation</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-citation">    
+        <li>
+    <a class="dropdown-item" href="./citation.html#partition-tree-and-forest">
+ <span class="dropdown-text">Partition Tree and Forest</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./citation.html#balancing-weights">
+ <span class="dropdown-text">Balancing weights</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./citation.html#python-package">
+ <span class="dropdown-text">Python package</span></a>
+  </li>  
+    </ul>
+  </li>
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
   <li class="nav-item compact">
-    <a class="nav-link" href="https://github.com/felipeangelimvieira/partition_tree"> <i class="bi bi-github" role="img">
+    <a class="nav-link" href="https://github.com/felipeangelimvieira/partition_tree"> <i class="bi bi-github" role="img" aria-label="GitHub repository">
 </i> 
 <span class="menu-text"></span></a>
   </li>  
@@ -224,387 +194,153 @@ window.Quarto = {
 
 
 
-<!-- ════════════ HERO ════════════ -->
-<div class="hero-banner">
-<p><span class="hero-badge">🌲 Open-source · Rust-powered · pip install partition-tree</span></p>
-<p><span class="hero-title">Partition Tree</span></p>
-<p><span class="hero-subtitle">Tree-based conditional density estimation over general outcome spaces — classification, regression, and full predictive distributions in one unified framework.</span></p>
-<div class="hero-buttons">
-<p><a href="./tutorials/classification.html" class="hero-btn hero-btn-primary">Get Started</a> <a href="./theory.html" class="hero-btn hero-btn-secondary">Read the Theory</a> <a href="https://github.com/felipeangelimvieira/partition_tree" class="hero-btn hero-btn-secondary">GitHub ↗</a></p>
+<div class="pt-cover">
+<div class="pt-intro">
+<div class="pt-wordmark" role="heading" aria-level="1">
+Partition <em class="pt-title-accent">Tree</em>
+</div>
+<p>Learn the distribution of an outcome from tabular data. Use it to predict a class, estimate a range, or measure the chance of crossing a threshold.</p>
+<p><a href="./start.html" class="pt-primary">Fit your first model</a> <a href="./estimators.html" class="pt-secondary">Estimator Guide →</a></p>
+</div>
+<div class="pt-canopy">
+<p><img src="assets/partition-canopy.svg" class="img-fluid" alt="A branching tree reaches sixteen tiles. Colored paths connect the root to two different cells."></p>
+<p><a href="./theory.html">Each leaf is a cell in the joint space of features and outcomes.</a></p>
 </div>
 </div>
-<!-- ════════════ FEATURES ════════════ -->
-<div style="text-align:center;">
-<p><span class="section-label">Why Partition Tree?</span></p>
-<p><span class="section-heading">A new take on tree-based learning</span></p>
-<p><span class="section-desc">Unlike classical decision trees that produce point predictions, Partition Trees model the full conditional distribution as a piecewise-constant density.</span></p>
-</div>
-<div class="features-grid">
-<div class="feature-card">
-<p><span class="feature-icon">📊</span></p>
-<section id="nonparametric" class="level3">
-<h3 class="anchored" data-anchor-id="nonparametric">Nonparametric</h3>
-<p>No distributional assumptions on the target variable — the density is learned directly from the data.</p>
-</section>
-</div>
-<div class="feature-card">
-<p><span class="feature-icon">🔗</span></p>
-<section id="unified-framework" class="level3">
-<h3 class="anchored" data-anchor-id="unified-framework">Unified Framework</h3>
-<p>Classification and regression are both special cases of conditional density estimation. One algorithm, any outcome type.</p>
-</section>
-</div>
-<div class="feature-card">
-<p><span class="feature-icon">📈</span></p>
-<section id="full-distributions" class="level3">
-<h3 class="anchored" data-anchor-id="full-distributions">Full Distributions</h3>
-<p>Access the complete predictive distribution: PDF, CDF, quantiles, prediction intervals, and sampling — not just point estimates.</p>
-</section>
-</div>
-<div class="feature-card">
-<p><span class="feature-icon">⚡</span></p>
-<section id="rust-powered" class="level3">
-<h3 class="anchored" data-anchor-id="rust-powered">Rust-Powered</h3>
-<p>Core tree construction runs in Rust via PyO3 with <span class="math inline">\(O(d\,N\log N)\)</span> complexity per split.</p>
-</section>
-</div>
-<div class="feature-card">
-<p><span class="feature-icon">🌳</span></p>
-<section id="partition-forests" class="level3">
-<h3 class="anchored" data-anchor-id="partition-forests">Partition Forests</h3>
-<p>Ensemble extension that averages conditional densities across trees for improved stability and calibration.</p>
-</section>
-</div>
-<div class="feature-card">
-<p><span class="feature-icon">🧩</span></p>
-<section id="native-integrations" class="level3">
-<h3 class="anchored" data-anchor-id="native-integrations">Native Integrations</h3>
-<p>Drop-in estimators for <strong>scikit-learn</strong> (classification &amp; regression) and <strong>skpro</strong> (probabilistic regression).</p>
-</section>
-</div>
-</div>
-<!-- ════════════ INTERFACES ════════════ -->
-<div style="text-align:center;">
-<p><span class="section-label">Interfaces</span></p>
-<p><span class="section-heading">Choose the right API for your task</span></p>
-</div>
-<div class="interface-grid">
-<div class="interface-card">
-<section id="sklearn-interface" class="level3 interface-card-header">
-<h3 class="anchored" data-anchor-id="sklearn-interface">sklearn Interface</h3>
-<p>Built on <code>BaseEstimator</code> · Classification &amp; Regression</p>
-</section>
-<div class="interface-card-body">
-<ul>
-<li><code>PartitionTreeClassifier</code> / <code>PartitionForestClassifier</code></li>
-<li><code>PartitionTreeRegressor</code> / <code>PartitionForestRegressor</code></li>
-<li><code>predict()</code> and <code>predict_proba()</code> compatible</li>
-<li>Cross-validation &amp; pipeline ready</li>
-</ul>
-<p><a href="./tutorials/sklearn.html" class="interface-link">View tutorial →</a></p>
-</div>
-</div>
-<div class="interface-card">
-<section id="skpro-interface" class="level3 interface-card-header">
-<h3 class="anchored" data-anchor-id="skpro-interface">skpro Interface</h3>
-<p>Built on <code>BaseProbaRegressor</code> · Probabilistic Regression</p>
-</section>
-<div class="interface-card-body">
-<ul>
-<li>Returns <code>IntervalDistribution</code> objects</li>
-<li>Quantiles, prediction intervals, PDF, CDF</li>
-<li>Sampling and energy scores</li>
-<li>Per-tree distributions in forests</li>
-</ul>
-<p><a href="./tutorials/skpro.html" class="interface-link">View tutorial →</a></p>
-</div>
-</div>
-</div>
-<!-- ════════════ CODE SHOWCASE ════════════ -->
-<div style="text-align:center;">
-<p><span class="section-label">Quick Start</span></p>
-<p><span class="section-heading">Up and running in seconds</span></p>
-</div>
-<div class="code-showcase">
-<div class="tabset-margin-container"></div><div class="panel-tabset">
-<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Classification</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">Regression</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-3" role="tab" aria-controls="tabset-1-3" aria-selected="false" href="">Probabilistic</a></li></ul>
-<div class="tab-content">
+<section id="explore-the-models" class="level2">
+<h2 class="anchored" data-anchor-id="explore-the-models">Explore the models</h2>
+<div class="tabset-margin-container"></div><div class="panel-tabset pt-explorer">
+<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Partition Tree</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">Partition Forest</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-3" role="tab" aria-controls="tabset-1-3" aria-selected="false" href="">Balancing Partition Tree</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-4-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-4" role="tab" aria-controls="tabset-1-4" aria-selected="false" href="">Balancing Partition Forest</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-5-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-5" role="tab" aria-controls="tabset-1-5" aria-selected="false" href="">Flow Partition Tree</a></li></ul>
+<div class="tab-content pt-explorer">
 <div id="tabset-1-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-1-1-tab">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> partition_tree.sklearn <span class="im">import</span> PartitionTreeClassifier</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.datasets <span class="im">import</span> load_iris</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.model_selection <span class="im">import</span> train_test_split</span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>X, y <span class="op">=</span> load_iris(return_X_y<span class="op">=</span><span class="va">True</span>)</span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>X_train, X_test, y_train, y_test <span class="op">=</span> train_test_split(X, y, random_state<span class="op">=</span><span class="dv">42</span>)</span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>clf <span class="op">=</span> PartitionTreeClassifier(max_leaves<span class="op">=</span><span class="dv">20</span>, max_depth<span class="op">=</span><span class="dv">5</span>)</span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>clf.fit(X_train, y_train)</span>
-<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"Accuracy:"</span>, (clf.predict(X_test) <span class="op">==</span> y_test).mean())</span>
-<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"Class probabilities shape:"</span>, clf.predict_proba(X_test).shape)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="pt-model">
+<svg viewbox="0 0 310 180" aria-hidden="true"><path d="M24 30h112v92H24z M74 30v92 M24 69h50 M74 55h62 M74 96h62" fill="none" stroke="currentColor" stroke-width="2.5"></path><path d="M100 24v104" stroke="#bc613c" stroke-width="3" stroke-dasharray="4 4"></path><text x="80" y="141" text-anchor="middle" fill="currentColor" font-size="13">Joint partition</text><path d="M152 80h28m-8 -6l8 6 -8 6" fill="none" stroke="currentColor" stroke-width="2.5"></path><rect x="206" y="90" width="15" height="28" fill="#317766"></rect><rect x="224" y="53" width="15" height="65" fill="#317766"></rect><rect x="242" y="79" width="15" height="39" fill="#317766"></rect><rect x="260" y="100" width="15" height="18" fill="#317766"></rect><text x="241" y="141" text-anchor="middle" fill="currentColor" font-size="13">Outcome law</text></svg>
+<section id="partition-tree-1" class="level4 pt-model-copy">
+<h4 class="anchored" data-anchor-id="partition-tree-1">Partition Tree</h4>
+<p>Fix the features and follow the reachable leaves. Their outcome cells form a histogram that gives the probability of each outcome range.</p>
+<p><a href="./families/partition-tree.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
+</section>
+</div>
 </div>
 <div id="tabset-1-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-2-tab">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> partition_tree.sklearn <span class="im">import</span> PartitionForestRegressor</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.datasets <span class="im">import</span> fetch_california_housing</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.model_selection <span class="im">import</span> train_test_split</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>X, y <span class="op">=</span> fetch_california_housing(return_X_y<span class="op">=</span><span class="va">True</span>)</span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>X_train, X_test, y_train, y_test <span class="op">=</span> train_test_split(X, y, random_state<span class="op">=</span><span class="dv">42</span>)</span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>forest <span class="op">=</span> PartitionForestRegressor(n_estimators<span class="op">=</span><span class="dv">50</span>, max_leaves<span class="op">=</span><span class="dv">200</span>)</span>
-<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>forest.fit(X_train, y_train)</span>
-<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"Predictions:"</span>, forest.predict(X_test)[:<span class="dv">5</span>])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="pt-model">
+<svg viewbox="0 0 310 180" aria-hidden="true"><rect x="15" y="44" width="15" height="20" fill="#317766"></rect><rect x="33" y="26" width="15" height="38" fill="#317766"></rect><rect x="51" y="42" width="15" height="22" fill="#317766"></rect><rect x="69" y="52" width="15" height="12" fill="#317766"></rect><text x="50" y="87" text-anchor="middle" fill="currentColor" font-size="13">Tree 1</text><rect x="15" y="127" width="15" height="20" fill="#bc613c"></rect><rect x="33" y="135" width="15" height="12" fill="#bc613c"></rect><rect x="51" y="125" width="15" height="22" fill="#bc613c"></rect><rect x="69" y="109" width="15" height="38" fill="#bc613c"></rect><text x="50" y="170" text-anchor="middle" fill="currentColor" font-size="13">Tree 2</text><path d="M129 92h28m-8 -6l8 6 -8 6" fill="none" stroke="currentColor" stroke-width="2.5"></path><rect x="211" y="98" width="15" height="20" fill="#317766"></rect><rect x="229" y="93" width="15" height="25" fill="#317766"></rect><rect x="247" y="96" width="15" height="22" fill="#317766"></rect><rect x="265" y="93" width="15" height="25" fill="#317766"></rect><text x="246" y="141" text-anchor="middle" fill="currentColor" font-size="13">Average</text></svg>
+<section id="partition-forest-1" class="level4 pt-model-copy">
+<h4 class="anchored" data-anchor-id="partition-forest-1">Partition Forest</h4>
+<p>Fit trees on different samples of the rows, then average their predicted distributions. Each tree has an equal vote in the probability assigned to an outcome.</p>
+<p><a href="./families/partition-forest.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
+</section>
+</div>
 </div>
 <div id="tabset-1-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-3-tab">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> partition_tree.skpro <span class="im">import</span> PartitionForestRegressor</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.datasets <span class="im">import</span> fetch_california_housing</span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.model_selection <span class="im">import</span> train_test_split</span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>X, y <span class="op">=</span> fetch_california_housing(return_X_y<span class="op">=</span><span class="va">True</span>, as_frame<span class="op">=</span><span class="va">True</span>)</span>
-<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>X_train, X_test, y_train, y_test <span class="op">=</span> train_test_split(X, y, random_state<span class="op">=</span><span class="dv">42</span>)</span>
-<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>forest <span class="op">=</span> PartitionForestRegressor(n_estimators<span class="op">=</span><span class="dv">50</span>, max_leaves<span class="op">=</span><span class="dv">200</span>)</span>
-<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>forest.fit(X_train, y_train)</span>
-<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>dist <span class="op">=</span> forest.predict_proba(X_test)        <span class="co"># IntervalDistribution</span></span>
-<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>lower <span class="op">=</span> dist.ppf(<span class="fl">0.05</span>)                     <span class="co"># 5th percentile</span></span>
-<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>upper <span class="op">=</span> dist.ppf(<span class="fl">0.95</span>)                     <span class="co"># 95th percentile</span></span>
-<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>samples <span class="op">=</span> dist.sample(<span class="dv">1000</span>)                <span class="co"># 1 000 Monte Carlo draws</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-</div>
-</div>
-</div>
-</div>
-<!-- ════════════ INSTALL ════════════ -->
-<section id="ready-to-try-it" class="level2 install-strip">
-<h2 class="anchored" data-anchor-id="ready-to-try-it">Ready to try it?</h2>
-<p>Install from PyPI and start modelling full predictive distributions today.</p>
-<p><span class="install-cmd">pip install partition-tree</span></p>
+<div class="pt-model">
+<svg viewbox="0 0 310 180" aria-hidden="true"><rect x="37" y="96" width="15" height="22" fill="#317766"></rect><rect x="55" y="56" width="15" height="62" fill="#317766"></rect><rect x="73" y="88" width="15" height="30" fill="#317766"></rect><rect x="91" y="100" width="15" height="18" fill="#317766"></rect><text x="72" y="141" text-anchor="middle" fill="currentColor" font-size="13">Conditional</text><text x="155" y="95" text-anchor="middle" fill="currentColor" font-size="13">÷</text><rect x="205" y="83" width="15" height="35" fill="#bc613c"></rect><rect x="223" y="77" width="15" height="41" fill="#bc613c"></rect><rect x="241" y="87" width="15" height="31" fill="#bc613c"></rect><rect x="259" y="93" width="15" height="25" fill="#bc613c"></rect><text x="240" y="141" text-anchor="middle" fill="currentColor" font-size="13">Marginal</text></svg>
+<section id="balancing-partition-tree-1" class="level4 pt-model-copy">
+<h4 class="anchored" data-anchor-id="balancing-partition-tree-1">Balancing Partition Tree</h4>
+<p>Compare the observed treatment distribution at a given covariate value with the overall treatment distribution. The reciprocal of their density ratio gives a stabilized treatment weight.</p>
+<p><a href="./families/balancing-partition-tree.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
 </section>
-<!-- ════════════ CITATION ════════════ -->
-<section id="cite-this-work" class="level3 citation-card">
-<h3 class="anchored" data-anchor-id="cite-this-work">📄 Cite this work</h3>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bibtex code-with-copy"><code class="sourceCode bibtex"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="va">@article</span>{<span class="ot">angelim2026partition</span>,</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">title</span>   = {Partition Trees: Conditional Density Estimation</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>             over General Outcome Spaces},</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">author</span>  = {Angelim, Felipe and Leite, Alessandro},</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">journal</span> = {arXiv preprint arXiv:2602.04042},</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">year</span>    = {2026}</span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</div>
+<div id="tabset-1-4" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-4-tab">
+<div class="pt-model">
+<svg viewbox="0 0 310 180" aria-hidden="true"><rect x="20" y="43" width="15" height="22" fill="#317766"></rect><rect x="38" y="30" width="15" height="35" fill="#317766"></rect><rect x="56" y="46" width="15" height="19" fill="#317766"></rect><rect x="74" y="53" width="15" height="12" fill="#317766"></rect><text x="55" y="88" text-anchor="middle" fill="currentColor" font-size="13">Tree 1</text><rect x="20" y="127" width="15" height="19" fill="#317766"></rect><rect x="38" y="122" width="15" height="24" fill="#317766"></rect><rect x="56" y="115" width="15" height="31" fill="#317766"></rect><rect x="74" y="132" width="15" height="14" fill="#317766"></rect><text x="55" y="169" text-anchor="middle" fill="currentColor" font-size="13">Tree 2</text><path d="M118 50l53 41 -53 42" fill="none" stroke="currentColor" stroke-width="2.5"></path><rect x="203" y="98" width="15" height="20" fill="#bc613c"></rect><rect x="221" y="88" width="15" height="30" fill="#bc613c"></rect><rect x="239" y="93" width="15" height="25" fill="#bc613c"></rect><rect x="257" y="105" width="15" height="13" fill="#bc613c"></rect><text x="238" y="141" text-anchor="middle" fill="currentColor" font-size="13">Combined ratio</text></svg>
+<section id="balancing-partition-forest-1" class="level4 pt-model-copy">
+<h4 class="anchored" data-anchor-id="balancing-partition-forest-1">Balancing Partition Forest</h4>
+<p>Combine several balancing trees that share the same treatment reference distribution to estimate treatment density ratios.</p>
+<p><a href="./families/balancing-partition-forest.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
+</section>
+</div>
+</div>
+<div id="tabset-1-5" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-5-tab">
+<div class="pt-model">
+<svg viewbox="0 0 320 180" role="img" aria-labelledby="flow-mirrors-title">
+  <title id="flow-mirrors-title">Two mirror-like layers spread clustered samples into evenly spaced probability ranks.</title>
+  <defs>
+    <lineargradient id="flow-glass">
+      <stop stop-color="#317766" stop-opacity=".38"></stop>
+      <stop offset=".55" stop-color="#fff" stop-opacity=".9"></stop>
+      <stop offset="1" stop-color="#317766" stop-opacity=".18"></stop>
+    </lineargradient>
+    <marker id="flow-point" viewbox="-3 -3 6 6" refx="0" refy="0" markerwidth="5" markerheight="5" markerunits="userSpaceOnUse">
+      <circle r="3" fill="#317766"></circle>
+    </marker>
+  </defs>
+  <g fill="url(#flow-glass)" stroke="#568777">
+    <path d="M92 26l12 -8v119l-12 8z"></path>
+    <path d="M164 26l12 -8v119l-12 8z"></path>
+  </g>
+  <g fill="none" stroke="#9eb3a6" stroke-width=".8" marker-start="url(#flow-point)" marker-end="url(#flow-point)">
+  <path pathlength="100" id="flow-ray-0" d="M40 31 H98 L170 30 L245 28 H278"></path>
+  <path pathlength="100" id="flow-ray-1" d="M40 52 H98 L170 46 L245 40 H278"></path>
+  <path pathlength="100" id="flow-ray-2" d="M40 68 H98 L170 60 L245 52 H278"></path>
+  <path pathlength="100" id="flow-ray-3" d="M40 74 H98 L170 69 L245 64 H278"></path>
+  <path pathlength="100" id="flow-ray-4" d="M40 80 H98 L170 78 L245 76 H278"></path>
+  <path pathlength="100" id="flow-ray-5" d="M40 86 H98 L170 87 L245 88 H278"></path>
+  <path pathlength="100" id="flow-ray-6" d="M40 92 H98 L170 96 L245 100 H278"></path>
+  <path pathlength="100" id="flow-ray-7" d="M40 98 H98 L170 105 L245 112 H278"></path>
+  <path pathlength="100" id="flow-ray-8" d="M40 112 H98 L170 118 L245 124 H278"></path>
+  <path pathlength="100" id="flow-ray-9" d="M40 133 H98 L170 134 L245 136 H278"></path>
+  </g>
+  <g class="pt-flow-samples" fill="none" stroke="#ab4924" stroke-width="4" stroke-linecap="round">
+  <use href="#flow-ray-0"></use>
+  <use href="#flow-ray-1"></use>
+  <use href="#flow-ray-2"></use>
+  <use href="#flow-ray-3"></use>
+  <use href="#flow-ray-4"></use>
+  <use href="#flow-ray-5"></use>
+  <use href="#flow-ray-6"></use>
+  <use href="#flow-ray-7"></use>
+  <use href="#flow-ray-8"></use>
+  <use href="#flow-ray-9"></use>
+  </g>
+  <g text-anchor="middle" fill="currentColor" font-size="12">
+    <text x="40" y="164">Samples</text>
+    <text x="137" y="164">Flow layers</text>
+    <text x="277" y="164">Uniform ranks</text>
+  </g>
+</svg>
+<section id="flow-partition-tree-1" class="level4 pt-model-copy">
+<h4 class="anchored" data-anchor-id="flow-partition-tree-1">Flow Partition Tree</h4>
+<p>Start with an outcome distribution and reshape its cumulative probabilities through a sequence of monotone maps. The maps depend on the features, so different inputs can produce different predictive distributions.</p>
+<p><a href="./families/flow.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
+</section>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section id="choose-a-task" class="level2 pt-guides">
+<h2 class="anchored" data-anchor-id="choose-a-task">Choose a task</h2>
+<div class="pt-guides-grid">
+<div class="pt-guide">
+<p><a href="./tutorials/classification.html">Classification · sklearn</a></p>
+<p>Predict a label and see the probability of each class.</p>
+</div>
+<div class="pt-guide">
+<p><a href="./tutorials/regression.html">Regression · sklearn</a></p>
+<p>Predict a number and compare errors in its original units.</p>
+</div>
+<div class="pt-guide">
+<p><a href="./tutorials/probabilistic_regression.html">Probabilistic regression · skpro</a></p>
+<p>Estimate quantiles, prediction intervals, and event probabilities.</p>
+</div>
+<div class="pt-guide">
+<p><a href="./tutorials/treatment.html">Sample weighting · skcausal</a></p>
+<p>Estimate treatment weights and check the balance they achieve.</p>
+</div>
+</div>
+</section>
+<section id="same-average.-different-deadline-risk." class="level2 pt-example">
+<h2 class="anchored" data-anchor-id="same-average.-different-deadline-risk.">Same average. Different deadline risk.</h2>
+<p>Both routes average 2.5 days. Local deliveries take 2.1–2.9 days, while regional deliveries take 1.3–3.7 days. Under a uniform distribution on each range, only the regional route can miss a three-day deadline.</p>
+<p><img src="assets/deadline-risk.svg" class="img-fluid" alt="Local range 2.1 to 2.9 days: zero chance of arriving after day three. Regional range 1.3 to 3.7 days: 29% chance."></p>
+<p><a href="./start.html">Estimate this risk from delivery data →</a></p>
 </section>
 
 
 
 </main> <!-- /main -->
-<script>
-  (() => {
-    const pythonKeywords = new Set([
-      "False",
-      "None",
-      "True",
-      "and",
-      "as",
-      "assert",
-      "async",
-      "await",
-      "break",
-      "case",
-      "class",
-      "continue",
-      "def",
-      "del",
-      "elif",
-      "else",
-      "except",
-      "finally",
-      "for",
-      "from",
-      "global",
-      "if",
-      "import",
-      "in",
-      "is",
-      "lambda",
-      "match",
-      "nonlocal",
-      "not",
-      "or",
-      "pass",
-      "raise",
-      "return",
-      "try",
-      "while",
-      "with",
-      "yield"
-    ]);
-
-    function escapeHtml(text) {
-      return text
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;");
-    }
-
-    function previousNonWhitespace(text, index) {
-      for (let position = index - 1; position >= 0; position -= 1) {
-        if (!/\s/.test(text[position])) {
-          return text[position];
-        }
-      }
-      return "";
-    }
-
-    function dedupeMatches(matches) {
-      matches.sort((left, right) => {
-        if (left.start !== right.start) {
-          return left.start - right.start;
-        }
-        if (left.end !== right.end) {
-          return right.end - left.end;
-        }
-        return left.kind.localeCompare(right.kind);
-      });
-
-      const deduped = [];
-      for (const match of matches) {
-        const last = deduped[deduped.length - 1];
-        if (last && last.start === match.start && last.end === match.end) {
-          continue;
-        }
-        if (last && match.start < last.end) {
-          continue;
-        }
-        deduped.push(match);
-      }
-      return deduped;
-    }
-
-    function findMatches(fullText) {
-      const matches = [];
-      const callablePattern = /\b([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()/g;
-      for (const capture of fullText.matchAll(callablePattern)) {
-        const name = capture[1];
-        const start = capture.index;
-        if (pythonKeywords.has(name)) {
-          continue;
-        }
-        matches.push({
-          start,
-          end: start + name.length,
-          kind: previousNonWhitespace(fullText, start) === "." ? "method" : "function",
-        });
-      }
-
-      const keywordArgumentPattern = /\b([A-Za-z_][A-Za-z0-9_]*)(?==(?!=))/g;
-      for (const capture of fullText.matchAll(keywordArgumentPattern)) {
-        const name = capture[1];
-        const start = capture.index;
-        const previous = previousNonWhitespace(fullText, start);
-        if (previous !== "(" && previous !== ",") {
-          continue;
-        }
-        matches.push({ start, end: start + name.length, kind: "argument" });
-      }
-
-      return dedupeMatches(matches);
-    }
-
-    function renderTextAtom(atomText, atomStart, matches) {
-      const localMatches = matches.filter(
-        (match) => match.start >= atomStart && match.end <= atomStart + atomText.length
-      );
-      if (!localMatches.length) {
-        return escapeHtml(atomText);
-      }
-
-      let cursor = 0;
-      let html = "";
-      for (const match of localMatches) {
-        const localStart = match.start - atomStart;
-        const localEnd = match.end - atomStart;
-        html += escapeHtml(atomText.slice(cursor, localStart));
-        html += `<span class="pt-code-${match.kind}">${escapeHtml(
-          atomText.slice(localStart, localEnd)
-        )}</span>`;
-        cursor = localEnd;
-      }
-      html += escapeHtml(atomText.slice(cursor));
-      return html;
-    }
-
-    function retokenizeLine(lineElement) {
-      const atoms = Array.from(lineElement.childNodes).map((node) => {
-        if (node.nodeType === Node.TEXT_NODE) {
-          return { type: "text", text: node.textContent ?? "" };
-        }
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          return {
-            type: "html",
-            text: node.textContent ?? "",
-            html: node.outerHTML,
-          };
-        }
-        return { type: "text", text: "" };
-      });
-
-      const fullText = atoms.map((atom) => atom.text).join("");
-      const matches = findMatches(fullText);
-      if (!matches.length) {
-        return;
-      }
-
-      let offset = 0;
-      const rendered = atoms
-        .map((atom) => {
-          const atomStart = offset;
-          offset += atom.text.length;
-          if (atom.type === "html") {
-            return atom.html;
-          }
-          return renderTextAtom(atom.text, atomStart, matches);
-        })
-        .join("");
-
-      lineElement.innerHTML = rendered;
-    }
-
-    function retokenizeCodeBlock(codeElement) {
-      if (codeElement.dataset.ptRetokenized === "true") {
-        return;
-      }
-      if (!codeElement.classList.contains("python")) {
-        return;
-      }
-
-      const lineElements = Array.from(codeElement.children).filter(
-        (child) => child.tagName === "SPAN"
-      );
-      if (!lineElements.length) {
-        codeElement.dataset.ptRetokenized = "true";
-        return;
-      }
-
-      for (const lineElement of lineElements) {
-        retokenizeLine(lineElement);
-      }
-      codeElement.dataset.ptRetokenized = "true";
-    }
-
-    function applyRetokenization() {
-      const codeBlocks = document.querySelectorAll("pre > code.sourceCode.python");
-      for (const codeBlock of codeBlocks) {
-        retokenizeCodeBlock(codeBlock);
-      }
-    }
-
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", applyRetokenization, {
-        once: true,
-      });
-    } else {
-      applyRetokenization();
-    }
-  })();
-</script>
 <script id="quarto-html-after-body" type="application/javascript">
   window.document.addEventListener("DOMContentLoaded", function (event) {
     const icon = "";
@@ -1006,21 +742,8 @@ window.Quarto = {
   });
   </script>
 </div> <!-- /content -->
-<footer class="footer">
-  <div class="nav-footer">
-    <div class="nav-footer-left">
-      &nbsp;
-    </div>   
-    <div class="nav-footer-center">
-<p>Built with <a href="https://quarto.org/">Quarto</a></p>
-<div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/index.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div>
-    <div class="nav-footer-right">
-      &nbsp;
-    </div>
-  </div>
-</footer>
 
 
 
 
-</body></html>
+<footer class="footer"><div class="nav-footer"><div class="nav-footer-center"><div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/index.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div></div></footer></body></html>
