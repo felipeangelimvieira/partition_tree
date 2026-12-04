@@ -1,7 +1,19 @@
 //! Integration tests for `PartitionForest`.
 
-use estimators::api::Estimator;
-use partition_tree::PartitionForest;
+#[path = "forest/quantized_targets.rs"]
+mod quantized_targets;
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+
+use estimators::api::{Estimator, FitError, PredictError};
+use partition_tree::conf::target_name;
+use partition_tree::artifact::{LoadError, LoadOptions};
+use partition_tree::dataset_view::LogicalDType;
+use partition_tree::{
+    PartitionForest, PartitionForestFittedState, PartitionTree, PartitionTreeFittedState,
+    ResearchDiagnosticsError,
+};
 use polars::prelude::*;
 
 // ---------------------------------------------------------------------------
@@ -31,6 +43,366 @@ fn make_xy() -> (DataFrame, DataFrame) {
     (x, y_df)
 }
 
+#[test]
+fn fit_owns_tree_params_and_compact_state_without_mutating_configured_estimator() {
+    let (x, y) = make_xy();
+    let mut model = PartitionTree::with_defaults();
+
+    let fitted = model.fit(&x, &y, None).unwrap();
+
+    assert_eq!(fitted.params().max_leaves, usize::MAX);
+    assert!(fitted.fitted_state().is_some());
+    assert!(fitted.is_fitted());
+    assert!(model.fitted_state().is_none());
+    assert!(!model.is_fitted());
+    assert!(fitted.predict(&x).is_ok());
+}
+
+#[test]
+fn fit_owns_forest_params_and_deterministically_ordered_compact_members() {
+    let (x, y) = make_xy();
+    let mut model = PartitionForest::new(
+        3,
+        7,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        5,
+        2.0,
+        None,
+        true,
+        None,
+        None,
+        Some(11),
+        std::collections::HashMap::new(),
+    );
+
+    let first = model.fit(&x, &y, None).unwrap();
+    let second = model.fit(&x, &y, None).unwrap();
+
+    assert_eq!(first.params().n_estimators, 3);
+    let state = first.fitted_state().unwrap();
+    assert_eq!(state.members().len(), 3);
+    assert!(state.members().iter().all(|member| {
+        Arc::ptr_eq(
+            member.predictor().shared_schema(),
+            state.members()[0].predictor().shared_schema(),
+        )
+    }));
+    assert!(model.fitted_state().is_none());
+    assert_eq!(
+        first.apply_xy(&x, &y).unwrap(),
+        second.apply_xy(&x, &y).unwrap()
+    );
+}
+
+#[test]
+fn unfitted_clones_keep_independent_params_and_can_refit() {
+    let (x, y) = make_xy();
+    let configured = PartitionTree::with_defaults();
+    let mut clone = configured.clone();
+    clone.params_mut().max_leaves = 3;
+
+    let fitted = clone.fit(&x, &y, None).unwrap();
+
+    assert_eq!(configured.params().max_leaves, usize::MAX);
+    assert!(!configured.is_fitted());
+    assert_eq!(fitted.params().max_leaves, 3);
+    assert!(fitted.is_fitted());
+}
+
+#[test]
+fn params_mut_invalidates_tree_and_forest_fitted_state_before_returning_params() {
+    let (x, y) = make_xy();
+    let mut tree_config = PartitionTree::with_defaults();
+    let fitted_tree = tree_config.fit(&x, &y, None).unwrap();
+    let mut tree_clone = fitted_tree.clone();
+    let _ = tree_clone.params_mut();
+    assert!(!tree_clone.is_fitted());
+    assert!(tree_clone.fitted_state().is_none());
+    assert!(matches!(
+        tree_clone.predict(&x),
+        Err(PredictError::NotFitted)
+    ));
+    assert!(
+        fitted_tree.is_fitted(),
+        "invalidating a clone must be local"
+    );
+    assert!(tree_clone.fit(&x, &y, None).unwrap().is_fitted());
+
+    let mut forest_config = PartitionForest::with_defaults();
+    forest_config.params_mut().n_estimators = 2;
+    let fitted_forest = forest_config.fit(&x, &y, None).unwrap();
+    let mut forest_clone = fitted_forest.clone();
+    forest_clone.params_mut().n_estimators = 3;
+    assert!(!forest_clone.is_fitted());
+    assert!(forest_clone.fitted_state().is_none());
+    assert!(matches!(
+        forest_clone.predict(&x),
+        Err(PredictError::NotFitted)
+    ));
+    assert_eq!(fitted_forest.fitted_state().unwrap().members().len(), 2);
+    let refitted = forest_clone.fit(&x, &y, None).unwrap();
+    assert_eq!(refitted.fitted_state().unwrap().members().len(), 3);
+}
+
+#[test]
+fn checked_reconstruction_rejects_dtype_override_that_disagrees_with_fitted_schema() {
+    let (x, y) = make_xy();
+    let mut tree_config = PartitionTree::with_defaults();
+    let fitted_tree = tree_config.fit(&x, &y, None).unwrap();
+    let mut tree_params = fitted_tree.params().clone();
+    tree_params
+        .dtype_overrides
+        .insert(target_name("y"), LogicalDType::Categorical);
+    let tree_error = PartitionTree::try_from_parts(
+        tree_params,
+        fitted_tree.fitted_state().cloned(),
+        &LoadOptions::default(),
+    )
+    .err()
+    .expect("mismatched tree params must be rejected");
+    assert!(matches!(tree_error, LoadError::InvalidArtifact { .. }));
+
+    let mut unknown_params = fitted_tree.params().clone();
+    unknown_params
+        .dtype_overrides
+        .insert("unknown_axis".to_string(), LogicalDType::Continuous);
+    let unknown_error = PartitionTree::try_from_parts(
+        unknown_params,
+        fitted_tree.fitted_state().cloned(),
+        &LoadOptions::default(),
+    )
+    .err()
+    .expect("unknown dtype override must be rejected");
+    assert!(matches!(unknown_error, LoadError::InvalidArtifact { .. }));
+
+    let mut forest_config = PartitionForest::with_defaults();
+    forest_config.params_mut().n_estimators = 2;
+    let fitted_forest = forest_config.fit(&x, &y, None).unwrap();
+    let mut count_params = fitted_forest.params().clone();
+    count_params.n_estimators = 3;
+    let count_error = PartitionForest::try_from_parts(
+        count_params,
+        fitted_forest.fitted_state().cloned(),
+        &LoadOptions::default(),
+    )
+    .err()
+    .expect("forest member-count mismatch must be rejected");
+    assert!(matches!(count_error, LoadError::InvalidArtifact { .. }));
+
+    let mut forest_params = fitted_forest.params().clone();
+    forest_params
+        .dtype_overrides
+        .insert(target_name("y"), LogicalDType::Categorical);
+    let forest_error = PartitionForest::try_from_parts(
+        forest_params,
+        fitted_forest.fitted_state().cloned(),
+        &LoadOptions::default(),
+    )
+    .err()
+    .expect("mismatched forest params must be rejected");
+    assert!(matches!(forest_error, LoadError::InvalidArtifact { .. }));
+}
+
+#[test]
+fn zero_member_forests_are_rejected_by_fit_and_checked_state_construction() {
+    let (x, y) = make_xy();
+    let mut empty_forest = PartitionForest::with_defaults();
+    empty_forest.params_mut().n_estimators = 0;
+    let fit_error = empty_forest
+        .fit(&x, &y, None)
+        .err()
+        .expect("zero-member forest fit must be rejected");
+    assert!(matches!(fit_error, FitError::InvalidInput(_)));
+
+    let mut tree_config = PartitionTree::with_defaults();
+    let fitted_tree = tree_config.fit(&x, &y, None).unwrap();
+    let schema = fitted_tree
+        .fitted_state()
+        .unwrap()
+        .predictor()
+        .schema()
+        .clone();
+    let load_error =
+        PartitionForestFittedState::try_from_parts(schema, Vec::new(), &LoadOptions::default())
+            .unwrap_err();
+    assert!(matches!(load_error, LoadError::InvalidArtifact { .. }));
+}
+
+#[test]
+fn consuming_checked_reconstruction_preserves_owned_compact_allocations() {
+    let (x, y) = make_xy();
+    let mut tree_config = PartitionTree::with_defaults();
+    let fitted_tree = tree_config.fit(&x, &y, None).unwrap();
+    let tree_params = fitted_tree.params().clone();
+    let tree_state = fitted_tree.fitted_state().unwrap().clone();
+    let compact_nodes = tree_state.predictor().tree().nodes().as_ptr();
+    let research_nodes = tree_state.research_diagnostics().unwrap().nodes().as_ptr();
+    let restored_tree =
+        PartitionTree::try_from_parts(tree_params, Some(tree_state), &LoadOptions::default())
+            .unwrap();
+    let restored_tree_state = restored_tree.fitted_state().unwrap();
+    assert_eq!(
+        restored_tree_state.predictor().tree().nodes().as_ptr(),
+        compact_nodes,
+        "checked reconstruction must consume the predictor instead of deep-cloning it"
+    );
+    assert_eq!(
+        restored_tree_state
+            .research_diagnostics()
+            .unwrap()
+            .nodes()
+            .as_ptr(),
+        research_nodes,
+        "checked reconstruction must preserve owned research storage"
+    );
+
+    let mut forest_config = PartitionForest::with_defaults();
+    forest_config.params_mut().n_estimators = 2;
+    let fitted_forest = forest_config.fit(&x, &y, None).unwrap();
+    let forest_params = fitted_forest.params().clone();
+    let forest_state = fitted_forest.fitted_state().unwrap().clone();
+    let member_storage = forest_state.members().as_ptr();
+    let shared_schema = Arc::as_ptr(forest_state.members()[0].predictor().shared_schema());
+    let restored_forest =
+        PartitionForest::try_from_parts(forest_params, Some(forest_state), &LoadOptions::default())
+            .unwrap();
+    let restored_forest_state = restored_forest.fitted_state().unwrap();
+    assert_eq!(restored_forest_state.members().as_ptr(), member_storage);
+    assert_eq!(
+        Arc::as_ptr(
+            restored_forest_state.members()[0]
+                .predictor()
+                .shared_schema()
+        ),
+        shared_schema
+    );
+}
+
+#[test]
+fn hostile_reconstruction_budgets_return_typed_errors_without_unwinding() {
+    let (x, y) = make_xy();
+    let mut tree_config = PartitionTree::with_defaults();
+    let fitted_tree = tree_config.fit(&x, &y, None).unwrap();
+    let tree_params = fitted_tree.params().clone();
+    let tree_state = fitted_tree.fitted_state().unwrap().clone();
+    let allocation_options = LoadOptions {
+        max_allocated_bytes: 0,
+        ..LoadOptions::default()
+    };
+    let tree_result = catch_unwind(AssertUnwindSafe(|| {
+        PartitionTree::try_from_parts(tree_params, Some(tree_state), &allocation_options)
+    }));
+    assert!(
+        tree_result.is_ok(),
+        "hostile allocation limit must never unwind"
+    );
+    assert!(matches!(
+        tree_result.unwrap(),
+        Err(LoadError::SizeLimitExceeded { .. })
+    ));
+
+    let mut forest_config = PartitionForest::with_defaults();
+    forest_config.params_mut().n_estimators = 2;
+    let fitted = forest_config.fit(&x, &y, None).unwrap();
+    let params = fitted.params().clone();
+    let state = fitted.fitted_state().unwrap().clone();
+    let options = LoadOptions {
+        max_allocated_bytes: 0,
+        max_members: 0,
+        ..LoadOptions::default()
+    };
+
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        PartitionForest::try_from_parts(params, Some(state), &options)
+    }));
+    assert!(result.is_ok(), "hostile load limits must never unwind");
+    assert!(matches!(
+        result.unwrap(),
+        Err(LoadError::SizeLimitExceeded { .. })
+    ));
+}
+
+#[test]
+fn production_style_state_predicts_but_reports_research_unavailable() {
+    let (x, y) = make_xy();
+    let mut configured = PartitionTree::with_defaults();
+    let fitted = configured.fit(&x, &y, None).unwrap();
+    let state = fitted.fitted_state().unwrap();
+    let compact_only = PartitionTreeFittedState::try_from_parts(
+        state.predictor().clone(),
+        state.diagnostics().clone(),
+        None,
+        &partition_tree::artifact::LoadOptions::default(),
+    )
+    .unwrap();
+    let restored = PartitionTree::try_from_parts(
+        fitted.params().clone(),
+        Some(compact_only),
+        &partition_tree::artifact::LoadOptions::default(),
+    )
+    .unwrap();
+
+    assert_eq!(restored.params(), fitted.params());
+    assert_eq!(restored.apply_x(&x).unwrap(), fitted.apply_x(&x).unwrap());
+    assert!(matches!(
+        restored.get_split_history(),
+        Err(ResearchDiagnosticsError::ResearchDiagnosticsUnavailable)
+    ));
+}
+
+#[test]
+fn production_style_forest_state_shares_schema_and_reports_research_unavailable() {
+    let (x, y) = make_xy();
+    let mut configured = PartitionForest::with_defaults();
+    configured.params_mut().n_estimators = 3;
+    let fitted = configured.fit(&x, &y, None).unwrap();
+    let state = fitted.fitted_state().unwrap();
+    let compact_members = state
+        .members()
+        .iter()
+        .map(|member| {
+            PartitionTreeFittedState::try_from_parts(
+                member.predictor().clone(),
+                member.diagnostics().clone(),
+                None,
+                &partition_tree::artifact::LoadOptions::default(),
+            )
+            .unwrap()
+        })
+        .collect();
+    let compact_only = PartitionForestFittedState::try_from_parts(
+        state.schema().clone(),
+        compact_members,
+        &partition_tree::artifact::LoadOptions::default(),
+    )
+    .unwrap();
+    let restored = PartitionForest::try_from_parts(
+        fitted.params().clone(),
+        Some(compact_only),
+        &partition_tree::artifact::LoadOptions::default(),
+    )
+    .unwrap();
+
+    assert_eq!(restored.params(), fitted.params());
+    assert_eq!(restored.apply_x(&x).unwrap(), fitted.apply_x(&x).unwrap());
+    let restored_state = restored.fitted_state().unwrap();
+    assert!(restored_state.members().iter().all(|member| {
+        Arc::ptr_eq(
+            member.predictor().shared_schema(),
+            restored_state.members()[0].predictor().shared_schema(),
+        )
+    }));
+    assert!(matches!(
+        restored.research_diagnostics(),
+        Err(ResearchDiagnosticsError::ResearchDiagnosticsUnavailable)
+    ));
+}
+
 /// Build a small forest with sensible test parameters.
 fn fit_forest(n_estimators: usize) -> (PartitionForest, DataFrame) {
     let (x, y) = make_xy();
@@ -45,9 +417,9 @@ fn fit_forest(n_estimators: usize) -> (PartitionForest, DataFrame) {
         /* min_volume */ 0.0,
         /* max_depth */ 6,
         /* min_samples_split */ 2.0,
-        /* max_samples */ None,
-        /* replace */ true,
-        /* max_features */ None,
+        /* row_subsampling_per_tree */ None,
+        /* row_subsampling_per_tree_with_replacement */ true,
+        /* col_subsample_per_node */ None,
         /* loss */ None,
         /* seed */ Some(42),
         /* dtype_overrides */ std::collections::HashMap::new(),
@@ -102,21 +474,24 @@ fn predict_trees_proba_returns_per_tree() {
 }
 
 #[test]
-fn apply_returns_leaf_indices_per_tree() {
+fn apply_x_returns_leaf_indices_per_tree() {
     let n_trees = 5;
     let (fitted, x) = fit_forest(n_trees);
-    let per_tree_leaf_indices = fitted.apply(&x).expect("apply should succeed");
+    let per_tree_leaf_indices = fitted.apply_x(&x).expect("apply_x should succeed");
 
     assert_eq!(per_tree_leaf_indices.len(), n_trees);
 
-    let trees = fitted.trees.as_ref().expect("forest should be fitted");
-    for (tree, leaf_indices) in trees.iter().zip(&per_tree_leaf_indices) {
+    let members = fitted.fitted_state().unwrap().members();
+    for (member, leaf_indices) in members.iter().zip(&per_tree_leaf_indices) {
         assert_eq!(leaf_indices.len(), x.height());
         for row_leaves in leaf_indices {
             for &idx in row_leaves {
                 assert!(
-                    tree.nodes[idx].is_leaf,
-                    "apply should return leaf node indices"
+                    matches!(
+                        member.predictor().tree().nodes()[idx],
+                        partition_tree::predict::CompactNode::Leaf { .. }
+                    ),
+                    "apply_x should return leaf node indices"
                 );
             }
         }
@@ -205,7 +580,7 @@ fn not_fitted_returns_error() {
         model.feature_importances(true),
         Err(PredictError::NotFitted)
     ));
-    assert!(matches!(model.apply(&x), Err(PredictError::NotFitted)));
+    assert!(matches!(model.apply_x(&x), Err(PredictError::NotFitted)));
 }
 
 #[test]
@@ -230,9 +605,9 @@ fn predictions_match_actual_values() {
 #[test]
 fn default_creates_valid_config() {
     let model = PartitionForest::default();
-    assert_eq!(model.n_estimators, 100);
+    assert_eq!(model.params().n_estimators, 100);
     assert_eq!(model.n_trees(), 0);
-    assert!(model.trees.is_none());
+    assert!(model.fitted_state().is_none());
 }
 
 #[test]
@@ -245,7 +620,7 @@ fn predict_mean_vectors_returns_correct_length() {
     assert_eq!(mvs.len(), x.height());
     for mv in &mvs {
         assert!(
-            mv.contains_key("target_y"),
+            mv.contains_key(&target_name("y")),
             "mean vector should contain target column key, got keys: {:?}",
             mv.keys().collect::<Vec<_>>()
         );
@@ -253,21 +628,14 @@ fn predict_mean_vectors_returns_correct_length() {
 }
 
 #[test]
-fn serde_roundtrip_bincode() {
+fn fitted_clone_preserves_compact_predictions_and_params() {
     let (fitted, x) = fit_forest(3);
-
-    // ── Serialize ──
-    let bytes = bincode::serialize(&fitted).expect("serialize should succeed");
-    assert!(!bytes.is_empty());
-
-    // ── Deserialize ──
-    let restored: PartitionForest =
-        bincode::deserialize(&bytes).expect("deserialize should succeed");
+    let restored = fitted.clone();
 
     // ── Config should match ──
-    assert_eq!(restored.n_estimators, fitted.n_estimators);
-    assert_eq!(restored.max_leaves, fitted.max_leaves);
-    assert_eq!(restored.max_depth, fitted.max_depth);
+    assert_eq!(restored.params().n_estimators, fitted.params().n_estimators);
+    assert_eq!(restored.params().max_leaves, fitted.params().max_leaves);
+    assert_eq!(restored.params().max_depth, fitted.params().max_depth);
     assert_eq!(restored.n_trees(), fitted.n_trees());
 
     // ── Predictions should be identical ──
@@ -281,7 +649,7 @@ fn serde_roundtrip_bincode() {
         let b = col_rest.get(i).unwrap();
         assert!(
             (a - b).abs() < 1e-12,
-            "row {i}: original {a} vs restored {b} differ after serde roundtrip"
+            "row {i}: original {a} vs cloned {b} differ"
         );
     }
 }
@@ -333,11 +701,11 @@ fn forest_more_trees_reduce_variance() {
 // Subsampling / random-tree tests
 // ---------------------------------------------------------------------------
 
-/// Build a forest with max_samples and max_features enabled.
+/// Build a forest with row_subsampling_per_tree and col_subsample_per_node enabled.
 fn fit_forest_subsampled(
     n_estimators: usize,
-    max_samples: Option<f64>,
-    max_features: Option<f64>,
+    row_subsampling_per_tree: Option<f64>,
+    col_subsample_per_node: Option<f64>,
     seed: Option<usize>,
 ) -> (PartitionForest, DataFrame) {
     let (x, y) = make_xy();
@@ -352,9 +720,9 @@ fn fit_forest_subsampled(
         /* min_volume */ 0.0,
         /* max_depth */ 6,
         /* min_samples_split */ 2.0,
-        /* max_samples */ max_samples,
-        /* replace */ true,
-        /* max_features */ max_features,
+        /* row_subsampling_per_tree */ row_subsampling_per_tree,
+        /* row_subsampling_per_tree_with_replacement */ true,
+        /* col_subsample_per_node */ col_subsample_per_node,
         /* loss */ None,
         /* seed */ seed,
         /* dtype_overrides */ std::collections::HashMap::new(),
@@ -366,13 +734,14 @@ fn fit_forest_subsampled(
 #[test]
 fn forest_with_subsampling_produces_diverse_trees() {
     let (fitted, _x) = fit_forest_subsampled(5, Some(0.8), Some(0.5), Some(42));
-    let trees = fitted.trees.as_ref().unwrap();
+    let research = fitted.research_diagnostics().unwrap();
 
     // Collect each tree's split history as (col_name, gain) tuples for comparison
-    let histories: Vec<Vec<(String, f64)>> = trees
+    let histories: Vec<Vec<(String, f64)>> = research
         .iter()
-        .map(|t| {
-            t.split_history
+        .map(|diagnostics| {
+            diagnostics
+                .split_history()
                 .iter()
                 .map(|r| (r.col_name.clone(), r.gain))
                 .collect()
@@ -390,7 +759,7 @@ fn forest_with_subsampling_produces_diverse_trees() {
 
     assert!(
         !all_identical,
-        "forest trees with max_samples + max_features should NOT all be identical"
+        "forest trees with row_subsampling_per_tree + col_subsample_per_node should NOT all be identical"
     );
 }
 
@@ -519,9 +888,9 @@ fn fit_classification_forest(
         /* min_volume */ 0.0,
         /* max_depth */ usize::MAX,
         /* min_samples_split */ 2.0,
-        /* max_samples */ None,
-        /* replace */ true,
-        /* max_features */ None,
+        /* row_subsampling_per_tree */ None,
+        /* row_subsampling_per_tree_with_replacement */ true,
+        /* col_subsample_per_node */ None,
         /* loss */ None,
         /* seed */ Some(42),
         /* dtype_overrides */ std::collections::HashMap::new(),
@@ -644,19 +1013,12 @@ fn classification_feature_importances_nonempty() {
 }
 
 #[test]
-fn classification_serde_roundtrip_bincode() {
+fn classification_fitted_clone_preserves_predictions() {
     let (fitted, x, true_labels) = fit_classification_forest(3);
-
-    // Serialize
-    let bytes = bincode::serialize(&fitted).expect("serialize should succeed");
-    assert!(!bytes.is_empty());
-
-    // Deserialize
-    let restored: PartitionForest =
-        bincode::deserialize(&bytes).expect("deserialize should succeed");
+    let restored = fitted.clone();
 
     // Config sanity checks
-    assert_eq!(restored.n_estimators, fitted.n_estimators);
+    assert_eq!(restored.params().n_estimators, fitted.params().n_estimators);
     assert_eq!(restored.n_trees(), fitted.n_trees());
 
     // Predictions from the restored model must match the original
@@ -675,10 +1037,7 @@ fn classification_serde_roundtrip_bincode() {
     for i in 0..x.height() {
         let a = ca_orig.get(i).unwrap_or("");
         let b = ca_rest.get(i).unwrap_or("");
-        assert_eq!(
-            a, b,
-            "row {i}: original '{a}' vs restored '{b}' differ after serde roundtrip"
-        );
+        assert_eq!(a, b, "row {i}: original '{a}' vs cloned '{b}' differ");
     }
 
     // Restored model should still achieve acceptable accuracy
@@ -727,4 +1086,162 @@ fn classification_both_models_same_seed_agree() {
         agreement >= 0.90,
         "two forests with same seed should agree on ≥90% of rows, got {agreement:.2}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Continuous ensemble pdf_segments contract
+// ---------------------------------------------------------------------------
+
+/// Continuous forest with enough target spread that trees disagree on splits.
+fn fit_continuous_forest(n_estimators: usize) -> (PartitionForest, DataFrame) {
+    let n = 200;
+    let x = DataFrame::new(vec![Column::new(
+        PlSmallStr::from_static("x1"),
+        (0..n).map(|i| (i % 7) as f64).collect::<Vec<f64>>(),
+    )])
+    .unwrap();
+    let y = DataFrame::new(vec![Column::new(
+        PlSmallStr::from_static("y"),
+        (0..n)
+            .map(|i| (i % 7) as f64 * 2.0 + ((i * 37) % 11) as f64 * 0.3)
+            .collect::<Vec<f64>>(),
+    )])
+    .unwrap();
+
+    let mut model = PartitionForest::new(
+        n_estimators,
+        /* max_leaves */ 13,
+        /* boundaries_expansion_factor */ 0.0,
+        /* min_samples_xy */ 0.0,
+        /* min_samples_x */ 0.0,
+        /* min_samples_y */ 0.0,
+        /* min_gain */ 1e-8,
+        /* min_volume */ 0.0,
+        /* max_depth */ 6,
+        /* min_samples_split */ 2.0,
+        /* row_subsampling_per_tree */ Some(0.8),
+        /* row_subsampling_per_tree_with_replacement */ true,
+        /* col_subsample_per_node */ None,
+        /* loss */ None,
+        /* seed */ Some(42),
+        std::collections::HashMap::new(),
+    );
+    let fitted = model.fit(&x, &y, None).expect("fit should succeed");
+    (fitted, x)
+}
+
+/// A single tree's cells tile the target domain, so its segments are disjoint.
+#[test]
+fn continuous_tree_pdf_segments_are_disjoint_and_normalized() {
+    let (fitted, x) = fit_continuous_forest(10);
+    let probe = x.head(Some(1));
+
+    let per_tree = fitted.predict_trees_proba(&probe).unwrap();
+    let mut segments = per_tree[0][0].pdf_segments();
+    assert!(!segments.is_empty(), "tree distribution must have segments");
+
+    let integral: f64 = segments
+        .iter()
+        .map(|&(density, low, high)| density * (high - low))
+        .sum();
+    assert!((integral - 1.0).abs() < 1e-12, "integral={integral}");
+
+    segments.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    for pair in segments.windows(2) {
+        assert!(
+            pair[1].1 >= pair[0].2,
+            "single-tree segments must not overlap: {:?} then {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+}
+
+/// `pdf_segments` emits one segment per cell and never merges, so an ensembled
+/// continuous distribution returns **overlapping** segments whose densities
+/// must be summed. The mixture still integrates to 1, which is exactly why a
+/// consumer that picks one covering segment gets a silently deflated density.
+///
+/// This locks the documented contract: if `pdf_segments` is ever changed to
+/// merge, this test fails and the change gets the sign-off it needs.
+#[test]
+fn continuous_ensemble_pdf_segments_overlap_and_must_be_summed() {
+    let n_trees = 10;
+    let (fitted, x) = fit_continuous_forest(n_trees);
+    let probe = x.head(Some(1));
+
+    let ensembled = &fitted.predict_proba(&probe).unwrap()[0];
+    let segments = ensembled.pdf_segments();
+    assert_eq!(
+        segments.len(),
+        ensembled.n_cells(),
+        "one segment per cell, no merging"
+    );
+
+    // The mixture is a proper density: normalization is not the defect here.
+    let integral: f64 = segments
+        .iter()
+        .map(|&(density, low, high)| density * (high - low))
+        .sum();
+    assert!((integral - 1.0).abs() < 1e-12, "integral={integral}");
+
+    // Overlap is expected, not incidental.
+    let mut sorted = segments.clone();
+    sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    let overlapping = sorted
+        .windows(2)
+        .filter(|pair| pair[1].1 < pair[0].2)
+        .count();
+    assert!(
+        overlapping > 0,
+        "ensembled segments are expected to overlap, found none in {sorted:?}"
+    );
+
+    // Summing every covering segment reproduces the merged partition; picking
+    // a single one does not.
+    let (densities, lows, highs, offsets) = fitted.predict_proba_merged_segments(&probe).unwrap();
+    assert_eq!(offsets, vec![0, densities.len()]);
+
+    let mut saw_deflation = false;
+    for (&merged_density, (&low, &high)) in densities.iter().zip(lows.iter().zip(&highs)) {
+        let midpoint = 0.5 * (low + high);
+        let covering: Vec<f64> = segments
+            .iter()
+            .filter(|&&(_, seg_low, seg_high)| seg_low <= midpoint && midpoint < seg_high)
+            .map(|&(density, _, _)| density)
+            .collect();
+        let summed: f64 = covering.iter().sum();
+        assert!(
+            (summed - merged_density).abs() <= 1e-12 * merged_density.abs().max(1.0),
+            "summed={summed} merged={merged_density} at midpoint={midpoint}"
+        );
+        let largest = covering.iter().copied().fold(0.0_f64, f64::max);
+        if covering.len() > 1 && largest < summed * (1.0 - 1e-12) {
+            saw_deflation = true;
+        }
+    }
+    assert!(
+        saw_deflation,
+        "expected a point where even the largest covering segment under-counts \
+         the summed density"
+    );
+}
+
+#[test]
+fn partition_estimators_validate_node_fraction_and_fit_target_only_data() {
+    let (_, y) = make_xy();
+    let x = DataFrame::empty_with_height(y.height());
+    let mut tree = PartitionTree::with_defaults();
+    let mut forest = PartitionForest::with_defaults();
+    forest.params_mut().n_estimators = 2;
+    for fraction in [0.0, 1.1, f64::NAN, f64::INFINITY] {
+        tree.params_mut().col_subsample_per_node = Some(fraction);
+        forest.params_mut().col_subsample_per_node = Some(fraction);
+        assert!(matches!(tree.fit(&x, &y, None), Err(FitError::InvalidInput(message)) if message.contains("col_subsample_per_node")));
+        assert!(matches!(forest.fit(&x, &y, None), Err(FitError::InvalidInput(message)) if message.contains("col_subsample_per_node")));
+    }
+    tree.params_mut().col_subsample_per_node = Some(0.5);
+    forest.params_mut().col_subsample_per_node = Some(0.5);
+    tree.fit(&x, &y, None).unwrap();
+    forest.fit(&x, &y, None).unwrap();
 }

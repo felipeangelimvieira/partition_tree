@@ -2,7 +2,7 @@
 
 import numpy as np
 from sklearn.datasets import make_regression
-from partition_tree.estimators.partition_tree import PartitionTreeRegressor
+from partition_tree.sklearn import PartitionTreeRegressor
 
 
 def test_max_leaves_fits_and_predicts():

@@ -90,7 +90,7 @@ def binary_data():
 # Helpers
 # ---------------------------------------------------------------------------
 
-TREE_PARAMS = dict(max_leaves=20, max_depth=5)
+TREE_PARAMS = dict(max_leaves=20, max_depth=5, min_samples_xy=1.0)
 FOREST_PARAMS = dict(n_estimators=30, max_leaves=20, max_depth=5, random_state=42)
 
 

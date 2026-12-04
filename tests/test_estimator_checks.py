@@ -5,7 +5,7 @@ import numpy as np
 from sklearn.utils.estimator_checks import check_estimator, parametrize_with_checks
 from sklearn.base import clone
 
-from partition_tree.estimators.partition_tree import (
+from partition_tree.sklearn import (
     PartitionTreeClassifier,
     PartitionTreeRegressor,
     PartitionForestClassifier,
@@ -433,7 +433,9 @@ def test_deterministic_multiclass_10_classes():
     # Train classifier
     # min_samples_xy=0.0 avoids overly restricting leaf splits in the
     # product (X×Y) space for this high-dimensional multi-class problem.
-    clf = PartitionTreeClassifier(max_depth=15, min_samples_xy=0.0)
+    clf = PartitionTreeClassifier(
+        max_depth=15, min_samples_xy=0.0, max_x_splits=None, max_y_splits=None, x_max_bins=1024
+    )
     clf.fit(X_train, y_train)
 
     # Verify all 10 classes are recognized

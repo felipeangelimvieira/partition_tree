@@ -6,5 +6,13 @@ members = [
 ]
 resolver = "3"
 
+[profile.dev]
+# macOS "unpacked" debuginfo leaves every incremental build's .rcgu.o in deps/ forever
+split-debuginfo = "packed"
+
 [profile.release]
 debug = true
+
+# symbols for our crates only; full debuginfo for polars is ~GBs per build
+[profile.release.package."*"]
+debug = false

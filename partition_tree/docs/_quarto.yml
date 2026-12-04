@@ -1,50 +1,64 @@
 project:
   type: website
+  render:
+    - "**/*.qmd"
+    - "!includes/**"
   output-dir: _site
+  post-render: scripts/highlight_python.py
 
 website:
-  title: "Partition Tree"
-  description: "Conditional Density Estimation over General Outcome Spaces"
+  title: Partition Tree
+  description: Predict outcomes and estimate conditional distributions with Partition Trees.
   site-url: https://partitiontree.com
   repo-url: https://github.com/felipeangelimvieira/partition_tree
   repo-actions: [issue, source]
   navbar:
     left:
-      - text: "Get Started"
-        href: index.qmd
-      - text: "Theory"
-        href: theory.qmd
-      - text: "Tutorials"
+      - text: Get started
+        href: start.qmd
+      - text: Use cases
         menu:
-          - text: "sklearn Interface"
-            href: tutorials/sklearn.qmd
-          - text: "Classification"
+          - text: Classification · sklearn
             href: tutorials/classification.qmd
-          - text: "Regression"
+          - text: Regression · sklearn
             href: tutorials/regression.qmd
-          - text: "Probabilistic Regression"
+          - text: Probabilistic regression · skpro
             href: tutorials/probabilistic_regression.qmd
-          - text: "skpro Interface"
-            href: tutorials/skpro.qmd
-          - text: "Quantized Targets"
-            href: tutorials/quantized_target_skpro.ipynb
-      - text: "API Reference"
+          - text: Sample weighting · skcausal
+            href: tutorials/treatment.qmd
+      - text: Practical guides
+        menu:
+          - text: Use your own data
+            href: data.qmd
+          - text: Predict with a subset of features
+            href: marginal.qmd
+      - text: Estimator Guide
+        href: estimators.qmd
+      - text: API reference
         href: api.qmd
+      - text: Citation
+        menu:
+          - text: Partition Tree and Forest
+            href: citation.qmd#partition-tree-and-forest
+          - text: Balancing weights
+            href: citation.qmd#balancing-weights
+          - text: Python package
+            href: citation.qmd#python-package
     right:
       - icon: github
         href: https://github.com/felipeangelimvieira/partition_tree
+        aria-label: GitHub repository
 
-  page-footer:
-    center: "Built with [Quarto](https://quarto.org/)"
+execute:
+  warning: false
+
+jupyter: python3
 
 format:
   html:
     theme: cosmo
+    fig-format: svg
     css: styles.css
-    include-after-body: includes/code-retokenize.html
     toc: true
-    toc-depth: 3
     code-copy: true
-    code-overflow: wrap
-    highlight-style: github
-
+    code-overflow: scroll

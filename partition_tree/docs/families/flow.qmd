@@ -1,0 +1,53 @@
+---
+title: "Flow Partition Tree"
+---
+
+Flow starts with an outcome CDF and fits a sequence of conditional monotone
+maps. Each layer grows a shallow joint partition in the transformed outcome
+coordinate. Composing the maps gives a predictive CDF in the original outcome
+units. With several members, Flow averages their predictive laws.
+
+Use Flow for a scalar continuous outcome or a numeric outcome on an explicit
+lattice. Declare a lattice with `dtype_overrides={target_name:
+Domain.quantized_continuous(resolution)}` or infer one with
+`dtype_overrides="auto"`. The sklearn and skpro regressors
+expose paired density and mass queries in addition to point and distribution
+prediction. The skcausal adapter supports numeric treatment.
+
+### Tuning
+
+- `base_cdf` chooses the starting law. `"affine"` uses bounded uniform
+  support. `"marginal"` and `"marginal_expanded"` use piecewise-linear
+  empirical CDFs. For a quantized outcome, all three choices use a uniform
+  law on the fitted lattice.
+- `n_rounds`, `learning_rate`, and the depth and X/Y split caps control the
+  layer sequence. Damping is linear in the fitted map density. Rates equal
+  to one require smoothing, a positive leaf density floor, or
+  `min_samples_xy >= 1`.
+- `objective` selects split gain. The smoothing-aware, learning-rate-aware,
+  and realized `split_gain_mode` settings require NLL or MISE.
+- `n_members` controls how many complete flows to fit.
+  `n_exhaustive_members` and `member_pair_budget` control how widely each
+  layer searches target candidates. Use `validation_criterion` to retain
+  member-specific prefixes by NLL, median MAE, or approximate CRPS.
+
+### Validation
+
+Use `fit(X, y, X_val=X_val, y_val=y_val)` for an external holdout. With an
+internal holdout, Flow uses all supplied rows to set up the base law and
+numeric feature bins, then holds the selected rows out of tree growth.
+An external holdout uses the training-fitted setup.
+
+`"nll"` scores the model in the transformed unit coordinate. Keep NLL
+validation outcomes in the fitted domain. `"mae"` scores the
+predictive median on the original outcome scale. `"crps"` approximates the
+original-scale CRPS from quantiles at 0.05, 0.15, through 0.95. With positive
+patience, Flow returns the earliest best prefix for each member.
+
+### Python adapters
+
+- [`sklearn.FlowPartitionTreeRegressor`](../api.qmd#sklearn-flowpartitiontreeregressor) · [Regression](../tutorials/regression.qmd)
+- [`skpro.FlowPartitionTreeRegressor`](../api.qmd#skpro-flowpartitiontreeregressor) · [Probabilistic regression](../tutorials/probabilistic_regression.qmd)
+- [`skcausal.FlowPartitionTreeDensity`](../api.qmd#skcausal-flowpartitiontreedensity) · [Treatment](../tutorials/treatment.qmd)
+
+[Estimator Guide](../estimators.qmd).

@@ -1,4 +1,4 @@
-from partition_tree.estimators.partition_tree import PartitionTreeRegressor
+from partition_tree.sklearn import PartitionTreeRegressor
 import pandas as pd
 from sklearn.datasets import make_regression
 import pytest
