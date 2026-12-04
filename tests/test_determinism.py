@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 from pyo3_partition_tree import PyPartitionTree
-from partition_tree.sklearn import (
+from partition_tree.estimators.partition_tree import (
     PartitionTreeRegressor,
     PartitionForestRegressor,
 )
@@ -54,8 +54,8 @@ def test_single_tree_determinism():
 
     # Predictions should be identical
     np.testing.assert_array_equal(
-        pred1[y_df.columns[0]].to_numpy(),
-        pred2[y_df.columns[0]].to_numpy(),
+        pred1["y"].to_numpy(),
+        pred2["y"].to_numpy(),
         err_msg="Predictions should be identical with the same seed",
     )
 
@@ -86,7 +86,7 @@ def test_single_tree_determinism_multiple_runs():
         )
         tree.fit(x_df, y_df, None)
         pred = tree.predict(x_df)
-        predictions.append(pred[y_df.columns[0]].to_numpy())
+        predictions.append(pred["y"].to_numpy())
 
     # All predictions should be identical
     for i in range(1, len(predictions)):
@@ -124,7 +124,7 @@ def test_determinism_with_many_features():
         )
         tree.fit(x_df, y_df, None)
         pred = tree.predict(x_df)
-        predictions.append(pred[y_df.columns[0]].to_numpy())
+        predictions.append(pred["y"].to_numpy())
 
     # All predictions should be identical
     for i in range(1, len(predictions)):
@@ -172,7 +172,7 @@ def test_determinism_with_correlated_features():
         )
         tree.fit(x_df, y_df, None)
         pred = tree.predict(x_df)
-        predictions.append(pred[y_df.columns[0]].to_numpy())
+        predictions.append(pred["y"].to_numpy())
 
     # All predictions should be identical
     for i in range(1, len(predictions)):

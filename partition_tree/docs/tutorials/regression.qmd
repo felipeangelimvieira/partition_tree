@@ -1,242 +1,210 @@
 ---
-title: "Regression · sklearn"
-subtitle: "Predict numeric outcomes with the scikit-learn interface."
+title: "Tutorial: Regression"
+subtitle: "Point predictions from conditional density estimation"
 ---
 
-Use `partition_tree.sklearn` to compare observed and predicted disease progression, then inspect three patients. Install `partition-tree[sklearn]` and `matplotlib` for the complete walkthrough. The dataset is bundled with scikit-learn; no download is needed. This example teaches prediction and evaluation on benchmark data, not clinical decision-making.
+Partition Trees estimate the **conditional density** $p(y \mid x)$ as a
+piecewise-constant function.
+For regression, the **point prediction** is the **posterior mean** of that
+density — equivalent to the conditional expectation $\mathbb{E}[y \mid x]$.
 
-## Predict one patient’s outcome {#read-the-prediction-for-one-row}
+::: {.callout-note}
+## Want full predictive distributions?
+If you need prediction intervals, quantiles, or the full PDF/CDF, see the
+[Probabilistic Regression](probabilistic_regression.qmd) tutorial which uses
+the `partition_tree.skpro` interface.
+:::
 
-Scikit-learn’s bundled diabetes dataset records a progression score one year after baseline for 442 patients. Load it with `load_diabetes` and give the model a patient’s baseline features to estimate their expected score.
+## Setup
 
 ```{python}
-import matplotlib.pyplot as plt
-import numpy as np
-import pandas as pd
-from sklearn.datasets import load_diabetes
+from sklearn.datasets import fetch_california_housing
 from sklearn.model_selection import train_test_split
-from partition_tree import sklearn as pt
+from sklearn.metrics import mean_absolute_error, r2_score
+import numpy as np
 
-seed = 42
-X, y = load_diabetes(return_X_y=True, as_frame=True)
+X, y = fetch_california_housing(return_X_y=True)
 X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.25, random_state=seed
-)
-patients = X_test.iloc[:3]
-teal, rust, ink = "#006d68", "#b74d26", "#213b40"
-```
-
-```{python}
-tree = pt.PartitionTreeRegressor(random_state=seed)
-tree.fit(X_train, y_train)
-patient = patients.iloc[[0]]
-prediction = tree.predict(patient)[0]
-actual = y_test.loc[patient.index[0]]
-```
-
-```{python}
-#| code-fold: true
-#| code-summary: Compare the prediction with this patient’s recorded score
-#| fig-alt: "Two points compare the ordinary tree’s predicted progression score with the observed score for the first held-out patient."
-fig, ax = plt.subplots(figsize=(7, 2), layout="constrained")
-ax.scatter([actual, prediction], [0, 1], color=[rust, teal], s=65)
-for score, row in [(actual, 0), (prediction, 1)]:
-    ax.annotate(
-        f"{score:.1f}",
-        (score, row),
-        xytext=(0, 9),
-        textcoords="offset points",
-        ha="center",
-    )
-ax.set(
-    yticks=[0, 1],
-    yticklabels=["Observed", "Predicted"],
-    ylim=(-0.5, 1.5),
-    xlabel="Progression score",
-    title=f"Patient {patient.index[0]}",
-)
-ax.spines[["top", "right", "left"]].set_visible(False)
-plt.show()
-```
-
-The two points use the same progression-score units. Their distance is the absolute error for this patient; a single patient does not tell us the typical error across a test set.
-
-## Predict several patients together
-
-Pass a feature frame to `predict`. The returned array follows the input row order. Attach the patient IDs to align predictions with their observed outcomes.
-
-```{python}
-estimate = pd.Series(tree.predict(patients), index=patients.index, name="predicted")
-observed = y_test.loc[patients.index].rename("observed")
-pd.concat([observed, estimate], axis=1).round(1)
-```
-
-A training-only median is a useful feature-free baseline for MAE. It predicts the same score for every patient.
-
-```{python}
-baseline_mae = (y_test - y_train.median()).abs().mean()
-print(f"Training-median baseline MAE: {baseline_mae:.1f} score units")
-```
-
-## Compare predicted and observed scores {#compare-regressors-on-one-split}
-
-The tree, forest, and Flow regressors share the scikit-learn prediction interface. Fit each on the same training patients with a fixed random seed.
-
-```{python}
-models = {
-    "Partition tree": tree,
-    "Partition forest": pt.PartitionForestRegressor(random_state=seed),
-    "Flow": pt.FlowPartitionTreeRegressor(random_state=seed),
-}
-for model in list(models.values())[1:]:
-    model.fit(X_train, y_train)
-```
-
-```{python}
-all_predictions = pd.DataFrame(
-    {name: model.predict(X_test) for name, model in models.items()}, index=X_test.index
-)
-common_finite = np.isfinite(all_predictions).all(axis=1)
-mae = (
-    all_predictions.loc[common_finite]
-    .sub(y_test.loc[common_finite], axis=0)
-    .abs()
-    .mean()
-)
-print(
-    f"MAE comparison uses the same {common_finite.sum()}/{len(y_test)} patients with finite predictions from every model."
+    X, y, test_size=0.2, random_state=42
 )
 ```
 
-Each panel uses the same 111 held-out patients and the same score scale. A point above the diagonal means the predicted progression exceeded the observed score. Rust diamonds highlight the three patients selected above. Each panel reports mean absolute error (MAE), in progression-score units, on the common subset with finite predictions from every model, alongside the number of finite predictions out of 111 patients.
+---
+
+## 1. Baselines — Decision Tree & Random Forest
 
 ```{python}
-#| code-fold: true
-#| code-summary: Plot the held-out observations against each model’s predictions
-#| fig-alt: "Three scatterplots share true and predicted progression axes and an identity line. Selected patients are outlined with diamonds. Each panel reports MAE in score units and the number of finite predictions out of 111 patients."
-from matplotlib.lines import Line2D
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.ensemble import RandomForestRegressor
 
-scores = np.r_[y_test.to_numpy(), all_predictions.to_numpy().ravel()]
-finite = scores[np.isfinite(scores)]
-limits = (finite.min() - 8, finite.max() + 8)
-fig, axes = plt.subplots(
-    1, 3, sharex=True, sharey=True, figsize=(9, 3.5), layout="constrained"
-)
-for ax, (name, predicted) in zip(axes.flat, all_predictions.items()):
-    valid = np.isfinite(predicted)
-    selected = valid & predicted.index.isin(patients.index)
-    ax.plot(limits, limits, color="#72827b", lw=1, ls="--")
-    ax.scatter(
-        y_test[valid], predicted[valid], s=13, color=teal, alpha=0.48, edgecolors="none"
-    )
-    ax.scatter(
-        y_test[selected],
-        predicted[selected],
-        s=50,
-        marker="D",
-        facecolors="none",
-        edgecolors=rust,
-        lw=1.5,
-    )
-    ax.set(
-        xlim=limits,
-        ylim=limits,
-        aspect="equal",
-        title=f"{name}\nMAE {mae[name]:.1f} · finite {valid.sum()}/{len(valid)}",
-    )
-    ax.spines[["top", "right"]].set_visible(False)
-fig.legend(
-    handles=[
-        Line2D([], [], ls="", marker="o", color=teal, label="Held-out patient"),
-        Line2D(
-            [],
-            [],
-            ls="",
-            marker="D",
-            markerfacecolor="none",
-            color=rust,
-            label="Selected patient",
-        ),
-        Line2D([], [], ls="--", color="#72827b", label="Perfect prediction"),
+cart = DecisionTreeRegressor(random_state=42)
+cart.fit(X_train, y_train)
+y_pred_cart = cart.predict(X_test)
+
+print("=== DecisionTreeRegressor ===")
+print(f"MAE  : {mean_absolute_error(y_test, y_pred_cart):.4f}")
+print(f"RMSE : {np.sqrt(((y_test - y_pred_cart) ** 2).mean()):.4f}")
+print(f"R²   : {r2_score(y_test, y_pred_cart):.4f}")
+```
+
+```{python}
+rf = RandomForestRegressor(n_estimators=50, random_state=42)
+rf.fit(X_train, y_train)
+y_pred_rf = rf.predict(X_test)
+
+print("=== RandomForestRegressor ===")
+print(f"MAE  : {mean_absolute_error(y_test, y_pred_rf):.4f}")
+print(f"RMSE : {np.sqrt(((y_test - y_pred_rf) ** 2).mean()):.4f}")
+print(f"R²   : {r2_score(y_test, y_pred_rf):.4f}")
+```
+
+---
+
+## 2. Single Partition Tree
+
+```{python}
+from partition_tree.sklearn import PartitionTreeRegressor
+
+reg = PartitionTreeRegressor(random_state=42)
+reg.fit(X_train, y_train)
+y_pred_reg = reg.predict(X_test)
+
+print("=== PartitionTreeRegressor ===")
+print(f"MAE  : {mean_absolute_error(y_test, y_pred_reg):.4f}")
+print(f"RMSE : {np.sqrt(((y_test - y_pred_reg) ** 2).mean()):.4f}")
+print(f"R²   : {r2_score(y_test, y_pred_reg):.4f}")
+```
+
+### Comparison with Baselines
+
+```{python}
+import pandas as pd
+
+pd.DataFrame({
+    "Model": ["DecisionTree (CART)", "RandomForest", "PartitionTree"],
+    "MAE": [
+        mean_absolute_error(y_test, y_pred_cart),
+        mean_absolute_error(y_test, y_pred_rf),
+        mean_absolute_error(y_test, y_pred_reg),
     ],
-    loc="outside upper center",
-    ncols=3,
-    frameon=False,
-)
-fig.supxlabel("Observed progression score")
-fig.supylabel("Predicted progression score")
-plt.show()
+    "RMSE": [
+        np.sqrt(((y_test - y_pred_cart) ** 2).mean()),
+        np.sqrt(((y_test - y_pred_rf) ** 2).mean()),
+        np.sqrt(((y_test - y_pred_reg) ** 2).mean()),
+    ],
+    "R²": [
+        r2_score(y_test, y_pred_cart),
+        r2_score(y_test, y_pred_rf),
+        r2_score(y_test, y_pred_reg),
+    ],
+}).round(4)
 ```
 
-## Check prediction validity before comparing errors
+---
 
-The finite counts above are part of the result, not a reason to silently drop difficult patients. A numeric prediction is `NaN` when the conditional distribution has no target mean to return (for example, an empty conditional law).
+## 3. Partition Forest (Ensemble)
+
+`PartitionForestRegressor` averages the conditional densities of multiple trees,
+then reports the posterior mean — similar in spirit to a Random Forest but built
+on the Partition Tree density framework.
 
 ```{python}
-invalid = ~np.isfinite(all_predictions)
-print("Undefined predictions by model:", invalid.sum().to_dict())
-print("Affected patient IDs:", all_predictions.index[invalid.any(axis=1)].tolist())
-numeric = X_train.select_dtypes(include="number").columns
-outside_range = (
-    X_test[numeric].lt(X_train[numeric].min())
-    | X_test[numeric].gt(X_train[numeric].max())
+from partition_tree.sklearn import PartitionForestRegressor
+
+forest_reg = PartitionForestRegressor(
+    n_estimators=50,
+    random_state=42,
+    min_volume_fraction=0.1,
+    min_samples_xy=0,
 )
-print("Features outside training ranges:", outside_range.sum().to_dict())
+forest_reg.fit(X_train, y_train)
+y_pred_forest = forest_reg.predict(X_test)
+
+print("=== PartitionForestRegressor ===")
+print(f"MAE  : {mean_absolute_error(y_test, y_pred_forest):.4f}")
+print(f"RMSE : {np.sqrt(((y_test - y_pred_forest) ** 2).mean()):.4f}")
+print(f"R²   : {r2_score(y_test, y_pred_forest):.4f}")
 ```
 
-Inspect affected input rows, their missing values and category levels, and the fitted distribution before choosing a remedy. A feature outside its observed range is a distribution-shift diagnostic, not proof of an undefined prediction. Correct schema or unit errors; collect representative training data for unsupported populations. Report exclusions and their frequency alongside MAE, and do not substitute zero for a missing prediction. With this split, all three models return finite predictions for all 111 patients.
-
-For a small tuning run, use `GridSearchCV` on `X_train, y_train` with `scoring="neg_mean_absolute_error"`, varying `max_depth` and `min_samples_x`. Score the chosen model on `X_test` only after selection. An invalid prediction during cross-validation needs investigation before the MAE comparison is useful.
-
-## Inspect the three selected patients
-
-Read across the same patient IDs to see how the three predictions differ in score units.
+### Full Comparison
 
 ```{python}
-forecasts = all_predictions.loc[patients.index]
+pd.DataFrame({
+    "Model": ["DecisionTree (CART)", "RandomForest", "PartitionTree", "PartitionForest"],
+    "MAE": [
+        mean_absolute_error(y_test, y_pred_cart),
+        mean_absolute_error(y_test, y_pred_rf),
+        mean_absolute_error(y_test, y_pred_reg),
+        mean_absolute_error(y_test, y_pred_forest),
+    ],
+    "RMSE": [
+        np.sqrt(((y_test - y_pred_cart) ** 2).mean()),
+        np.sqrt(((y_test - y_pred_rf) ** 2).mean()),
+        np.sqrt(((y_test - y_pred_reg) ** 2).mean()),
+        np.sqrt(((y_test - y_pred_forest) ** 2).mean()),
+    ],
+    "R²": [
+        r2_score(y_test, y_pred_cart),
+        r2_score(y_test, y_pred_rf),
+        r2_score(y_test, y_pred_reg),
+        r2_score(y_test, y_pred_forest),
+    ],
+}).round(4)
 ```
+
+---
+
+## 4. Cross-Validation
 
 ```{python}
-#| code-fold: true
-#| code-summary: Plot each patient on the same score axis
-#| fig-alt: "One panel per patient shows three model predictions against a dashed line for that patient’s observed score. Undefined predictions are labeled."
-from matplotlib.ticker import MaxNLocator
+from sklearn.model_selection import cross_val_score
 
-fig, axes = plt.subplots(
-    1, 3, sharex=True, sharey=True, figsize=(8.5, 3.5), layout="constrained"
+scores = cross_val_score(
+    PartitionTreeRegressor(random_state=42),
+    X,
+    y,
+    cv=5,
+    scoring="r2",
 )
-rows = np.arange(len(models))
-scores = np.r_[forecasts.to_numpy().ravel(), observed.to_numpy()]
-finite_scores = scores[np.isfinite(scores)]
-lower, upper = finite_scores.min(), finite_scores.max()
-for ax, (patient_id, predictions) in zip(axes, forecasts.iterrows()):
-    ax.axvline(observed.loc[patient_id], color=rust, ls="--", lw=1.5)
-    valid = np.isfinite(predictions.to_numpy())
-    ax.scatter(predictions[valid], rows[valid], color=teal, s=54, zorder=3)
-    for row in rows[~valid]:
-        ax.text(
-            0.03,
-            row,
-            "Undefined",
-            transform=ax.get_yaxis_transform(),
-            va="center",
-            color=ink,
-            fontsize=9,
-            bbox=dict(facecolor="white", edgecolor="none", pad=1),
-        )
-    ax.set(
-        title=f"Patient {patient_id}\nObserved {observed.loc[patient_id]:.0f}",
-        xlim=(lower - 10, upper + 10),
-        ylim=(len(rows) - 0.5, -0.5),
-    )
-    ax.xaxis.set_major_locator(MaxNLocator(nbins=4))
-    ax.spines[["top", "right", "left"]].set_visible(False)
-    ax.tick_params(axis="y", length=0)
-axes[0].set_yticks(rows, labels=list(models))
-fig.supxlabel("Predicted progression score")
-plt.show()
+print(f"CV R²: {scores.mean():.4f} ± {scores.std():.4f}")
 ```
 
-In each panel, points left of the dashed line underpredict that patient’s score. Compare the held-out MAE with the median baseline as well as with other estimators. One split and three highlighted patients do not establish which estimator will perform best on a new population.
+---
 
-To ask how widely the outcome could vary for one patient, continue to [predictive distributions](probabilistic_regression.qmd). For model objectives and constructor options, see the [Estimator Guide](../estimators.qmd) and [API reference](../api.qmd).
+## 5. Key Hyperparameters
+
+| Parameter | Default | Description |
+|---|---|---|
+| `max_leaves` | 101 | Maximum number of leaves |
+| `max_depth` | 5 | Maximum tree depth |
+| `min_samples_split` | 2.0 | Min samples needed to attempt a split |
+| `min_gain` | 0.0 | Min gain required to accept a split |
+| `min_volume_fraction` | 0.0 | Min fraction of root $Y$-volume for a leaf |
+| `boundaries_expansion_factor` | 0.1 | Padding for the outcome bounding box |
+| `n_estimators` | 100 | Number of trees (forest only) |
+| `max_samples` | 0.8 | Bootstrap fraction (forest only) |
+| `max_features` | 0.8 | Feature subsampling fraction (forest only) |
+| `random_state` | 42 | Random seed (forest only) |
+
+::: {.callout-tip}
+## Tip
+For regression, increasing `max_leaves` and `max_depth` improves fit but risks
+overfitting. Use cross-validation (e.g., `cross_val_score` with `scoring="r2"`)
+to find the right balance.
+:::
+
+::: {.callout-tip}
+## Tip
+`min_samples_split` controls the minimum number of samples in a node before the
+tree even considers splitting it. Setting it to a value like `5.0` or `10.0`
+is a simple but effective regularizer for noisy datasets.
+:::
+
+## 6. Input Formats
+
+The estimators accept:
+
+- **NumPy arrays** — standard `(n_samples, n_features)` float arrays.
+- **Pandas DataFrames** — column names are preserved.
+- **Multi-output** — pass a 2-D `y` array or DataFrame with multiple columns.
+- **Missing values** — `NaN` values are supported (`allow_nan = True`).

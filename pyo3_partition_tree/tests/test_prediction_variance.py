@@ -155,18 +155,18 @@ class TestTreePredictionsDifferForDifferentInputs:
         assert len(pred_values) == x_df.height
         assert np.all(np.isfinite(np.array(pred_values)))
 
-    def test_apply_x_returns_different_leaves_for_different_inputs(self):
-        """Different inputs should be routed to different leaf sets."""
+    def test_apply_returns_different_leaves_for_different_inputs(self):
+        """Different inputs should be routed to different leaves."""
         X, y = load_iris(return_X_y=True)
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_tree(x_df, y_df)
-        leaves = model.apply_x(x_df)
+        leaves = model.apply(x_df)
 
-        unique_leaves = set(tuple(sorted(l)) for l in leaves)
+        unique_leaves = set(tuple(l) if isinstance(l, list) else l for l in leaves)
         assert (
             len(unique_leaves) > 1
-        ), "Different samples should map to more than one leaf set"
+        ), "Different samples should map to more than one leaf"
 
     def test_predict_proba_differs_across_classes(self):
         """predict_proba should return one valid distribution object per sample."""

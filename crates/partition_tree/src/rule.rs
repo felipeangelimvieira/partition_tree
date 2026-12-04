@@ -23,8 +23,8 @@ use std::fmt;
 
 // Re-export the v1 rule types unchanged
 pub use crate::rules::{
-    BelongsTo, BelongsToGeneric, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval,
-    Rule, RuleType, RuleValue,
+    BelongsTo, BelongsToGeneric, ContinuousInterval, IntegerInterval,
+    QuantizedContinuousInterval, Rule, RuleType, RuleValue,
 };
 
 // ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ pub use crate::rules::{
 ///
 /// Used in [`DynRule::contains`] and in map-based prediction
 /// ([`Tree::predict_leaf_from_map`](super::tree::Tree::predict_leaf_from_map)).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone)]
 pub enum DynValue {
     /// Continuous (f64) value.
     Continuous(f64),
@@ -333,7 +333,6 @@ impl From<RuleType> for Box<dyn DynRule> {
             RuleType::BelongsTo(bt) => Box::new(bt),
             RuleType::Integer(ii) => Box::new(ii),
             RuleType::QuantizedContinuous(qi) => Box::new(qi),
-            RuleType::Pair(p) => Box::new(p),
         }
     }
 }
@@ -350,7 +349,6 @@ impl RuleType {
             RuleType::BelongsTo(bt) => bt.accept_none,
             RuleType::Integer(ii) => ii.accept_none,
             RuleType::QuantizedContinuous(qi) => qi.accept_none,
-            RuleType::Pair(p) => p.accept_none(),
         }
     }
 
@@ -360,10 +358,7 @@ impl RuleType {
             RuleType::Continuous(ci) => <ContinuousInterval as Rule<f64>>::volume(ci),
             RuleType::BelongsTo(bt) => <BelongsTo as Rule<usize>>::volume(bt),
             RuleType::Integer(ii) => <IntegerInterval as Rule<i64>>::volume(ii),
-            RuleType::QuantizedContinuous(qi) => {
-                <QuantizedContinuousInterval as Rule<f64>>::volume(qi)
-            }
-            RuleType::Pair(p) => p.volume(),
+            RuleType::QuantizedContinuous(qi) => <QuantizedContinuousInterval as Rule<f64>>::volume(qi),
         }
     }
 
@@ -376,7 +371,6 @@ impl RuleType {
             RuleType::QuantizedContinuous(qi) => {
                 <QuantizedContinuousInterval as Rule<f64>>::relative_volume(qi)
             }
-            RuleType::Pair(p) => p.relative_volume(),
         }
     }
 
@@ -389,7 +383,6 @@ impl RuleType {
             RuleType::QuantizedContinuous(qi) => {
                 <QuantizedContinuousInterval as Rule<f64>>::phi_volume(qi)
             }
-            RuleType::Pair(p) => p.phi_volume(),
         }
     }
 
@@ -399,10 +392,7 @@ impl RuleType {
             RuleType::Continuous(ci) => <ContinuousInterval as Rule<f64>>::mean(ci),
             RuleType::BelongsTo(bt) => <BelongsTo as Rule<usize>>::mean(bt),
             RuleType::Integer(ii) => <IntegerInterval as Rule<i64>>::mean(ii),
-            RuleType::QuantizedContinuous(qi) => {
-                <QuantizedContinuousInterval as Rule<f64>>::mean(qi)
-            }
-            RuleType::Pair(p) => p.mean(),
+            RuleType::QuantizedContinuous(qi) => <QuantizedContinuousInterval as Rule<f64>>::mean(qi),
         }
     }
 
@@ -437,9 +427,6 @@ impl RuleType {
             }
             RuleType::Integer(_) => {
                 panic!("split_continuous called on an integer RuleType")
-            }
-            RuleType::Pair(_) => {
-                panic!("split_continuous called on a pair RuleType")
             }
         }
     }
@@ -481,10 +468,7 @@ impl RuleType {
                 let (left, right) = bt.split_subset(subset_left, Some(none_to_left));
                 (RuleType::BelongsTo(left), RuleType::BelongsTo(right))
             }
-            RuleType::Continuous(_)
-            | RuleType::Integer(_)
-            | RuleType::QuantizedContinuous(_)
-            | RuleType::Pair(_) => {
+            RuleType::Continuous(_) | RuleType::Integer(_) | RuleType::QuantizedContinuous(_) => {
                 panic!("split_categorical called on a non-categorical RuleType")
             }
         }
@@ -516,7 +500,7 @@ impl RuleType {
             RuleType::QuantizedContinuous(qi) => {
                 <QuantizedContinuousInterval as Rule<f64>>::_evaluate(qi, &value)
             }
-            RuleType::BelongsTo(_) | RuleType::Integer(_) | RuleType::Pair(_) => {
+            RuleType::BelongsTo(_) | RuleType::Integer(_) => {
                 panic!("evaluate_continuous called on a non-continuous RuleType")
             }
         }
@@ -533,10 +517,7 @@ impl RuleType {
     pub fn evaluate_categorical(&self, value: Option<usize>) -> bool {
         match self {
             RuleType::BelongsTo(bt) => <BelongsTo as Rule<usize>>::_evaluate(bt, &value),
-            RuleType::Continuous(_)
-            | RuleType::Integer(_)
-            | RuleType::QuantizedContinuous(_)
-            | RuleType::Pair(_) => {
+            RuleType::Continuous(_) | RuleType::Integer(_) | RuleType::QuantizedContinuous(_) => {
                 panic!("evaluate_categorical called on a non-categorical RuleType")
             }
         }
@@ -549,7 +530,6 @@ impl RuleType {
             RuleType::QuantizedContinuous(qi) => Some((qi.low(), qi.high())),
             RuleType::BelongsTo(_) => None,
             RuleType::Integer(_) => None,
-            RuleType::Pair(_) => None,
         }
     }
 
@@ -560,7 +540,6 @@ impl RuleType {
             RuleType::Continuous(_) => None,
             RuleType::Integer(_) => None,
             RuleType::QuantizedContinuous(_) => None,
-            RuleType::Pair(_) => None,
         }
     }
 

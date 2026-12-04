@@ -1,739 +1,304 @@
 ---
-title: "Python API reference"
+title: "API Reference"
 ---
-
-See the [Estimator Guide](estimators.qmd) for model selection and task links.
-The signatures below show the Python adapter defaults. The sklearn and skpro
-regressors with the same name are separate classes. For causal weighting
-with Balancing Partition Tree or Forest, use the skcausal density adapter.
-[Stabilized treatment weighting](tutorials/treatment.qmd).
-
-## Input conventions
-
-Use a pandas DataFrame for `X` with one observation per row and one named
-column per covariate. Use the names and feature schema from fitting again at
-prediction. The sklearn adapters also accept array-like features. DataFrames
-preserve column names and categorical dtypes, including when features mix
-numbers and categories.
-
-- **sklearn classifiers** take one label per row, such as a Series or
-  one-dimensional array. `classes_` records the class order.
-- **sklearn regressors** take numeric outcomes. A Series, one-dimensional
-  array, or one-column DataFrame describes a scalar outcome. Ordinary Tree
-  and Ordinary Forest also support multi-output numeric
-  point prediction.
-- **skpro regressors** take `X` and a single numeric target column in a
-  pandas DataFrame. The column name and prediction index are carried into
-  distribution forecasts and prediction tables. The optional `C` argument in
-  the skpro fit signature belongs to the framework's censoring interface.
-- **skcausal estimators** take pandas DataFrames for both covariates `X` and
-  observed treatments `t`. Supply one treatment row per feature row. For a
-  joint treatment, each column describes a coordinate of the same treatment
-  tuple. Keep the names and types used at fit. The balancing adapters also
-  accept Polars DataFrames. See [balancing input data](#balancing-input-data).
-- Pair training and evaluation rows in order. Sample weights, where exposed,
-  supply one weight per fitting row. Check the exact fit signature below for
-  the spelling and availability of weights and validation data.
-
-The sklearn and skpro regressors raise `ValueError` when the nonmissing
-training values in a numeric outcome column are constant, including with
-automatic or explicit domain overrides.
-
-### Outcome types and support
-
-Feature and outcome names must not begin with the reserved prefix
-`__partition_tree_target__`. Public outcome labels are preserved in predictions.
-See [Use your own data](data.qmd) for preparing features and outcomes.
-
-`from partition_tree import Domain` supplies `Domain.continuous()`,
-`Domain.integer()`, `Domain.categorical()`, and
-`Domain.quantized_continuous(resolution)`. For an adapter that supports the
-desired kind, pass an explicit mapping such as
-`dtype_overrides={"outcome": Domain.quantized_continuous(0.1)}`. An override
-does not expand an adapter's supported outcome types. Use
-`dtype_overrides="auto"` to infer a grid independently for each numeric
-outcome, or `dtype_overrides={"column": "auto"}` for a named column. For an
-outcome, auto searches for a width that puts at least 95% of finite training
-values in bins with at least two observations. Numeric features use measurement
-grid inference. Categorical columns retain their type. The resulting grid is
-subject to the estimator's domain constraints. Specify a width when the
-measurement precision is known.
-
-For a geometric law, a continuous density has units of inverse outcome
-volume. A probability mass is dimensionless. On a quantized coordinate,
-density is atom mass divided by the bin width. For Balancing laws, density
-is relative to the weighted empirical target marginal. Multiply it by the
-marginal mass of the atom to obtain the conditional probability.
-
-The sklearn Tree and Forest classifiers accept discrete class labels, including
-integer-valued floats. Fitting on continuous targets raises a `ValueError`.
-Predictions and `classes_` retain the original label values.
-
-Treatment-density adapters encode Boolean treatment columns as categorical
-labels internally. Public piecewise laws retain the original treatment names
-and category values. Marginal laws accept original treatment values for
-`density` and `probability_mass`, including nullable Booleans. Selecting or
-mixing marginal laws preserves this input contract.
-
-The sklearn Flow regressor's `predict_proba` laws use the original target
-label in `mean()`, including named Series and integer column labels.
-
-### Growth and sampling
-
-- `max_leaves` and `max_depth` bound each grown tree. Separate X and Y
-  split caps count accepted splits per tree, per forest member, or per
-  Flow stage tree. A cap of zero disables splits on that axis.
-  Distribution families use `max_x_splits` and `max_y_splits`.
-  A cap of `None` leaves the corresponding axis uncapped; this is the default
-  for Partition Tree and Partition Forest. Where exposed,
-  `"sqrt2"` and `"sqrt4"` use the floor of the square root and fourth root
-  of the fitting row count. For weighted sklearn Tree and Forest fits, these
-  named split caps use the total training weight, so integer frequency weights
-  give the same caps as repeating rows.
-  Growth minima measure the supplied weight mass. When a metaestimator
-  normalizes weights to sum to one, configure minima below one to allow splits.
-- `min_samples_xy` limits joint child support. `min_samples_x` and
-  `min_samples_y` limit the marginal child support on their respective axes.
-  `min_samples_split` limits parent support. Named sample-size rules include
-  `"sqrt"`, `"log"` (natural logarithm), `"log2"`, and `"log10"`. Python
-  resolves these from the fitting row count before native holdouts or tree
-  sampling. For a sampling or validation fraction that accepts a named rule,
-  the resolved count is divided by the row count, with a minimum of one row.
-- The sklearn classifiers warn when the resolved `min_samples_y` exceeds
-  the minority-class support, measured by count or supplied weight mass.
-  This restriction can prevent separating a minority class into its own
-  outcome cell. Fitting continues with the configured restriction.
-- `row_subsampling_per_tree` draws rows once at the root. Where supported,
-  `row_subsampling_per_tree_with_replacement=True` allows repeated rows at
-  a fraction of one. Ordinary Tree, Forest, Balancing, and Flow round the
-  sample size down with a minimum of one.
-- `col_subsample_per_node` sets the share of eligible X columns searched
-  at a node. If `col_subsample_per_tree` is also set, each node samples
-  within that tree's column pool. Both counts round up. The fractions
-  lie in `(0, 1]`. Target split eligibility follows the target growth limits.
-- Bin limits select candidate thresholds. Ordinary partitions and Flow
-  expose `x_split_backend="exact"` for a distinct-value scan of ordered
-  numeric features. Balancing accepts `None` on either bin axis for exact
-  search there.
-- `n_jobs`, where exposed, scopes native tree work to a reusable Rayon
-  pool. `None` uses the current pool, a positive integer sets its size, and
-  `-1` uses available CPUs. Forest members and their split scans share that
-  budget.
-
-### Validation and early stopping
-
-Flow adapters accept the external pair `X_val` and `y_val` in
-`fit`. Both Flow adapters also provide
-`fit_with_validation`. An explicit holdout takes precedence over the
-configured `validation_fraction`.
-When configured, `early_stopping_rounds` counts patience in Flow layers. Flow retains a prefix for each member and records attempted
-scores in `validation_losses_`. Read the family pages for support and
-criterion details.
 
 ## `partition_tree.sklearn`
 
-Use the [classification tutorial](tutorials/classification.qmd) for labels
-and class probabilities and the [point regression tutorial](tutorials/regression.qmd)
-for conditional means. Classifier `predict_proba(X)` returns a NumPy array
-of shape `(n_queries, n_classes)` in `classes_` order. Classifier `predict(X)`
-returns one original label per row. Regressor `predict(X)` returns a NumPy
-array of conditional means with shape `(n_queries,)` for a scalar target and
-`(n_queries, n_outputs)` for supported multi-output fits. `fit` and
-`fit_with_validation` return the estimator.
-
-### PartitionTreeClassifier {#sklearn-partitiontreeclassifier}
-
-[Partition Tree guide](families/partition-tree.qmd) · [Classification tutorial](tutorials/classification.qmd)
+Standard scikit-learn–compatible estimators for classification and regression.
 
 ```python
-from partition_tree.sklearn import PartitionTreeClassifier
+from partition_tree.sklearn import (
+    PartitionTreeClassifier,
+    PartitionForestClassifier,
+    PartitionTreeRegressor,
+    PartitionForestRegressor,
+)
+```
 
+---
+
+### `PartitionTreeClassifier`
+
+A single Partition Tree for classification tasks.
+
+**Inherits:** `sklearn.base.ClassifierMixin`, `sklearn.base.BaseEstimator`
+
+#### Constructor
+
+```python
 PartitionTreeClassifier(
-    max_leaves=None,
-    boundaries_expansion_factor=0.0,
-    min_samples_xy=0.0,
+    max_leaves=101,
+    boundaries_expansion_factor=0.1,
+    min_samples_xy=1.0,
     min_samples_x=1.0,
     min_samples_y=1.0,
     min_gain=0.0,
     min_volume_fraction=0.0,
-    max_depth=None,
+    max_depth=1000,
     min_samples_split=2.0,
-    max_candidate_split_points=None,
-    x_split_backend="histogram",
-    x_max_bins=256,
-    loss=None,
-    random_state=42,
-    dtype_overrides=None,
-    max_x_splits=None,
-    max_y_splits=None,
-    n_jobs=None,
-    col_subsample_per_node=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
 )
 ```
 
-Fit with `fit(X, y, sample_weight=None, *, sample_weights=None)`.
+#### Methods
 
-`sample_weight` supplies one weight per training row and works with sklearn
-metaestimators. The `sample_weights` keyword is also accepted; supply only one
-of the two arguments.
+| Method | Description |
+|---|---|
+| `fit(X, y, sample_weights=None)` | Fit the tree on training data |
+| `predict(X)` | Predict class labels |
+| `predict_proba(X)` | Predict class probabilities — `np.ndarray` of shape `(n_samples, n_classes)` |
+| `apply(X)` | Return the leaf index for each sample |
+| `get_leaves_info()` | Return metadata for each leaf |
 
-- `apply_x(X)`. Return a list of reachable leaf indices for each feature row.
-- `apply_xy(X, y)`. Return the leaf reached by each paired feature and outcome row.
-- `get_leaves_info()`. Return fitted leaf metadata.
-- `predict_marginal(X, *, over, reference=None, reference_sample_weights=None)`. An indexed DataFrame of class probabilities in `classes_` order.
+#### Attributes
 
-### PartitionTreeRegressor {#sklearn-partitiontreeregressor}
+| Attribute | Description |
+|---|---|
+| `classes_` | Array of class labels learned during `fit` |
+| `partition_tree_` | Internal tree object (available after `fit`) |
 
-[Partition Tree guide](families/partition-tree.qmd) · [Regression tutorial](tutorials/regression.qmd)
+---
 
-```python
-from partition_tree.sklearn import PartitionTreeRegressor
+### `PartitionForestClassifier`
 
-PartitionTreeRegressor(
-    max_leaves=None,
-    boundaries_expansion_factor=0.1,
-    min_samples_xy=0.0,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_gain=0.0,
-    min_volume_fraction=0.1,
-    max_depth=None,
-    min_samples_split=2.0,
-    max_candidate_split_points=None,
-    x_split_backend="histogram",
-    x_max_bins=256,
-    loss=None,
-    random_state=42,
-    dtype_overrides="auto",
-    max_x_splits=None,
-    max_y_splits=None,
-    n_jobs=None,
-    col_subsample_per_node=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
-)
-```
+Ensemble of Partition Trees for classification (bagging with density averaging).
 
-Fit with `fit(X, y, sample_weight=None, *, sample_weights=None)`.
+**Inherits:** `sklearn.base.ClassifierMixin`, `sklearn.base.BaseEstimator`
 
-`sample_weight` supplies one weight per training row and works with sklearn
-metaestimators. The `sample_weights` keyword is also accepted; supply only one
-of the two arguments.
-
-Use the skpro adapter for a labeled full-law prediction alongside the point estimate.
-
-- `predict_marginal(X, *, over, reference=None, reference_sample_weights=None)`. A native batch of row-aligned conditional target laws.
-
-### PartitionForestClassifier {#sklearn-partitionforestclassifier}
-
-[Partition Forest guide](families/partition-forest.qmd) · [Classification tutorial](tutorials/classification.qmd)
+#### Constructor
 
 ```python
-from partition_tree.sklearn import PartitionForestClassifier
-
 PartitionForestClassifier(
     n_estimators=100,
-    max_leaves=None,
-    boundaries_expansion_factor=0.0,
-    min_samples_xy=0.0,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_gain=0.0,
-    min_volume_fraction=0,
-    max_depth=None,
-    min_samples_split=2.0,
-    row_subsampling_per_tree=0.8,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=0.8,
-    max_candidate_split_points=None,
-    x_split_backend="histogram",
-    x_max_bins=256,
-    loss=None,
-    random_state=None,
-    max_x_splits=None,
-    max_y_splits=None,
-    n_jobs=None,
-    dtype_overrides=None,
-)
-```
-
-Fit with `fit(X, y, sample_weight=None, *, sample_weights=None)`.
-
-`sample_weight` supplies one weight per training row and works with sklearn
-metaestimators. The `sample_weights` keyword is also accepted; supply only one
-of the two arguments.
-
-- `predict_marginal(X, *, over, reference=None, reference_sample_weights=None)`. An indexed DataFrame of class probabilities in `classes_` order.
-
-### PartitionForestRegressor {#sklearn-partitionforestregressor}
-
-[Partition Forest guide](families/partition-forest.qmd) · [Regression tutorial](tutorials/regression.qmd)
-
-```python
-from partition_tree.sklearn import PartitionForestRegressor
-
-PartitionForestRegressor(
-    n_estimators=100,
-    max_leaves=None,
+    max_leaves=101,
     boundaries_expansion_factor=0.1,
-    min_samples_xy=0.0,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_gain=0.0,
-    min_volume_fraction=0.1,
-    max_depth=None,
-    min_samples_split=2.0,
-    row_subsampling_per_tree=1.0,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=1.0,
-    max_candidate_split_points=None,
-    x_split_backend="histogram",
-    x_max_bins=256,
-    loss=None,
-    random_state=42,
-    dtype_overrides="auto",
-    max_x_splits=None,
-    max_y_splits=None,
-    n_jobs=None,
-)
-```
-
-Fit with `fit(X, y, sample_weight=None, *, sample_weights=None)`.
-
-`sample_weight` supplies one weight per training row and works with sklearn
-metaestimators. The `sample_weights` keyword is also accepted; supply only one
-of the two arguments.
-
-Use the skpro adapter for a labeled full-law prediction alongside the point estimate.
-
-- `predict_marginal(X, *, over, reference=None, reference_sample_weights=None)`. A native batch of row-aligned conditional target laws.
-
-### FlowPartitionTreeRegressor {#sklearn-flowpartitiontreeregressor}
-
-[Flow Partition Tree guide](families/flow.qmd) · [Regression tutorial](tutorials/regression.qmd)
-
-```python
-from partition_tree.sklearn import FlowPartitionTreeRegressor
-
-FlowPartitionTreeRegressor(
-    n_rounds=10000,
-    learning_rate=0.1,
-    leaf_smoothing_lambda=0.0,
-    base_cdf="affine",
-    base_cdf_knots=64,
-    boundaries_expansion_factor=0.0,
-    max_depth=4,
-    max_leaves=None,
-    min_samples_xy=0.0,
+    min_samples_xy=1.0,
     min_samples_x=1.0,
     min_samples_y=1.0,
     min_gain=0.0,
     min_volume_fraction=0.0,
-    validation_fraction=0.15,
-    early_stopping_rounds=200,
+    max_depth=5,
+    min_samples_split=2.0,
+    max_samples=0.8,
+    max_features=0.8,
     random_state=None,
-    x_split_backend="histogram",
-    x_max_bins=256,
-    n_members=5,
-    n_exhaustive_members=1,
-    dtype_overrides=None,
-    validation_criterion="nll",
-    objective="nll",
-    leaf_density_floor=0.0,
-    split_gain_mode="unconstrained",
-    max_x_splits=None,
-    max_y_splits=None,
-    member_pair_budget=32,
-    n_jobs=None,
-    col_subsample_per_tree=None,
-    col_subsample_per_node=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=False,
-    max_candidate_split_points=None,
+)
+```
+
+#### Methods
+
+| Method | Description |
+|---|---|
+| `fit(X, y, sample_weights=None)` | Fit the forest on training data |
+| `predict(X)` | Predict class labels (majority vote from averaged probabilities) |
+| `predict_proba(X)` | Predict class probabilities — `np.ndarray` of shape `(n_samples, n_classes)` |
+
+---
+
+### `PartitionTreeRegressor`
+
+A single Partition Tree for regression tasks.
+
+**Inherits:** `sklearn.base.RegressorMixin`, `sklearn.base.BaseEstimator`
+
+#### Constructor
+
+```python
+PartitionTreeRegressor(
+    max_leaves=101,
+    boundaries_expansion_factor=0.1,
+    min_samples_xy=1.0,
+    min_samples_x=1.0,
+    min_samples_y=1.0,
+    min_gain=0.0,
+    min_volume_fraction=0.0,
+    max_depth=5,
     min_samples_split=2.0,
 )
 ```
 
-Fit with `fit(X, y, *, X_val=None, y_val=None)`.
+#### Methods
 
-An external holdout can also be supplied with `fit_with_validation(X, y, X_val, y_val)`.
+| Method | Description |
+|---|---|
+| `fit(X, y, sample_weights=None)` | Fit the tree on training data |
+| `predict(X)` | Predict target values — `np.ndarray` |
 
-- `predict_proba(X)`. A list of conditional distributions with public target labels, one per query row.
-- `predict_pdf(X, y)`. Return a conditional density per paired row.
-- `predict_pmf(X, y)`. Return a conditional atom mass per paired row.
-- `predict_cdf(X, y)`. Return a conditional cumulative probability per paired row.
-- `predict_quantiles(X, alphas)`. Return a NumPy array of shape `(n_queries, len(alphas))`.
-- `predict_log_prob(X, y)`. Return a log density or log atom mass per paired row.
-- `predict_marginal(X, *, over, reference, reference_sample_weights=None)`. A native batch of row-aligned conditional target laws.
+---
 
-Fitted diagnostics include `member_layer_counts_`, `split_counts_`, and `validation_losses_`.
+### `PartitionForestRegressor`
+
+Ensemble of Partition Trees for regression.
+
+**Inherits:** `sklearn.base.RegressorMixin`, `sklearn.base.BaseEstimator`
+
+#### Constructor
+
+```python
+PartitionForestRegressor(
+    n_estimators=100,
+    max_leaves=101,
+    boundaries_expansion_factor=0.1,
+    min_samples_xy=1.0,
+    min_samples_x=1.0,
+    min_samples_y=1.0,
+    min_gain=0.0,
+    min_volume_fraction=0.0,
+    max_depth=5,
+    min_samples_split=2.0,
+    max_samples=0.8,
+    max_features=0.8,
+    random_state=42,
+)
+```
+
+#### Methods
+
+| Method | Description |
+|---|---|
+| `fit(X, y, sample_weights=None)` | Fit the forest on training data |
+| `predict(X)` | Predict target values — `np.ndarray` |
+
+---
 
 ## `partition_tree.skpro`
 
-Keep the forecast from `predict_proba(X)` to query several outcomes or
-probability levels for the same feature rows. See the
-[probabilistic regression tutorial](tutorials/probabilistic_regression.qmd).
-
-| Method | Return |
-|---|---|
-| `fit(X, y, C=None)` | The fitted estimator. Adapter-specific arguments appear below. |
-| `predict(X)` | A DataFrame of conditional means with the query index and fitted target column. |
-| `predict_proba(X)` | A labeled skpro distribution, typically with shape `(n_queries, 1)` for scalar targets. |
-| `predict_quantiles(X, alpha=[0.1, 0.5, 0.9])` | A DataFrame with target and quantile-level columns. |
-| `predict_interval(X, coverage=0.9)` | A DataFrame with target, coverage, and lower/upper bound columns for central intervals. |
-| `predict_marginal(X, *, over, reference, reference_sample_weights=None)` | Labeled distribution averaged over a reference population. For Tree and Forest the reference is optional. |
-
-### PartitionTreeRegressor {#skpro-partitiontreeregressor}
-
-[Partition Tree guide](families/partition-tree.qmd) · [Probabilistic regression tutorial](tutorials/probabilistic_regression.qmd)
+Probabilistic regressors that return full predictive distributions,
+based on skpro's `BaseProbaRegressor`.
 
 ```python
-from partition_tree.skpro import PartitionTreeRegressor
+from partition_tree.skpro import (
+    PartitionTreeRegressor,
+    PartitionForestRegressor,
+    IntervalDistribution,
+)
+```
 
+---
+
+### `PartitionTreeRegressor` (skpro)
+
+A single Partition Tree for probabilistic regression.
+
+**Inherits:** `skpro.regression.base.BaseProbaRegressor`
+
+#### Constructor
+
+```python
 PartitionTreeRegressor(
-    max_leaves=None,
+    max_leaves=101,
     boundaries_expansion_factor=0.1,
-    min_samples_xy=0.0,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_gain=0.0,
-    min_volume_fraction=0.1,
-    max_depth=None,
-    min_samples_split=2.0,
-    max_candidate_split_points=None,
-    x_split_backend="histogram",
-    x_max_bins=256,
-    loss=None,
-    random_state=42,
-    dtype_overrides="auto",
-    max_x_splits=None,
-    max_y_splits=None,
-    n_jobs=None,
-    col_subsample_per_node=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
-)
-```
-
-Fit with `fit(X, y, C=None)`.
-
-`predict_proba(X)` returns `IntervalDistribution`. See [distribution objects](#distribution-objects) for probability queries.
-
-- `apply_x(X)`. Return a list of reachable leaf indices for each feature row.
-- `apply_xy(X, y)`. Return the leaf reached by each paired feature and outcome row.
-- `get_leaves_info()`. Return fitted leaf metadata.
-- `get_feature_importances(normalize=True)`. Return feature split-gain importances by name.
-
-### PartitionForestRegressor {#skpro-partitionforestregressor}
-
-[Partition Forest guide](families/partition-forest.qmd) · [Probabilistic regression tutorial](tutorials/probabilistic_regression.qmd)
-
-```python
-from partition_tree.skpro import PartitionForestRegressor
-
-PartitionForestRegressor(
-    n_estimators=100,
-    max_leaves=None,
-    boundaries_expansion_factor=0.1,
-    min_samples_xy=0.0,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_gain=0.0,
-    min_volume_fraction=0.1,
-    max_depth=None,
-    min_samples_split=2.0,
-    row_subsampling_per_tree=1.0,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=1.0,
-    max_candidate_split_points=None,
-    x_split_backend="histogram",
-    x_max_bins=256,
-    loss=None,
-    random_state=42,
-    dtype_overrides="auto",
-    max_x_splits=None,
-    max_y_splits=None,
-    n_jobs=None,
-)
-```
-
-Fit with `fit(X, y, C=None)`.
-
-`predict_proba(X)` returns `IntervalDistribution`. See [distribution objects](#distribution-objects) for probability queries.
-
-### FlowPartitionTreeRegressor {#skpro-flowpartitiontreeregressor}
-
-[Flow Partition Tree guide](families/flow.qmd) · [Probabilistic regression tutorial](tutorials/probabilistic_regression.qmd)
-
-```python
-from partition_tree.skpro import FlowPartitionTreeRegressor
-
-FlowPartitionTreeRegressor(
-    n_rounds=10000,
-    learning_rate=0.1,
-    leaf_smoothing_lambda=0.0,
-    base_cdf="affine",
-    base_cdf_knots=64,
-    boundaries_expansion_factor=0.0,
-    max_depth=4,
-    max_leaves=None,
-    min_samples_xy=0.0,
+    min_samples_xy=1.0,
     min_samples_x=1.0,
     min_samples_y=1.0,
     min_gain=0.0,
     min_volume_fraction=0.0,
-    validation_fraction=0.15,
-    early_stopping_rounds=200,
-    random_state=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=False,
-    col_subsample_per_node=None,
-    max_candidate_split_points=None,
+    max_depth=5,
     min_samples_split=2.0,
-    x_split_backend="histogram",
-    x_max_bins=256,
-    n_members=5,
-    n_exhaustive_members=1,
-    dtype_overrides=None,
-    validation_criterion="nll",
-    objective="nll",
-    leaf_density_floor=0.0,
-    split_gain_mode="unconstrained",
-    max_x_splits=None,
-    max_y_splits=None,
-    member_pair_budget=32,
-    n_jobs=None,
-    col_subsample_per_tree=None,
 )
 ```
 
-Fit with `fit(X, y, C=None, *, X_val=None, y_val=None)`.
+#### Methods
 
-An external holdout can also be supplied with `fit_with_validation(X, y, X_val, y_val)`.
+| Method | Returns | Description |
+|---|---|---|
+| `fit(X, y)` | `self` | Fit the tree |
+| `predict(X)` | `pd.DataFrame` | Point predictions (posterior mean) |
+| `predict_proba(X)` | `IntervalDistribution` | Full predictive distribution |
+| `apply(X)` | array | Leaf index per sample |
+| `get_leaves_info()` | `list[dict]` | Metadata for each leaf |
+| `get_feature_importances(normalize=True)` | `dict` | Feature importances from split gains |
 
-`predict_proba(X)` returns an `IntervalDistribution` for continuous targets or a `QuantizedDistribution` for lattice targets. See [distribution objects](#distribution-objects) for probability queries.
+---
 
-- `predict_pdf(X, y)`. Return a conditional density per paired row.
-- `predict_pmf(X, y)`. Return a conditional atom mass per paired row.
-- `predict_log_prob(X, y)`. Return a log density or log atom mass per paired row.
+### `PartitionForestRegressor` (skpro)
 
-Fitted diagnostics include `member_layer_counts_`, `split_counts_`, and `validation_losses_`.
+Ensemble of Partition Trees for probabilistic regression.
 
-### Distribution objects {#distribution-objects}
+**Inherits:** `skpro.regression.base.BaseProbaRegressor`
 
-`predict_proba(X)` on a skpro regressor returns an indexed distribution for an
-entire batch of feature rows. Methods accept a scalar broadcast to all rows or
-a pandas target frame with the forecast index and columns. The result of a
-row-wise query is a labeled DataFrame. Use `law.iloc[[0]]` to keep a one-row
-labeled forecast.
-
-| Query | Meaning |
-|---|---|
-| `law.pdf(y)`, `law.log_pdf(y)` | Density and its logarithm in the original outcome units. |
-| `law.pmf(y)` | Probability of an empirical atom or quantized outcome bin. |
-| `law.cdf(y)` | Probability of an outcome at or below the query. |
-| `law.ppf(p)` | Generalized inverse CDF at probabilities in `[0, 1]`. |
-| `law.mean()`, `law.var()` | Conditional moments. Check the object's skpro capabilities for exact and approximate methods. |
-| `law.energy(y)`, `law.energy()` | Expected absolute difference from a value or between independent draws. For scalar targets, CRPS is the former minus half the latter. |
-
-| Public class | Representation and where it appears |
-|---|---|
-| `IntervalDistribution` | Piecewise-uniform law with density constant inside each interval. Tree and Forest return this object, as does continuous Flow. Provides exact mean, variance, density, CDF, quantiles, and energy. For Tree or Forest fit on a lattice, integrate across a full bin with a CDF difference to obtain its probability mass. |
-| `ConditionalDistribution` | Standalone wrapper for a native batch of scalar conditional laws. Supply the target column name and measure type. Discrete laws provide atom probabilities through `pmf` and return zero from `pdf`. |
-| `QuantizedDistribution` | Lattice law for quantized Flow. The PMF gives bin mass and the PDF gives bin mass divided by resolution. Quantiles are lattice representatives. |
-
-For a self-contained example, this interval law assigns density `0.5`
-throughout the interval from 0 to 2.
-
-The constructor is `IntervalDistribution(intervals, pdf_values, scalar=False,
-index=None, columns=None)`. Use `scalar=True` for one unlabeled distribution,
-or `index` and `columns` to label a batch.
-
-```{python}
-import pandas as pd
-from partition_tree.skpro import IntervalDistribution
-
-law = IntervalDistribution(
-    [[(0.0, 2.0)]], [[0.5]],
-    index=pd.Index(["order-1"]), columns=pd.Index(["days"]),
-)
-pd.concat({"P(days <= 1)": law.cdf(1.0), "75% quantile": law.ppf(0.75)}, axis=1)
-```
-
-Both queries return a DataFrame indexed by `order-1`, with target column `days`. The probability is `0.5` (unitless); the 75% quantile is `1.5` days. See the [delivery tutorial](tutorials/probabilistic_regression.qmd) to obtain and evaluate a forecast from a fitted estimator.
-
-## `partition_tree.skcausal`
-
-Follow the [treatment tutorial](tutorials/treatment.qmd) for a direct
-comparison of conditional treatment probabilities and stabilized ratios.
-`fit(X, t)` returns the fitted estimator. `predict_density(X, t)` returns a
-NumPy array of shape `(n_queries, 1)` with one score per paired row. For a
-joint treatment, the score is for the full treatment tuple.
-
-For a conditional adapter, pass an unfitted `estimator` to configure
-the underlying model. Use the corresponding skpro regressor for numeric
-treatment and the sklearn classifier for categorical treatment. For a joint
-fit, use the corresponding skpro regressor even when the tuple contains
-categorical coordinates. The two Balancing adapters accept their model
-parameters directly.
-
-Categorical treatment scores are class probabilities. Numeric Tree and
-Forest adapters evaluate interval densities per unit of treatment, including
-when the underlying model is fit on a quantized lattice. This convention
-applies to both scalar and joint treatments; categorical coordinates in a
-joint treatment use probability mass. The scalar Flow adapter evaluates bin
-mass when the fitted law is quantized.
-
-### PartitionTreeDensity {#skcausal-partitiontreedensity}
-
-[Partition Tree guide](families/partition-tree.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
+#### Constructor
 
 ```python
-from partition_tree.skcausal import PartitionTreeDensity
-
-PartitionTreeDensity(estimator=None)
-```
-
-Supports scalar numerical or categorical treatment, and joint treatment with numeric and categorical coordinates. See the framework methods above.
-
-### PartitionForestDensity {#skcausal-partitionforestdensity}
-
-[Partition Forest guide](families/partition-forest.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
-
-Constructor arguments and defaults match [`PartitionTreeDensity`](#skcausal-partitiontreedensity).
-
-Supports scalar numerical or categorical treatment, and joint treatment with numeric and categorical coordinates. See the framework methods above.
-
-### BalancingPartitionTreeDensity {#skcausal-balancingpartitiontreedensity}
-
-[Balancing Partition Tree guide](families/balancing-partition-tree.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
-
-```python
-from partition_tree.skcausal import BalancingPartitionTreeDensity
-
-BalancingPartitionTreeDensity(
-    max_exploration_rounds=2,
-    min_samples_xy=0.0,
-    min_gain=0.0,
-    max_depth=None,
-    max_leaves=None,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_samples_split=0.0,
-    loss=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=None,
-    max_candidate_split_points=None,
-    random_state=None,
-    dtype_overrides=None,
-    x_max_bins=256,
-    y_max_bins=256,
-    normalization="conditional",
-    max_x_splits="sqrt2",
-    max_y_splits="sqrt4",
-    n_jobs=None,
-)
-```
-
-Returns the stabilized ratio with respect to the empirical treatment marginal. Accepts numeric, categorical, and joint treatments.
-
-- `predict_proba(X)` returns piecewise density-ratio distributions with public treatment names and category values.
-- `predict_marginal(X, *, over, reference, reference_sample_weights=None)` returns normalized treatment laws for the supplied reference.
-
-### BalancingPartitionForestDensity {#skcausal-balancingpartitionforestdensity}
-
-[Balancing Partition Forest guide](families/balancing-partition-forest.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
-
-```python
-from partition_tree.skcausal import BalancingPartitionForestDensity
-
-BalancingPartitionForestDensity(
+PartitionForestRegressor(
     n_estimators=100,
-    max_exploration_rounds=2,
-    min_samples_xy=0.0,
-    min_gain=0.0,
-    max_depth=None,
-    max_leaves=None,
+    max_leaves=101,
+    boundaries_expansion_factor=0.1,
+    min_samples_xy=1.0,
     min_samples_x=1.0,
     min_samples_y=1.0,
-    min_samples_split=0.0,
-    loss=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=None,
-    max_candidate_split_points=None,
-    random_state=None,
-    dtype_overrides=None,
-    x_max_bins=256,
-    y_max_bins=256,
-    normalization="conditional",
-    mean="arithmetic",
-    max_x_splits="sqrt2",
-    max_y_splits="sqrt4",
-    n_jobs=None,
+    min_gain=0.0,
+    min_volume_fraction=0.0,
+    max_depth=5,
+    min_samples_split=2.0,
+    seed=42,
 )
 ```
 
-Returns the stabilized ratio with respect to the empirical treatment marginal. Accepts numeric, categorical, and joint treatments.
+#### Methods
 
-- `predict_proba(X)` returns piecewise density-ratio distributions with public treatment names and category values.
-- `predict_marginal(X, *, over, reference, reference_sample_weights=None)` returns normalized treatment laws for the supplied reference.
+| Method | Returns | Description |
+|---|---|---|
+| `fit(X, y)` | `self` | Fit the forest |
+| `predict(X)` | `pd.DataFrame` | Point predictions |
+| `predict_proba(X)` | `IntervalDistribution` | Mixed predictive distribution (averaged across trees) |
+| `predict_proba_per_tree(X)` | `list[IntervalDistribution]` | Individual distribution from each tree |
 
-### Balancing input data {#balancing-input-data}
+---
 
-Both balancing adapters accept pandas and Polars DataFrames for covariates
-and treatments. Covariate frames can mix floating-point and integer columns
-with string labels, including pandas object and categorical columns and Polars
-String, Categorical, and Enum columns. Keep the fitted column names and types
-when predicting. Missing covariate values and nullable integers are supported,
-including integers above `2**53`. Polars integer columns used in fitting,
-direct prediction, or a marginal reference must have type `Int32` or `Int64`.
+### `IntervalDistribution`
 
-Treatment columns support nulls in fitting and paired prediction. Use a
-nullable column with the corresponding treatment dtype, including when every
-query value in that column is null. Each row still contributes one paired
-score. Null treatments follow the fitted native model's routing.
+Piecewise-uniform distribution over disjoint intervals.
+Returned by `predict_proba` on the skpro estimators.
 
-### FlowPartitionTreeDensity {#skcausal-flowpartitiontreedensity}
+**Inherits:** `skpro.distributions.base.BaseDistribution`
 
-[Flow Partition Tree guide](families/flow.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
+#### Constructor
 
-Constructor arguments and defaults match [`PartitionTreeDensity`](#skcausal-partitiontreedensity).
-
-Supports scalar continuous or explicitly quantized treatment. See the framework methods above.
-
-## Marginal prediction
-
-Use `predict_marginal` to average predictions over omitted features. See
-[Predict with a subset of features](marginal.qmd) for reference-population
-requirements, return types, and a worked example.
-
-## Native conditional laws
-The Rust distribution estimators expose the same two query methods. Use a paired
-query when each feature row has one outcome to score. Keep the returned batch
-when evaluating several values or probabilities for the same feature rows.
-
-```rust
-use estimators::api::Estimator;
-use partition_tree::PartitionTree;
-use polars::df;
-
-let x = df!("x" => [0.0, 0.0, 1.0, 1.0]).unwrap();
-let y = df!("y" => [0.1, 0.2, 1.0, 1.1]).unwrap();
-let model = PartitionTree::with_defaults().fit(&x, &y, None).unwrap();
-let density = model.predict_density(&x, &y).unwrap();
-let laws = model.predict_distribution(&x).unwrap();
-let medians = laws.quantile(&[0.5; 4]).unwrap();
-let cumulative = laws.cdf(&y).unwrap();
+```python
+IntervalDistribution(
+    intervals,          # list[list[tuple(low, high)]] per instance
+    pdf_values=None,    # list[array] of densities per interval
+    index=None,         # pd.Index
+    columns=None,       # pd.Index
+)
 ```
 
-Density uses the fitted target measure. For geometric laws this is Lebesgue
-measure on continuous coordinates, counting measure on integers and categories,
-and bin width on quantized coordinates. Use `probability_mass` for the
-probability of an atomic tuple. CDFs and quantiles require one ordered
-coordinate. Flow exposes densities and quantiles in the outcome's original
-units. The native Python classes in `pyo3_partition_tree` expose the same two
-calls for Polars frames.
+#### Methods
+
+| Method | Signature | Returns |
+|---|---|---|
+| `mean()` | `() -> pd.DataFrame` | Posterior mean |
+| `var()` | `() -> pd.DataFrame` | Posterior variance |
+| `pdf(x)` | `(x) -> pd.DataFrame` | Density at points `x` |
+| `log_pdf(x)` | `(x) -> pd.DataFrame` | Log-density at points `x` |
+| `cdf(x)` | `(x) -> pd.DataFrame` | CDF at points `x` |
+| `ppf(q)` | `(q) -> pd.DataFrame` | Quantile function (inverse CDF) |
+| `sample(n_samples)` | `(int) -> pd.DataFrame` | Random samples |
+| `energy(x)` | `(x) -> pd.DataFrame` | Energy score |
+| `plot(ax, colors, alpha)` | `(...) -> Axes` | Plot the piecewise-constant PDF |
+
+#### Class Methods
+
+| Method | Description |
+|---|---|
+| `IntervalDistribution.from_mixture(distributions, weights, index, columns)` | Create a mixture distribution by weighted averaging |
+
+---
+
+## Common Parameters
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `max_leaves` | `int` | 101 | Maximum number of tree leaves |
+| `max_depth` | `int` | 5 | Maximum depth of the tree |
+| `min_samples_split` | `float` | 2.0 | Minimum samples required to split a node |
+| `min_samples_xy` | `float` | 1.0 | Minimum joint-cell sample count |
+| `min_samples_x` | `float` | 1.0 | Minimum $X$-projection sample count |
+| `min_samples_y` | `float` | 1.0 | Minimum $Y$-projection sample count |
+| `min_gain` | `float` | 0.0 | Minimum log-loss gain to accept a split |
+| `min_volume_fraction` | `float` | 0.0 | Minimum fraction of root $Y$-volume for leaf |
+| `boundaries_expansion_factor` | `float` | 0.1 | Padding for the outcome bounding box |
+| `n_estimators` | `int` | 100 | Number of trees in the forest |
+| `max_samples` | `float` | 0.8 | Fraction of training samples per tree |
+| `max_features` | `float` | 0.8 | Fraction of features per split |
+| `seed` / `random_state` | `int \| None` | 42 | Random seed for reproducibility |

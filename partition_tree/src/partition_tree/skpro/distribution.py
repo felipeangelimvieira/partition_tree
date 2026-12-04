@@ -5,7 +5,6 @@ heterogeneous interval partitions per instance, keeps densities explicitly, and
 derives masses and cumulative probabilities for CDF/PPF/sampling.
 """
 
-import math
 from typing import Iterable, List, Sequence, Tuple
 
 import numpy as np
@@ -49,80 +48,6 @@ def _truncated_interval_length(low: float, high: float, x: float) -> float:
     if x >= high:
         return high - low
     return x - low
-
-
-def _stable_interval_midpoint(low: float, high: float) -> float:
-    """Return an interval midpoint without same-sign overflow."""
-    summed = low + high
-    if math.isfinite(summed):
-        return 0.5 * summed
-    return low + 0.5 * (high - low)
-
-
-def _uniform_interval_variance_about(interval, center: float) -> float:
-    """Return a uniform interval's variance around ``center``."""
-    deviation = _stable_interval_midpoint(interval.low, interval.high) - float(center)
-    width = interval.measure()
-    return deviation * deviation + width * width / 12.0
-
-
-def _stable_positive_mass_weights(masses):
-    """Normalize positive masses without overflowing their total."""
-    positive = [(i, float(mass)) for i, mass in enumerate(masses) if mass > 0.0]
-    if not positive:
-        return []
-
-    infinite = [(i, mass) for i, mass in positive if math.isinf(mass)]
-    if infinite:
-        weight = 1.0 / len(infinite)
-        return [(i, weight) for i, _ in infinite]
-
-    max_mass = max(mass for _, mass in positive)
-    scaled = [(i, mass / max_mass) for i, mass in positive]
-    scaled_total = math.fsum(mass for _, mass in scaled)
-    return [(i, mass / scaled_total) for i, mass in scaled]
-
-
-def _anchored_interval_mean(intervals, masses) -> float:
-    """Return a weighted midpoint mean without large-offset cancellation."""
-    weighted = _stable_positive_mass_weights(masses)
-    if not weighted:
-        return np.nan
-
-    midpoints = {
-        i: _stable_interval_midpoint(intervals[i].low, intervals[i].high)
-        for i, _ in weighted
-    }
-    anchor_index = max(weighted, key=lambda item: item[1])[0]
-    anchor = midpoints[anchor_index]
-
-    def weighted_offset(index, weight):
-        midpoint = midpoints[index]
-        offset = midpoint - anchor
-        if math.isfinite(offset):
-            return weight * offset
-        return weight * midpoint - weight * anchor
-
-    def scaled_convex_mean():
-        scale = max(abs(midpoint) for midpoint in midpoints.values())
-        if scale == 0.0:
-            return 0.0
-        scaled_mean = math.fsum(
-            weight * (midpoints[index] / scale) for index, weight in weighted
-        )
-        return scale * min(max(scaled_mean, -1.0), 1.0)
-
-    try:
-        mean = anchor + math.fsum(
-            weighted_offset(index, weight) for index, weight in weighted
-        )
-    except OverflowError:
-        mean = scaled_convex_mean()
-    if not math.isfinite(mean):
-        mean = scaled_convex_mean()
-    # A convex combination must lie in the midpoint hull. Clamp only possible
-    # final-operation rounding outside that mathematical range.
-    return min(max(mean, min(midpoints.values())), max(midpoints.values()))
 
 
 def _abs_interval_integral(a: float, b: float, x0: float) -> float:
@@ -260,7 +185,7 @@ def _energy_self_sorted_disjoint(intervals, masses: np.ndarray) -> float:
         if prob <= 0:
             continue
 
-        mean = _stable_interval_midpoint(interval.low, interval.high)
+        mean = 0.5 * (interval.low + interval.high)
         val += prob * prob * interval.measure() / 3.0
         val += 2.0 * prob * (mean * cumulative_prob - cumulative_prob_mean)
 
@@ -286,10 +211,7 @@ def _build_energy_x_sorted_disjoint_cache(intervals, masses: np.ndarray):
 
     highs = np.asarray([interval.high for interval in intervals], dtype=float)
     first_moments = masses * np.asarray(
-        [
-            _stable_interval_midpoint(interval.low, interval.high)
-            for interval in intervals
-        ],
+        [0.5 * (interval.low + interval.high) for interval in intervals],
         dtype=float,
     )
     prefix_masses = np.concatenate(([0.0], np.cumsum(masses)))
@@ -390,19 +312,10 @@ class IntervalDistribution(BaseDistribution):
     pdf_values : list[list[float]]
         Raw densities per interval, one list per instance. They are normalized
         internally using total mass = sum(density * interval_width).
-    scalar : bool, default=False
-        Represent one unlabeled row as a scalar distribution.
     index : pandas.Index, optional
         Row index for instances.
     columns : pandas.Index, optional
         Column index for pandas alignment.
-
-    Examples
-    --------
-    >>> from partition_tree.skpro.distribution import IntervalDistribution
-    >>> law = IntervalDistribution([[(0.0, 2.0)]], [[0.5]])
-    >>> float(law.mean().iloc[0, 0])
-    1.0
     """
 
     _tags = {
@@ -422,115 +335,16 @@ class IntervalDistribution(BaseDistribution):
         "broadcast_init": "off",
     }
 
-    @classmethod
-    def from_native(cls, batch, *, index, columns):
-        """Retain sorted native segments for batched scalar probability queries."""
-        result = cls.__new__(cls)
-        result.scalar = False
-        result._native_batch = batch
-        BaseDistribution.__init__(result, index=index, columns=columns)
-        return result
-
-    def _materialize_intervals(self):
-        """Transfer the segments to the representation used for plotting and scores."""
-        batch = self.__dict__.get("_native_batch")
-        if batch is None:
-            return
-        intervals, densities = [], []
-        for row in batch.segments():
-            if batch.right_at_cut:
-                upper = row[-1][2] if row else None
-                intervals.append([(lo, hi, True, hi == upper) for _, lo, hi in row])
-            else:
-                intervals.append([(lo, hi) for _, lo, hi in row])
-            densities.append(np.asarray([height for height, _, _ in row]))
-        rich = IntervalDistribution(
-            intervals, densities, index=self.index, columns=self.columns
-        )
-        self.__dict__.update(rich.__dict__)
-        self.__dict__.pop("_native_batch", None)
-
-    def __getattr__(self, name):
-        if "_native_batch" in self.__dict__ and name in {
-            "intervals",
-            "pdf_values",
-            "_intervals",
-            "_mass",
-            "_normalization_factor",
-            "_intervals_are_sorted_and_disjoint",
-            "_energy_x_sorted_disjoint_cache",
-        }:
-            self._materialize_intervals()
-            return self.__dict__[name]
-        raise AttributeError(name)
-
-    def __getstate__(self):
-        self._materialize_intervals()
-        return super().__getstate__()
-
-    def __setstate__(self, state):
-        slots = {}
-        if isinstance(state, tuple):
-            state, slots = state
-        self.__dict__.update(state)
-        for name, value in slots.items():
-            setattr(self, name, value)
-        self._normalization_factor = [
-            self._total_mass(i, masses) for i, masses in enumerate(self._mass)
-        ]
-
-    def _iloc(self, rowidx=None, colidx=None):
-        if rowidx is not None:
-            rowidx = pd.api.indexers.check_array_indexer(self.index, rowidx)
-        if colidx is not None:
-            colidx = pd.api.indexers.check_array_indexer(self.columns, colidx)
-        if isinstance(rowidx, slice) or np.asarray(rowidx).dtype == bool:
-            rowidx = np.arange(len(self))[rowidx]
-        if isinstance(colidx, slice) or np.asarray(colidx).dtype == bool:
-            colidx = np.arange(len(self.columns))[colidx]
-        batch = self.__dict__.get("_native_batch")
-        if batch is None or (np.isscalar(rowidx) and np.isscalar(colidx)):
-            return super()._iloc(rowidx, colidx)
-        positions = np.arange(len(self))
-        if rowidx is not None:
-            positions = np.atleast_1d(positions[rowidx])
-        columns = self.columns
-        if colidx is not None:
-            columns = columns.take(np.atleast_1d(np.arange(len(columns))[colidx]))
-        return type(self).from_native(
-            batch.take(positions.tolist()),
-            index=self.index.take(positions),
-            columns=columns,
-        )
-
-    def _boilerplate(self, method, columns=None, **kwargs):
-        # skpro subsets the distribution to align a DataFrame's rows and columns.
-        # With exact label alignment, reuse this instance and its score caches.
-        for name, values in kwargs.items():
-            if (
-                isinstance(values, pd.DataFrame)
-                and self.ndim > 0
-                and self.index.equals(values.index)
-                and self.columns.equals(values.columns)
-            ):
-                kwargs[name] = values.to_numpy()
-        return super()._boilerplate(method, columns=columns, **kwargs)
-
-    def __init__(self, intervals, pdf_values, scalar=False, index=None, columns=None):
+    def __init__(self, intervals, pdf_values, index=None, columns=None):
 
         self.intervals = intervals
         self.pdf_values = pdf_values
-        self.scalar = scalar
 
         n_instances = len(intervals)
-        if scalar:
-            if n_instances != 1 or index is not None or columns is not None:
-                raise ValueError("A scalar distribution requires one unlabeled row")
-        else:
-            if index is None:
-                index = pd.RangeIndex(start=0, stop=n_instances, step=1)
-            if columns is None:
-                columns = pd.Index([0])
+        if index is None:
+            index = pd.RangeIndex(start=0, stop=n_instances, step=1)
+        if columns is None:
+            columns = pd.Index([0])
 
         self.index = index
         self.columns = columns
@@ -574,7 +388,7 @@ class IntervalDistribution(BaseDistribution):
                 for j in range(len(intervals_i))
             ]
             self._mass.append(masses_i)
-            norm_i = self._total_mass(i, masses_i)
+            norm_i = float(sum(masses_i))
             self._normalization_factor.append(norm_i)
 
             if self._intervals_are_sorted_and_disjoint[i] and norm_i > 0:
@@ -586,36 +400,9 @@ class IntervalDistribution(BaseDistribution):
             else:
                 self._energy_x_sorted_disjoint_cache.append(None)
 
-    def _total_mass(self, row, masses):
-        _, ordered_masses = self._intervals_in_support_order(row, masses)
-        # Match the cumulative mass arithmetic used by CDF and PPF.
-        total = 0.0
-        for mass in ordered_masses:
-            total += mass
-        return total
-
-    def _intervals_in_support_order(self, row, values):
-        intervals = self._intervals[row]
-        if self._intervals_are_sorted_and_disjoint[row]:
-            return intervals, values
-
-        pairs = sorted(
-            zip(intervals, values), key=lambda pair: (pair[0].low, pair[0].high)
-        )
-        return tuple(zip(*pairs))
-
-    def _output(self, values):
-        if self.scalar:
-            return np.asarray(values).item()
-        return pd.DataFrame(values, index=self.index, columns=self.columns, dtype=float)
-
     def _pdf(self, x):
-        x = _coerce_1d_per_instance(x, len(self), "x")
-        batch = self.__dict__.get("_native_batch")
-        if batch is not None:
-            return self._output(batch.density(x))
-
-        n_instances = len(self)
+        x = _coerce_1d_per_instance(x, len(self.index), "x")
+        n_instances = len(self.index)
 
         pdf_vals = np.zeros(n_instances, dtype=float)
         for i in range(n_instances):
@@ -629,21 +416,17 @@ class IntervalDistribution(BaseDistribution):
                     pdf_vals[i] = float(density) / norm
                     break
 
-        return self._output(pdf_vals)
+        return pd.DataFrame(pdf_vals, index=self.index, columns=self.columns)
 
     def _log_pdf(self, x):
-        pdf = np.asarray(self._pdf(x))
+        pdf = self._pdf(x).to_numpy()
         with np.errstate(divide="ignore"):
             out = np.log(pdf)
-        return self._output(out)
+        return pd.DataFrame(out, index=self.index, columns=self.columns)
 
     def _cdf(self, x):
-        x = _coerce_1d_per_instance(x, len(self), "x")
-        batch = self.__dict__.get("_native_batch")
-        if batch is not None:
-            return self._output(batch.cdf(x))
-
-        n_instances = len(self)
+        x = _coerce_1d_per_instance(x, len(self.index), "x")
+        n_instances = len(self.index)
 
         cdf_vals = np.zeros(n_instances, dtype=float)
         for i in range(n_instances):
@@ -652,34 +435,30 @@ class IntervalDistribution(BaseDistribution):
                 cdf_vals[i] = 0.0
                 continue
 
-            intervals, densities = self._intervals_in_support_order(i, self.pdf_values[i])
             cdf_val = 0.0
-            for interval, density in zip(intervals, densities):
+            for density, interval in zip(self.pdf_values[i], self._intervals[i]):
                 cdf_val += float(density) * _truncated_interval_length(
                     interval.low, interval.high, x[i]
                 )
             cdf_vals[i] = cdf_val / norm
 
-        return self._output(cdf_vals)
+        return pd.DataFrame(cdf_vals, index=self.index, columns=self.columns)
 
     def _ppf(self, p):
         """Percent point function (inverse CDF) for piecewise uniform distribution."""
-        p = _coerce_1d_per_instance(p, len(self), "p")
-        batch = self.__dict__.get("_native_batch")
-        if batch is not None:
-            return self._output(batch.quantile(p))
-
-        n_instances = len(self)
+        p = _coerce_1d_per_instance(p, len(self.index), "p")
+        n_instances = len(self.index)
 
         ppf_vals = np.zeros(n_instances, dtype=float)
         for i in range(n_instances):
+            intervals = self._intervals[i]
+            densities = self.pdf_values[i]
             norm = self._normalization_factor[i]
 
-            if not self._intervals[i] or norm <= 0:
+            if not intervals or norm <= 0:
                 ppf_vals[i] = np.nan
                 continue
 
-            intervals, densities = self._intervals_in_support_order(i, self.pdf_values[i])
             q = float(np.clip(p[i], 0.0, 1.0))
 
             if q <= 0.0:
@@ -691,20 +470,23 @@ class IntervalDistribution(BaseDistribution):
 
             cumulative = 0.0
             found = False
-            for interval, density in zip(intervals, densities):
-                mass = float(density) * interval.measure()
-                next_cumulative = cumulative + mass
-                if mass > 0.0 and next_cumulative / norm >= q:
-                    offset = (q - cumulative / norm) * norm / float(density)
-                    ppf_vals[i] = min(max(interval.low + offset, interval.low), interval.high)
+            for density, interval in zip(densities, intervals):
+                mass = float(density) * interval.measure() / norm
+                if cumulative + mass >= q - 1e-12:
+                    remaining = q - cumulative
+                    if density > 0:
+                        offset = remaining * norm / float(density)
+                        ppf_vals[i] = interval.low + offset
+                    else:
+                        ppf_vals[i] = interval.low
                     found = True
                     break
-                cumulative = next_cumulative
+                cumulative += mass
 
             if not found:
                 ppf_vals[i] = intervals[-1].high
 
-        return self._output(ppf_vals)
+        return pd.DataFrame(ppf_vals, index=self.index, columns=self.columns)
 
     def _mean(self):
         """
@@ -713,7 +495,7 @@ class IntervalDistribution(BaseDistribution):
         Computes :math:`1/Z \sum_j \int_{a_j}^{b_j}x f_j dx` where
         :math:`Z = \\sum_j f_j (b_j - a_j)`.
         """
-        n_instances = len(self)
+        n_instances = len(self.index)
         means = np.zeros(n_instances, dtype=float)
 
         for i in range(n_instances):
@@ -722,20 +504,25 @@ class IntervalDistribution(BaseDistribution):
                 means[i] = np.nan
                 continue
 
-            means[i] = _anchored_interval_mean(self._intervals[i], self._mass[i])
+            num = 0.0
+            for density, interval in zip(self.pdf_values[i], self._intervals[i]):
+                a, b = interval.low, interval.high
+                num += float(density) * 0.5 * (b**2 - a**2)
 
-        return self._output(means)
+            means[i] = num / norm
+
+        return pd.DataFrame(means, index=self.index, columns=self.columns)
 
     def _var(self):
         """
         Exact variance for piecewise uniform distribution.
 
-        Uses the law of total variance over the uniform interval components,
-        avoiding cancellation between a large second moment and mean square.
+        Computes :math:`Var[X] = E[X^2] - E[X]^2` where
+        :math:`E[X^2] = 1/Z \\sum_j \\int_{a_j}^{b_j} x^2 f_j dx`.
         """
-        n_instances = len(self)
+        n_instances = len(self.index)
         variances = np.zeros(n_instances, dtype=float)
-        means = np.asarray(self._mean()).reshape(-1)
+        means = self._mean().to_numpy().reshape(-1)
 
         for i in range(n_instances):
             norm = self._normalization_factor[i]
@@ -743,14 +530,15 @@ class IntervalDistribution(BaseDistribution):
                 variances[i] = np.nan
                 continue
 
-            normalized_masses = _stable_positive_mass_weights(self._mass[i])
-            variances[i] = math.fsum(
-                weight
-                * _uniform_interval_variance_about(self._intervals[i][index], means[i])
-                for index, weight in normalized_masses
-            )
+            second_moment = 0.0
+            for density, interval in zip(self.pdf_values[i], self._intervals[i]):
+                a, b = interval.low, interval.high
+                second_moment += float(density) * (b**3 - a**3) / 3.0
+            second_moment /= norm
 
-        return self._output(variances)
+            variances[i] = max(second_moment - means[i] ** 2, 0.0)
+
+        return pd.DataFrame(variances, index=self.index, columns=self.columns)
 
     def _energy_x(self, x):
         """Exact point-energy :math:`\mathbb{E}|X - x|` for each instance.
@@ -765,8 +553,8 @@ class IntervalDistribution(BaseDistribution):
         :func:`_energy_x_sorted_disjoint`; otherwise it falls back to the
         general exact integral sum in :func:`_energy_x_general`.
         """
-        x = _coerce_1d_per_instance(x, len(self), "x")
-        n_instances = len(self)
+        x = _coerce_1d_per_instance(x, len(self.index), "x")
+        n_instances = len(self.index)
 
         energy = np.zeros(n_instances, dtype=float)
         for i in range(n_instances):
@@ -786,7 +574,7 @@ class IntervalDistribution(BaseDistribution):
             else:
                 energy[i] = _energy_x_general(intervals_i, densities_i, norm, x[i])
 
-        return self._output(energy)
+        return energy.reshape(-1, 1)
 
     def _energy_self(self):
         """Exact self-energy :math:`\mathbb{E}|X - X'|` for each instance.
@@ -801,7 +589,7 @@ class IntervalDistribution(BaseDistribution):
         :func:`_energy_self_sorted_disjoint`; otherwise it evaluates the full
         pairwise exact computation in :func:`_energy_self_general`.
         """
-        n_instances = len(self)
+        n_instances = len(self.index)
         out = np.zeros((n_instances, 1), dtype=float)
 
         for i in range(n_instances):
@@ -813,11 +601,11 @@ class IntervalDistribution(BaseDistribution):
             else:
                 out[i, 0] = _energy_self_general(intervals, masses)
 
-        return self._output(out)
+        return out
 
     def _match_interval_idx(self, x):
-        x = _coerce_1d_per_instance(x, len(self), "x")
-        idxs = np.full(len(self), -1, dtype=int)
+        x = _coerce_1d_per_instance(x, len(self.index), "x")
+        idxs = np.full(len(self.index), -1, dtype=int)
 
         for pos, (intervals, val) in enumerate(zip(self._intervals, x)):
             for idx, interval in enumerate(intervals):
@@ -836,10 +624,10 @@ class IntervalDistribution(BaseDistribution):
             _, ax = plt.subplots()
 
         if colors is None:
-            colors = plt.get_cmap("tab10").colors
+            colors = plt.cm.get_cmap("tab10").colors
         color_cycle = cycle(colors)
 
-        for i in range(len(self)):
+        for i in range(len(self.index)):
             intervals_i = self._intervals[i]
             densities_i = self.pdf_values[i]
             norm_i = self._normalization_factor[i]
@@ -859,7 +647,7 @@ class IntervalDistribution(BaseDistribution):
                 color=next(color_cycle),
                 alpha=alpha,
                 edgecolor="black",
-                label="Distribution" if self.scalar else f"Instance {self.index[i]}",
+                label=f"Instance {self.index[i]}",
                 **kwargs,
             )
 
@@ -875,12 +663,20 @@ class IntervalDistribution(BaseDistribution):
         if rowidx is None:
             return params
 
-        idxs = np.atleast_1d(np.arange(len(self))[rowidx])
-        return {
-            "intervals": [self.intervals[i] for i in idxs],
-            "pdf_values": [self.pdf_values[i] for i in idxs],
-            "scalar": bool(coerce_scalar),
-        }
+        if isinstance(rowidx, int):
+            idxs = [rowidx]
+        elif isinstance(rowidx, pd.Index):
+            idxs = list(rowidx.values)
+        elif isinstance(rowidx, np.ndarray):
+            idxs = list(rowidx)
+        else:
+            idxs = list(rowidx)
+
+        subset_param_dict = {}
+        for param, val in params.items():
+            subset_param_dict[param] = [val[i] for i in idxs]
+
+        return subset_param_dict
 
     @classmethod
     def get_test_params(cls, parameter_set="default"):

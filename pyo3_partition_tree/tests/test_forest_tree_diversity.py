@@ -5,8 +5,8 @@ These tests check that the per-tree predictions, distributions, and structure
 actually differ from one tree to another, confirming that randomization
 (bagging / feature subsampling) is working correctly.
 
-NOTE: Tree diversity requires at least one of ``row_subsampling_per_tree`` (bootstrap
-sampling) or ``col_subsample_per_node`` (feature subsampling) to be set.  Without
+NOTE: Tree diversity requires at least one of ``max_samples`` (bootstrap
+sampling) or ``max_features`` (feature subsampling) to be set.  Without
 these, every tree receives the exact same data and feature set, so the
 per-tree seed has no observable effect and all trees are identical.
 """
@@ -36,7 +36,7 @@ def _to_polars_x_y(X: np.ndarray, y: np.ndarray, feature_prefix: str = "f"):
 def _fit_forest(x_df: pl.DataFrame, y_df: pl.DataFrame, **kwargs) -> PyPartitionForest:
     """Fit a forest with sensible defaults for diversity testing.
 
-    By default, ``row_subsampling_per_tree=0.8`` and ``col_subsample_per_node=0.8`` are set so
+    By default, ``max_samples=0.8`` and ``max_features=0.8`` are set so
     that the per-tree RNG seed actually produces different bootstrap
     samples and feature subsets.
     """
@@ -51,8 +51,8 @@ def _fit_forest(x_df: pl.DataFrame, y_df: pl.DataFrame, **kwargs) -> PyPartition
         min_volume_fraction=0.0,
         max_depth=20,
         min_gain=0.0,
-        row_subsampling_per_tree=0.8,
-        col_subsample_per_node=0.8,
+        max_samples=0.8,
+        max_features=0.8,
         seed=42,
     )
     defaults.update(kwargs)
@@ -302,11 +302,11 @@ class TestEnsembleVsSingleTree:
 
 
 class TestForestTreesIdenticalWithoutRandomization:
-    """When row_subsampling_per_tree and col_subsample_per_node are both None the per-tree seed
+    """When max_samples and max_features are both None the per-tree seed
     is never consumed, so every tree should produce the exact same
     predictions.  These tests document the expected behaviour."""
 
-    def test_trees_identical_without_row_subsampling_per_tree_or_col_subsample_per_node(self):
+    def test_trees_identical_without_max_samples_or_max_features(self):
         """Without bootstrap or feature subsampling, all trees are clones."""
         X, y = load_iris(return_X_y=True)
         x_df, y_df = _to_polars_x_y(X, y)
@@ -315,18 +315,18 @@ class TestForestTreesIdenticalWithoutRandomization:
             x_df,
             y_df,
             n_estimators=5,
-            row_subsampling_per_tree=None,
-            col_subsample_per_node=None,
+            max_samples=None,
+            max_features=None,
         )
         means = _extract_per_tree_means(forest, x_df)
 
         all_same = all(np.allclose(means[0], m) for m in means[1:])
         assert (
             all_same
-        ), "Without row_subsampling_per_tree/col_subsample_per_node all trees should be identical"
+        ), "Without max_samples/max_features all trees should be identical"
 
     def test_bootstrap_alone_produces_diversity(self):
-        """Setting only row_subsampling_per_tree (bootstrap) should produce diverse trees."""
+        """Setting only max_samples (bootstrap) should produce diverse trees."""
         X, y = load_diabetes(return_X_y=True)
         x_df, y_df = _to_polars_x_y(X, y)
 
@@ -334,8 +334,8 @@ class TestForestTreesIdenticalWithoutRandomization:
             x_df,
             y_df,
             n_estimators=10,
-            row_subsampling_per_tree=0.8,
-            col_subsample_per_node=None,
+            max_samples=0.8,
+            max_features=None,
         )
         means = _extract_per_tree_means(forest, x_df)
 
@@ -343,7 +343,7 @@ class TestForestTreesIdenticalWithoutRandomization:
         assert not all_same, "Bootstrap sampling alone should produce different trees"
 
     def test_feature_subsampling_alone_produces_diversity(self):
-        """Setting only col_subsample_per_node should produce diverse trees."""
+        """Setting only max_features should produce diverse trees."""
         X, y = load_diabetes(return_X_y=True)
         x_df, y_df = _to_polars_x_y(X, y)
 
@@ -351,8 +351,8 @@ class TestForestTreesIdenticalWithoutRandomization:
             x_df,
             y_df,
             n_estimators=10,
-            row_subsampling_per_tree=None,
-            col_subsample_per_node=0.7,
+            max_samples=None,
+            max_features=0.7,
         )
         means = _extract_per_tree_means(forest, x_df)
 

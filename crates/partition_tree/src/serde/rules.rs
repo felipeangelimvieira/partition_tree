@@ -4,15 +4,12 @@
 //! Each concrete `DynRule` implementation (`ContinuousInterval`, `BelongsTo`,
 //! `IntegerInterval`) is downcast via `as_any()`, wrapped in the
 //! corresponding `RuleType` variant, and serialized. Deserialization
-//! reconstitutes the concrete type and boxes it. Rule-map keys and categorical
-//! membership values are both serialized in deterministic sorted order.
+//! reconstitutes the concrete type and boxes it.
 
 use std::collections::HashMap;
 
-use serde::ser::SerializeMap;
-use serde::{Deserialize, Deserializer, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::interaction::PairRule;
 use crate::rule::DynRule;
 use crate::rules::{
     BelongsTo, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval, RuleType,
@@ -32,9 +29,6 @@ fn to_variant(rule: &dyn DynRule) -> RuleType {
     if let Some(qi) = rule.as_any().downcast_ref::<QuantizedContinuousInterval>() {
         return RuleType::QuantizedContinuous(qi.clone());
     }
-    if let Some(p) = rule.as_any().downcast_ref::<PairRule>() {
-        return RuleType::Pair(p.clone());
-    }
     panic!(
         "Unknown DynRule concrete type for serialization: {:?}",
         rule
@@ -48,7 +42,6 @@ fn from_variant(variant: RuleType) -> Box<dyn DynRule> {
         RuleType::BelongsTo(bt) => Box::new(bt),
         RuleType::Integer(ii) => Box::new(ii),
         RuleType::QuantizedContinuous(qi) => Box::new(qi),
-        RuleType::Pair(p) => Box::new(p),
     }
 }
 
@@ -59,17 +52,11 @@ pub fn serialize<S>(
 where
     S: Serializer,
 {
-    let mut variants: Vec<(&str, RuleType)> = rules
+    let variants: HashMap<&str, RuleType> = rules
         .iter()
         .map(|(k, v)| (k.as_str(), to_variant(v.as_ref())))
         .collect();
-    variants.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
-
-    let mut map = serializer.serialize_map(Some(variants.len()))?;
-    for (key, variant) in variants {
-        map.serialize_entry(key, &variant)?;
-    }
-    map.end()
+    variants.serialize(serializer)
 }
 
 pub fn deserialize<'de, D>(deserializer: D) -> Result<HashMap<String, Box<dyn DynRule>>, D::Error>

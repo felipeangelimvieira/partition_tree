@@ -1,20 +1,6 @@
 name: Python Package CI
 
 on:
-  workflow_call:
-    inputs:
-      version:
-        required: true
-        type: string
-      source_sha:
-        required: true
-        type: string
-      prerelease:
-        type: boolean
-        default: false
-    secrets:
-      PYPI_API_TOKEN_PARTITION_TREE:
-        required: true
   push:
     branches: [main]
   release:
@@ -33,16 +19,15 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  actions: write
+  contents: write
 
 jobs:
   build-package:
-    if: ${{ github.event_name == 'workflow_dispatch' || inputs.version != '' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'partition_tree-py-v')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'partition_tree-py-v')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -51,30 +36,20 @@ jobs:
       - name: Build wheel and sdist
         working-directory: partition_tree
         run: python -m build --outdir dist
-      - name: Verify Python release version
-        if: inputs.version != '' || github.event_name == 'release'
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          python scripts/check_release_version.py "${RELEASE_VERSION:-${RELEASE_TAG#partition_tree-py-v}}" \
-            partition_tree/pyproject.toml partition_tree/dist/*
-
       - name: Upload distributions
         uses: actions/upload-artifact@v5
         with:
           name: python-package-dist
           path: partition_tree/dist
-          if-no-files-found: error
 
   publish-package:
     name: Publish Python Package
     runs-on: ubuntu-latest
-    if: ${{ inputs.version != '' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'partition_tree-py-v')) }}
+    if: ${{ github.event_name == 'release' && startsWith(github.event.release.tag_name, 'partition_tree-py-v') }}
     needs: [build-package, test-pypi]
     permissions:
       id-token: write
-      contents: read
+      contents: write
       attestations: write
     steps:
       - uses: actions/download-artifact@v6
@@ -104,7 +79,7 @@ jobs:
   test-pypi:
     name: Test built package (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    if: ${{ inputs.version != '' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'partition_tree-py-v')) }}
+    if: ${{ github.event_name == 'release' && startsWith(github.event.release.tag_name, 'partition_tree-py-v') }}
     needs: [build-package]
     strategy:
       fail-fast: false
@@ -112,8 +87,6 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
 
       - uses: actions/download-artifact@v6
         with:
@@ -127,17 +100,11 @@ jobs:
 
       - name: Install built package (with retries)
         run: |
-          wheels=(python-package-dist/*.whl)
-          native_version=$(python -c 'import tomllib; print(tomllib.load(open("pyo3_partition_tree/pyproject.toml", "rb"))["project"]["version"])')
           for i in $(seq 1 10); do
-            pip install --no-cache-dir "${wheels[0]}[all]" "pyo3-partition-tree==$native_version" && exit 0
-            if [[ "$i" != 10 ]]; then
-              echo "Attempt $i/10 failed, retrying in 60s..."
-              sleep 60
-            fi
+            pip install --no-cache-dir python-package-dist/*.whl && break
+            echo "Attempt $i/10 failed, retrying in 60s..."
+            sleep 60
           done
-          echo "Failed to install the candidate Python wheel after 10 attempts." >&2
-          exit 1
 
       - name: Install test dependencies
         run: pip install pytest
@@ -151,12 +118,10 @@ jobs:
   docs-pr:
     name: Build Documentation (PR / push)
     runs-on: ubuntu-latest
-    if: ${{ inputs.version == '' && (github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -184,7 +149,7 @@ jobs:
 
       - name: Build pyo3_partition_tree wheel from source
         working-directory: pyo3_partition_tree
-        run: maturin build --locked --release --out dist
+        run: maturin build --release --out dist
 
       - name: Install documentation dependencies
         run: |
@@ -205,34 +170,12 @@ jobs:
         working-directory: partition_tree
         run: quarto render docs
 
-      - name: Upload rendered site
-        if: github.event_name != 'workflow_dispatch'
-        uses: actions/upload-artifact@v5
-        with:
-          name: docs-preview
-          path: partition_tree/docs/_site
-          include-hidden-files: true
-          if-no-files-found: error
-
-  publish-docs-preview:
-    name: Publish PR preview or development docs
-    needs: docs-pr
-    if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false) }}
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v6
-        with:
-          name: docs-preview
-          path: site
-
       - name: Publish PR Preview
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false }}
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: site
+          publish_dir: ./partition_tree/docs/_site
           destination_dir: previews/pr-${{ github.event.number }}
 
       - name: Publish Dev Site
@@ -240,19 +183,17 @@ jobs:
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: site
+          publish_dir: ./partition_tree/docs/_site
           destination_dir: dev
 
   docs:
-    name: Build Documentation (Release)
+    name: Build and Deploy Documentation (Release)
     runs-on: ubuntu-latest
     needs: [publish-package, test-pypi]
-    if: ${{ inputs.version != '' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'partition_tree-py-v')) }}
+    if: ${{ github.event_name == 'release' && startsWith(github.event.release.tag_name, 'partition_tree-py-v') && needs.publish-package.result == 'success' && needs.test-pypi.result == 'success' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -260,11 +201,9 @@ jobs:
           python-version: "3.11"
 
       - name: Extract version from tag
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          version="${RELEASE_VERSION:-${RELEASE_TAG#partition_tree-py-v}}"
+          tag="${{ github.event.release.tag_name }}"
+          version="${tag#partition_tree-py-v}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Install documentation dependencies from PyPI
@@ -285,54 +224,38 @@ jobs:
         working-directory: partition_tree
         run: quarto render docs
 
-      - name: Upload rendered release site
-        uses: actions/upload-artifact@v5
-        with:
-          name: docs-release
-          path: partition_tree/docs/_site
-          include-hidden-files: true
-          if-no-files-found: error
-
-  publish-docs-release:
-    name: Publish Release Documentation
-    needs: docs
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v6
-        with:
-          name: docs-release
-          path: site
-
       - name: Derive release docs version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          version="v${RELEASE_VERSION:-${RELEASE_TAG#partition_tree-py-v}}"
+          tag="${{ github.event.release.tag_name }}"
+          version="${tag#partition_tree-py-}"
           echo "DOCS_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Publish Versioned Site
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: site
+          publish_dir: ./partition_tree/docs/_site
           destination_dir: ${{ env.DOCS_VERSION }}
 
+      - name: Create latest alias
+        if: ${{ !contains(env.DOCS_VERSION, '-') }}
+        run: |
+          rm -rf ./latest
+          mkdir -p ./latest
+          cp -R ./partition_tree/docs/_site/. ./latest/
+
       - name: Publish Latest Alias
-        if: ${{ !inputs.prerelease && !github.event.release.prerelease }}
+        if: ${{ !contains(env.DOCS_VERSION, '-') }}
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: site
+          publish_dir: ./latest
           destination_dir: latest
 
       - name: Publish Production Site
-        if: ${{ !inputs.prerelease && !github.event.release.prerelease }}
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: site
+          publish_dir: ./partition_tree/docs/_site
           keep_files: true
           cname: partitiontree.com

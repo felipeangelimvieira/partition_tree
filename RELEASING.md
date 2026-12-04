@@ -16,72 +16,6 @@ The Python package workflow also updates the documentation website:
 - The `Docs Latest CI` workflow can be triggered manually to rebuild `latest/` and
     the production root directly from the current `main` branch.
 
-## Unreleased breaking changes
-
-The 0.1.0 Rust crate introduces a compact Tree and Forest representation.
-Replace direct reads of the published `tree`, `trees`, `schema`, and
-`cat_labels` fields with the fitted predictor and its ordered schema. Existing
-scalar fit parameters remain accessible on each estimator.
-
-```rust
-let predictor = tree.fitted_predictor()?;
-let schema = predictor.schema();
-let leaves = predictor.leaf_info()?;
-let paths = predictor.leaf_path_constraints()?;
-for member in forest.fitted_state().expect("fitted forest").members() {
-    let member_paths = member.predictor().leaf_path_constraints()?;
-}
-```
-
-`ArtifactOptions::production()` retains the serving predictor and leaf
-summaries. Use `ArtifactOptions::research()` when saving split history and
-training node details. Rust `PartitionTree::load` and `PartitionForest::load`
-read standalone artifacts with caller-supplied `LoadOptions`. Python exposes
-the same files through `PyPartitionTree.save/load` and
-`PyPartitionForest.save/load`. For example, a fitted sklearn tree classifier
-exports its native predictor with `model.partition_tree_.save("tree.pt")`.
-Python pickle preserves the adapter metadata and original class labels as well.
-The standalone loaders and Python pickle restore require versioned native artifacts.
-
-Tree and Forest artifacts store side limits, explicit worker counts and
-density-ratio loss selections in their single model schema.
-
-Balancing tree and forest artifacts store the weighted joint target atoms required for
-the empirical conditional law. Each forest stores the table and fitted axis dictionaries
-once.
-
-The Python pickle entry point is `partition_tree._restore_estimator`.
-For standalone deployment, preserve
-a classifier's `classes_` alongside its file when the adapter encodes labels before
-native fitting. The file returns probabilities in the fitted native target dictionary.
-The sklearn `PartitionTreeClassifier` pickle also holds the observed class frequencies
-in each feature partition. Its `predict_proba` uses them to resolve ties inside a
-target group. Retain the pickle when deploying this complete Python prediction rule.
-
-## Release candidate checks
-
-Configure branch protection to require the `Integration CI required` check.
-It verifies the selected integration suites and GitHub Actions linting. Python
-integration builds a wheel from the sdist and tests the base install and each
-framework extra in a clean Python 3.12 environment.
-
-Release workflows require the GitHub release tag version to match the artifact.
-The native release also installs and exercises candidate wheels before publishing.
-Windows ARM64 remains a build target. Its wheel is kept as a build artifact
-until PyArrow provides a Windows ARM64 wheel for the runtime environment.
-
-`partition_tree` 0.1.0, `pyo3_partition_tree` 0.1.0 and the Python
-`partition_tree` 0.1.0 package form the release set. The core dependency
-`estimators` 0.0.2 is already published. The seven model kinds support
-standalone native files and Python adapter pickles.
-
-The stable model-kind IDs are Tree 0, Forest 1, Balancing Tree 2,
-Balancing Forest 3 and Flow 5. The container version
-identifies the common header layout. The schema version identifies the
-payload layout for its model kind. Each typed loader supports one schema.
-When the payload layout changes, bump the schema version and verify model
-predictions against stored fixture outputs.
-
 ## Required credentials
 
 The release automation uses two different credential scopes:
@@ -93,30 +27,7 @@ The release automation uses two different credential scopes:
 Configure these repository secrets in Settings > Secrets and variables > Actions:
 
 - `CRATES_IO_TOKEN` for publishing the Rust crates.
-- `PYPI_API_TOKEN` for publishing `pyo3_partition_tree`.
-- `PYPI_API_TOKEN_PARTITION_TREE` for publishing `partition_tree`.
-
-## Releasing from package version bumps
-
-Merge the version bumps into `main` with the corresponding Cargo or Python
-lockfile changes. The workflow compares the package versions before and after
-the push and shows the selected packages in its summary. The two
-`pyo3_partition_tree` manifests must declare the same version.
-
-Set the repository Actions variable `PUBLISH_VERSION_BUMPS=true` to publish
-automatically. Until then, pushes only report the plan. To rehearse or release a
-specific change, run **Release Package Version Bumps** from `main` with
-the before and source commit SHAs. For a manual upload, select a workflow ref
-at the source commit and enable **Publish the selected package versions**.
-The source must be in `main` history and match the workflow commit so that
-build attestations identify the source correctly.
-
-The release jobs run in the order listed above, skip unchanged versions, and
-create GitHub releases at the source commit after successful publication. A
-failed upstream job stops dependent releases. If a PyPI upload is interrupted,
-rerun failed jobs in the original Actions run so that publishing reuses the
-original wheels and sdist. PyPI retries accept identical existing files.
-Crates.io retries verify the published source commit.
+- `PYPI_API_TOKEN` for publishing both Python distributions.
 
 ## Creating the GitHub release
 

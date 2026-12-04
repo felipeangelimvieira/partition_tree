@@ -31,8 +31,13 @@ struct IrisRow {
 }
 
 fn load_iris() -> Vec<IrisRow> {
-    // Fisher's Iris measurements, distributed in mwaskom/seaborn-data (iris.csv).
-    let mut rdr = csv::Reader::from_reader(&include_bytes!("data/iris.csv")[..]);
+    let url = "https://raw.githubusercontent.com/mwaskom/seaborn-data/master/iris.csv";
+    let body = reqwest::blocking::get(url)
+        .expect("failed to fetch iris dataset — check network access")
+        .text()
+        .expect("failed to read iris response body");
+
+    let mut rdr = csv::Reader::from_reader(body.as_bytes());
     rdr.deserialize::<IrisRow>()
         .map(|r| r.expect("failed to parse iris row"))
         .collect()
@@ -285,9 +290,9 @@ mod forest_tests {
             /* min_volume */ 0.0,
             /* max_depth */ usize::MAX,
             /* min_samples_split */ 2.0,
-            /* row_subsampling_per_tree */ None,
-            /* row_subsampling_per_tree_with_replacement */ true,
-            /* col_subsample_per_node */ None,
+            /* max_samples */ None,
+            /* replace */ true,
+            /* max_features */ None,
             /* loss */ None,
             /* seed */ Some(42),
             /* dtype_overrides */ std::collections::HashMap::new(),
