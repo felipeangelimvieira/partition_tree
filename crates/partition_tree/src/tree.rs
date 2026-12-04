@@ -14,7 +14,8 @@
 //!
 //! - [`Tree::predict_leaf_from_map`] — single-sample prediction from
 //!   `HashMap` inputs (useful for testing / debugging).
-//! - [`Tree::predict_leaves`] — batch prediction over a full
+//! - [`Tree::predict_leaves_x`] / [`Tree::predict_leaves_xy`] — batch
+//!   leaf assignment over a full
 //!   [`DatasetView`].
 //!
 //! Both walk the tree from root, evaluating left-child rules at each
@@ -30,14 +31,120 @@ use polars::prelude::*;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use estimators::api::PredictError;
+
 use crate::rules::{BelongsTo, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval};
 
 use crate::cell::Cell;
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
+use crate::loss::regularized_ratio;
 use crate::predict::conditioned_cell::ConditionedCell;
 use crate::predict::piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
 use crate::rule::{DynRule, DynValue};
 use crate::split_result::SplitKind;
+
+#[cfg(test)]
+use std::sync::{Mutex, OnceLock};
+
+/// How a row leaves an internal node, resolved once per prediction dataset by
+/// [`Tree::split_routes`].
+#[derive(Clone, Copy)]
+pub(crate) enum SplitRoute<'a> {
+    /// Visit both children: the split column is absent from the prediction
+    /// columns (or the node is a leaf).
+    Both,
+    /// Descend left when the left child's rule contains the row's value in
+    /// the split column, right otherwise.
+    Rule(&'a dyn DynRule, &'a dyn ColumnView),
+    /// Descend left: the left child does not constrain the split column.
+    Left,
+}
+
+#[cfg(test)]
+static PREDICT_LEAVES_X_CALLS: OnceLock<Mutex<HashMap<usize, usize>>> = OnceLock::new();
+
+#[cfg(test)]
+static VISIT_LEAVES_X_ROW_CALLS: OnceLock<Mutex<HashMap<usize, usize>>> = OnceLock::new();
+
+#[cfg(test)]
+fn predict_leaves_x_calls() -> &'static Mutex<HashMap<usize, usize>> {
+    PREDICT_LEAVES_X_CALLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(test)]
+fn visit_leaves_x_row_calls() -> &'static Mutex<HashMap<usize, usize>> {
+    VISIT_LEAVES_X_ROW_CALLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(test)]
+fn dataset_key(dataset: &dyn DatasetView) -> usize {
+    dataset as *const dyn DatasetView as *const () as usize
+}
+
+#[cfg(test)]
+pub(crate) struct PredictLeavesXCallGuard<'a> {
+    key: usize,
+    _dataset: std::marker::PhantomData<&'a dyn DatasetView>,
+}
+
+#[cfg(test)]
+impl PredictLeavesXCallGuard<'_> {
+    pub(crate) fn count(&self) -> usize {
+        predict_leaves_x_calls()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&self.key)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+impl Drop for PredictLeavesXCallGuard<'_> {
+    fn drop(&mut self) {
+        predict_leaves_x_calls()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.key);
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct VisitLeavesXRowCallGuard<'a> {
+    key: usize,
+    _tree: std::marker::PhantomData<&'a Tree>,
+}
+
+#[cfg(test)]
+impl VisitLeavesXRowCallGuard<'_> {
+    pub(crate) fn count(&self) -> usize {
+        visit_leaves_x_row_calls()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&self.key)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+impl Drop for VisitLeavesXRowCallGuard<'_> {
+    fn drop(&mut self) {
+        visit_leaves_x_row_calls()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.key);
+    }
+}
+
+fn ordered_rule_bounds(rule: &dyn DynRule) -> Option<(f64, f64)> {
+    if let Some(interval) = rule.as_any().downcast_ref::<ContinuousInterval>() {
+        return Some((interval.low, interval.high));
+    }
+    rule.as_any()
+        .downcast_ref::<QuantizedContinuousInterval>()
+        .map(|interval| (interval.low(), interval.high()))
+}
 
 // ---------------------------------------------------------------------------
 // FittedNode
@@ -139,7 +246,7 @@ pub struct SplitRecord {
 /// - `nodes[0]` is always the root.
 /// - Every non-leaf node has both `left_child` and `right_child` set.
 /// - `leaves` contains exactly the indices where `is_leaf == true`.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tree {
     /// Arena of fitted nodes.
     pub nodes: Vec<FittedNode>,
@@ -224,26 +331,102 @@ impl Tree {
         true
     }
 
-    /// Predict leaf indices for all rows in a dataset.
+    /// Leaf assignment over `columns`, which decides how target splits route.
     ///
-    /// Returns a `Vec<usize>` of length `dataset.n_rows()`, where each
-    /// element is the index of the leaf node the corresponding row falls into.
-    pub fn predict_leaves(&self, dataset: &dyn DatasetView) -> Vec<Vec<usize>> {
-        let n_rows = dataset.n_rows();
-        let columns = dataset.columns();
+    /// [`walk_leaves`](Tree::walk_leaves) routes deterministically on any split
+    /// column present in `columns` and explores both subtrees otherwise, so
+    /// the choice of `columns` alone selects between the `_x` and `_xy`
+    /// semantics below.
+    fn leaves_with(
+        &self,
+        dataset: &dyn DatasetView,
+        columns: &[&dyn ColumnView],
+    ) -> Vec<Vec<usize>> {
+        let routes = self.split_routes(&columns);
 
-        // Build column lookup once — reused for every row.
-        let col_map: HashMap<&str, &dyn ColumnView> =
-            columns.iter().map(|c| (c.name(), *c)).collect();
+        (0..dataset.n_rows())
+            .map(|row_idx| self.walk_leaves(row_idx, &routes))
+            .collect()
+    }
 
-        let mut result = Vec::with_capacity(n_rows);
-
-        for row_idx in 0..n_rows {
-            let leaf_idx = self.walk_leaves(row_idx, &col_map);
-            result.push(leaf_idx);
+    /// Leaf indices reachable by each row's **features alone**, for any target
+    /// value — the conditional `P(Y | X = x)` support.
+    ///
+    /// Target columns are excluded from the routes, so every target split
+    /// expands into both subtrees. A row therefore reaches one leaf per
+    /// target-space region its features can reach; a tree with no target splits
+    /// yields exactly one leaf per row.
+    ///
+    /// Returns a `Vec<Vec<usize>>` of length `dataset.n_rows()` holding node
+    /// indices (not positions in the `leaves` array).
+    pub fn predict_leaves_x(&self, dataset: &dyn DatasetView) -> Vec<Vec<usize>> {
+        #[cfg(test)]
+        {
+            let mut calls = predict_leaves_x_calls()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(count) = calls.get_mut(&dataset_key(dataset)) {
+                *count += 1;
+            }
         }
+        self.leaves_with(dataset, &dataset.feature_columns())
+    }
 
-        result
+    #[cfg(test)]
+    pub(crate) fn record_predict_leaves_x_calls<'a>(
+        dataset: &'a dyn DatasetView,
+    ) -> PredictLeavesXCallGuard<'a> {
+        let key = dataset_key(dataset);
+        let mut calls = predict_leaves_x_calls()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let duplicate = calls.contains_key(&key);
+        if !duplicate {
+            calls.insert(key, 0);
+        }
+        drop(calls);
+        assert!(
+            !duplicate,
+            "a predict_leaves_x recorder is already active for this dataset"
+        );
+        PredictLeavesXCallGuard {
+            key,
+            _dataset: std::marker::PhantomData,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_visit_leaves_x_row_calls(&self) -> VisitLeavesXRowCallGuard<'_> {
+        let key = self as *const Self as usize;
+        let mut calls = visit_leaves_x_row_calls()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let duplicate = calls.contains_key(&key);
+        if !duplicate {
+            calls.insert(key, 0);
+        }
+        drop(calls);
+        assert!(
+            !duplicate,
+            "a visit_leaves_x_row recorder is already active for this tree"
+        );
+        VisitLeavesXRowCallGuard {
+            key,
+            _tree: std::marker::PhantomData,
+        }
+    }
+
+    /// Leaf indices for each row's **joint (x, y)** position.
+    ///
+    /// Target columns participate in routing, so a target split sends the row
+    /// down a single branch. A null target value is *not* treated as unknown:
+    /// it routes through the rule's `accept_none` flag, which is how a caller
+    /// deliberately supplying nulls reaches the learned missing-value branch.
+    ///
+    /// A row still reaches multiple leaves when a *feature* column the tree
+    /// splits on is absent from `dataset`.
+    pub fn predict_leaves_xy(&self, dataset: &dyn DatasetView) -> Vec<Vec<usize>> {
+        self.leaves_with(dataset, &dataset.columns())
     }
 
     /// Check if row_idx satisfies all rules of a node's cell.
@@ -273,7 +456,7 @@ impl Tree {
 
     /// Predict conditional distributions for all rows in a dataset.
     ///
-    /// 1. Pre-builds a column lookup map and all leaf [`ConditionedCell`]s once.
+    /// 1. Resolves split routes and pre-builds all leaf [`ConditionedCell`]s once.
     /// 2. Matches each row to leaves whose feature constraints contain it via
     ///    [`walk_leaves`](Tree::walk_leaves) (rows processed in parallel).
     /// 3. Wraps matched cells in a [`PiecewiseConstantDistribution`].
@@ -285,9 +468,8 @@ impl Tree {
     ) -> Vec<PiecewiseConstantDistribution> {
         let feature_columns = dataset.feature_columns();
 
-        // Build column lookup once — reused for every row.
-        let col_map: HashMap<&str, &dyn ColumnView> =
-            feature_columns.iter().map(|c| (c.name(), *c)).collect();
+        // Resolve split routes once — reused for every row.
+        let routes = self.split_routes(&feature_columns);
 
         // Pre-build ConditionedCell for every leaf once — no per-row allocation.
         let leaf_cells: HashMap<usize, ConditionedCell> = self
@@ -301,7 +483,7 @@ impl Tree {
             .map(|row_idx| {
                 // Conditional prediction P(Y|X=x): match *all* leaves whose
                 // feature-space constraints contain x (ignoring target rules).
-                let matched = self.walk_leaves(row_idx, &col_map);
+                let matched = self.walk_leaves(row_idx, &routes);
 
                 let cells = matched
                     .into_iter()
@@ -311,6 +493,130 @@ impl Tree {
                 PiecewiseConstantDistribution::from_cells(cells)
             })
             .collect()
+    }
+
+    /// Predict scalar continuous target density segments for all rows.
+    ///
+    /// This avoids allocating [`ConditionedCell`]s and
+    /// [`PiecewiseConstantDistribution`]s when callers only need continuous
+    /// PDF segments. Every leaf must have a positive-width ordered rule for
+    /// `target`: either [`ContinuousInterval`] or
+    /// [`QuantizedContinuousInterval`].
+    pub(crate) fn predict_continuous_segments(
+        &self,
+        dataset: &dyn DatasetView,
+        target: &str,
+    ) -> Result<Vec<Vec<(f64, f64, f64)>>, PredictError> {
+        let mut leaf_segments = vec![None; self.nodes.len()];
+        for &leaf_idx in &self.leaves {
+            let node = &self.nodes[leaf_idx];
+            let rule = node.cell.get_rule(target).ok_or_else(|| {
+                PredictError::InvalidInput(format!("leaf {leaf_idx} has no target rule '{target}'"))
+            })?;
+            let (low, high) = ordered_rule_bounds(rule).ok_or_else(|| {
+                PredictError::InvalidInput(format!(
+                    "leaf {leaf_idx} target rule '{target}' is not continuous: {rule:?}"
+                ))
+            })?;
+            let width = high - low;
+            if width <= 0.0 {
+                return Err(PredictError::InvalidInput(format!(
+                    "leaf {leaf_idx} target rule '{target}' has non-positive width {width}"
+                )));
+            }
+            let mass = if node.w_x > 0.0 {
+                node.w_xy / node.w_x
+            } else {
+                0.0
+            };
+            leaf_segments[leaf_idx] = Some((mass, low, high));
+        }
+
+        let feature_columns = dataset.feature_columns();
+        let routes = self.split_routes(&feature_columns);
+
+        (0..dataset.n_rows())
+            .into_par_iter()
+            .map(|row_idx| {
+                let matched = self.walk_leaves(row_idx, &routes);
+                let total_mass: f64 = matched
+                    .iter()
+                    .map(|&leaf_idx| leaf_segments[leaf_idx].unwrap().0)
+                    .sum();
+                let uniform = total_mass <= 0.0;
+                let n = matched.len() as f64;
+                Ok(matched
+                    .into_iter()
+                    .map(|leaf_idx| {
+                        let (mass, low, high) = leaf_segments[leaf_idx].unwrap();
+                        let width = high - low;
+                        let density = if uniform {
+                            1.0 / (width * n)
+                        } else {
+                            mass / (total_mass * width)
+                        };
+                        (density, low, high)
+                    })
+                    .collect())
+            })
+            .collect::<Result<Vec<_>, PredictError>>()
+    }
+
+    /// Predict raw Bayesian-smoothed continuous target densities for all rows.
+    ///
+    /// This always returns unnormalized densities so callers can apply any
+    /// density floor before a single final normalization. At zero smoothing
+    /// the density is the raw `w_xy / (w_x * width)` ratio; positive smoothing
+    /// uses the Bayesian pseudo-count ratio.
+    pub(crate) fn predict_continuous_segments_smoothed(
+        &self,
+        dataset: &dyn DatasetView,
+        target: &str,
+        lambda: f64,
+    ) -> Result<Vec<Vec<(f64, f64, f64)>>, PredictError> {
+        let mut leaf_segments = vec![None; self.nodes.len()];
+        for &leaf_idx in &self.leaves {
+            let node = &self.nodes[leaf_idx];
+            let rule = node.cell.get_rule(target).ok_or_else(|| {
+                PredictError::InvalidInput(format!("leaf {leaf_idx} has no target rule '{target}'"))
+            })?;
+            let (low, high) = ordered_rule_bounds(rule).ok_or_else(|| {
+                PredictError::InvalidInput(format!(
+                    "leaf {leaf_idx} target rule '{target}' is not continuous: {rule:?}"
+                ))
+            })?;
+            let width = high - low;
+            if width <= 0.0 {
+                return Err(PredictError::InvalidInput(format!(
+                    "leaf {leaf_idx} target rule '{target}' has non-positive width {width}"
+                )));
+            }
+            let reference_mass = node.w_x * width;
+            let density = if lambda == 0.0 {
+                if reference_mass > 0.0 {
+                    node.w_xy / reference_mass
+                } else {
+                    0.0
+                }
+            } else {
+                regularized_ratio(node.w_xy, reference_mass, lambda, 0.0, 0.0)
+            };
+            leaf_segments[leaf_idx] = Some((density, low, high));
+        }
+
+        let feature_columns = dataset.feature_columns();
+        let routes = self.split_routes(&feature_columns);
+
+        (0..dataset.n_rows())
+            .into_par_iter()
+            .map(|row_idx| {
+                Ok(self
+                    .walk_leaves(row_idx, &routes)
+                    .into_iter()
+                    .map(|leaf_idx| leaf_segments[leaf_idx].unwrap())
+                    .collect())
+            })
+            .collect::<Result<Vec<_>, PredictError>>()
     }
 
     /// Match all leaf node indices whose feature constraints contain row `row_idx`.
@@ -331,20 +637,97 @@ impl Tree {
         row_idx: usize,
         feature_columns: &[&dyn ColumnView],
     ) -> Vec<usize> {
-        // Build O(1) lookup from column name → ColumnView
-        let col_map: HashMap<&str, &dyn ColumnView> =
-            feature_columns.iter().map(|c| (c.name(), *c)).collect();
+        self.walk_leaves(row_idx, &self.split_routes(feature_columns))
+    }
 
-        self.walk_leaves(row_idx, &col_map)
+    /// Resolve, once per node, how a row leaves it given `columns`.
+    ///
+    /// The result is indexed by node and feeds
+    /// [`visit_leaves_x_row`](Tree::visit_leaves_x_row) and
+    /// [`walk_leaves`](Tree::walk_leaves), so the per-row walk does no
+    /// column-name or rule lookups.
+    pub(crate) fn split_routes<'a>(
+        &'a self,
+        columns: &[&'a dyn ColumnView],
+    ) -> Vec<SplitRoute<'a>> {
+        self.nodes
+            .iter()
+            .map(|node| {
+                let (Some(split_col), Some(left_idx)) =
+                    (node.split_col.as_deref(), node.left_child)
+                else {
+                    return SplitRoute::Both;
+                };
+                if node.is_leaf {
+                    return SplitRoute::Both;
+                }
+                match columns.iter().find(|column| column.name() == split_col) {
+                    Some(column) => match self.nodes[left_idx].cell.get_rule(split_col) {
+                        Some(rule) => SplitRoute::Rule(rule, *column),
+                        None => SplitRoute::Left,
+                    },
+                    None => SplitRoute::Both,
+                }
+            })
+            .collect()
+    }
+
+    /// Per node, the leaf's target rules paired with their column in
+    /// `columns`, resolved once per prediction dataset. Internal nodes and
+    /// rules on columns absent from `columns` get no entry: they accept every
+    /// row.
+    pub(crate) fn target_checks<'a>(
+        &'a self,
+        columns: &[&'a dyn ColumnView],
+    ) -> Vec<Vec<(&'a dyn DynRule, &'a dyn ColumnView)>> {
+        self.nodes
+            .iter()
+            .map(|node| {
+                if !node.is_leaf {
+                    return Vec::new();
+                }
+                node.cell
+                    .target_rules()
+                    .filter_map(|(name, rule)| {
+                        let column = columns.iter().find(|column| column.name() == name)?;
+                        Some((rule, *column))
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// Iterative DFS walk collecting all reachable leaves for a single row.
-    ///
-    /// `col_map` maps column names to their [`ColumnView`]s.  When the split
-    /// column of an internal node is absent from `col_map`, both children are
-    /// explored.  When it is present, only the matching child is visited.
-    fn walk_leaves(&self, row_idx: usize, col_map: &HashMap<&str, &dyn ColumnView>) -> Vec<usize> {
+    fn walk_leaves(&self, row_idx: usize, routes: &[SplitRoute<'_>]) -> Vec<usize> {
         let mut result = Vec::new();
+        self.visit_leaves(row_idx, routes, |leaf_idx| result.push(leaf_idx));
+        result
+    }
+
+    /// Visit leaf node indices reachable by a row's feature values, routing
+    /// through [`split_routes`](Tree::split_routes) of the feature columns.
+    pub(crate) fn visit_leaves_x_row<F>(&self, row_idx: usize, routes: &[SplitRoute<'_>], visit: F)
+    where
+        F: FnMut(usize),
+    {
+        #[cfg(test)]
+        {
+            let mut calls = visit_leaves_x_row_calls()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(count) = calls.get_mut(&(self as *const Self as usize)) {
+                *count += 1;
+            }
+        }
+        self.visit_leaves(row_idx, routes, visit);
+    }
+
+    /// Depth-first visit of the leaves `routes` lets row `row_idx` reach: a
+    /// split on a present column descends one side, any other split both.
+    fn visit_leaves<F>(&self, row_idx: usize, routes: &[SplitRoute<'_>], mut visit: F)
+    where
+        F: FnMut(usize),
+    {
         let mut stack = Vec::with_capacity(self.depth() + 1);
         stack.push(0_usize); // root
 
@@ -352,54 +735,29 @@ impl Tree {
             let node = &self.nodes[node_idx];
 
             if node.is_leaf {
-                result.push(node_idx);
+                visit(node_idx);
                 continue;
             }
 
             let left_idx = node.left_child.unwrap();
             let right_idx = node.right_child.unwrap();
 
-            match node.split_col.as_deref() {
-                Some(split_col) if col_map.contains_key(split_col) => {
-                    // Column is available — evaluate left child's rule for this
-                    // single column and route deterministically.
-                    let left_node = &self.nodes[left_idx];
-                    if self.evaluate_split_column(left_node, row_idx, split_col, col_map) {
+            match routes[node_idx] {
+                SplitRoute::Rule(rule, column) => {
+                    let value = column.get_dyn_value(row_idx);
+                    if rule.contains(value.as_ref()) {
                         stack.push(left_idx);
                     } else {
                         stack.push(right_idx);
                     }
                 }
-                _ => {
-                    // Split column absent (target split or missing feature) —
-                    // explore both subtrees.
+                SplitRoute::Left => stack.push(left_idx),
+                SplitRoute::Both => {
                     stack.push(right_idx);
                     stack.push(left_idx);
                 }
             }
         }
-
-        result
-    }
-
-    /// Check whether `row_idx` satisfies the rule for `split_col` in `node`'s cell.
-    fn evaluate_split_column(
-        &self,
-        node: &FittedNode,
-        row_idx: usize,
-        split_col: &str,
-        col_map: &HashMap<&str, &dyn ColumnView>,
-    ) -> bool {
-        let rule = match node.cell.get_rule(split_col) {
-            Some(r) => r,
-            None => return true, // no rule ⇒ unconstrained
-        };
-        let col = match col_map.get(split_col) {
-            Some(c) => *c,
-            None => return true, // column absent ⇒ unconstrained
-        };
-        let value = col.get_dyn_value(row_idx);
-        rule.contains(value.as_ref())
     }
 
     /// Predict mean vectors for all rows.
@@ -537,18 +895,10 @@ impl Tree {
     // Apply (leaf assignment)
     // -----------------------------------------------------------------------
 
-    /// Apply the tree to a dataset, returning the leaf index for each row.
-    ///
-    /// Returns a `Vec<Vec<usize>>` of length `dataset.n_rows()`, where each
-    /// element is a vector of leaf indices the row was routed to.
-    /// These are node indices (not positions in the `leaves` array).
-    pub fn apply(&self, dataset: &dyn DatasetView) -> Vec<Vec<usize>> {
-        self.predict_leaves(dataset)
-    }
     /// Get target column metadata from the root cell.
     ///
     /// Returns a list of `(column_name, logical_dtype)` pairs for each
-    /// `target__`-prefixed rule in the root cell.
+    /// target-prefixed rule in the root cell.
     pub fn target_schema(&self) -> Vec<(String, LogicalDType)> {
         let root = self.root();
         let mut schema = Vec::new();
@@ -645,6 +995,7 @@ impl fmt::Display for Tree {
 mod tests {
     use super::*;
     use crate::cell::Cell;
+    use crate::conf::target_name;
     use crate::dataset_view::PolarsDatasetView;
     use crate::rule::{DynRule, DynValue};
     use crate::rules::ContinuousInterval;
@@ -837,7 +1188,7 @@ mod tests {
 
         let root = FittedNode {
             cell: Cell::new().with_rule("x", full_x()).with_rule(
-                "target_y",
+                target_name("y").as_str(),
                 Box::new(ContinuousInterval::new(
                     0.0,
                     10.0,
@@ -855,7 +1206,7 @@ mod tests {
             left_child: Some(1),
             right_child: Some(2),
             is_leaf: false,
-            split_col: Some("target_y".to_string()),
+            split_col: Some(target_name("y")),
             split_kind: Some(SplitKind::YSplit),
         };
 
@@ -863,7 +1214,7 @@ mod tests {
         let target_left = FittedNode {
             cell: Cell::new()
                 .with_rule("x", full_x())
-                .with_rule("target_y", y_low()),
+                .with_rule(target_name("y").as_str(), y_low()),
             w_xy: 50.0,
             w_x: 50.0,
             w_y: 100.0,
@@ -878,7 +1229,7 @@ mod tests {
         let target_right = FittedNode {
             cell: Cell::new()
                 .with_rule("x", full_x())
-                .with_rule("target_y", y_high()),
+                .with_rule(target_name("y").as_str(), y_high()),
             w_xy: 50.0,
             w_x: 50.0,
             w_y: 100.0,
@@ -895,7 +1246,7 @@ mod tests {
         let ll = FittedNode {
             cell: Cell::new()
                 .with_rule("x", x_left())
-                .with_rule("target_y", y_low()),
+                .with_rule(target_name("y").as_str(), y_low()),
             w_xy: 20.0,
             w_x: 25.0,
             w_y: 50.0,
@@ -910,7 +1261,7 @@ mod tests {
         let lr = FittedNode {
             cell: Cell::new()
                 .with_rule("x", x_right())
-                .with_rule("target_y", y_low()),
+                .with_rule(target_name("y").as_str(), y_low()),
             w_xy: 10.0,
             w_x: 25.0,
             w_y: 50.0,
@@ -925,7 +1276,7 @@ mod tests {
         let rl = FittedNode {
             cell: Cell::new()
                 .with_rule("x", x_left())
-                .with_rule("target_y", y_high()),
+                .with_rule(target_name("y").as_str(), y_high()),
             w_xy: 5.0,
             w_x: 25.0,
             w_y: 50.0,
@@ -940,7 +1291,7 @@ mod tests {
         let rr = FittedNode {
             cell: Cell::new()
                 .with_rule("x", x_right())
-                .with_rule("target_y", y_high()),
+                .with_rule(target_name("y").as_str(), y_high()),
             w_xy: 25.0,
             w_x: 25.0,
             w_y: 50.0,
@@ -1047,7 +1398,7 @@ mod tests {
         let root = FittedNode {
             cell: Cell::new()
                 .with_rule("x", full_x())
-                .with_rule("target_label", full_cat()),
+                .with_rule(target_name("label").as_str(), full_cat()),
             w_xy: 17.0,
             w_x: 20.0,
             w_y: 17.0,
@@ -1062,7 +1413,7 @@ mod tests {
         let left = FittedNode {
             cell: Cell::new()
                 .with_rule("x", x_left())
-                .with_rule("target_label", cat_a()),
+                .with_rule(target_name("label").as_str(), cat_a()),
             w_xy: 9.0,
             w_x: 10.0,
             w_y: 9.0,
@@ -1077,7 +1428,7 @@ mod tests {
         let right = FittedNode {
             cell: Cell::new()
                 .with_rule("x", x_right())
-                .with_rule("target_label", cat_b()),
+                .with_rule(target_name("label").as_str(), cat_b()),
             w_xy: 8.0,
             w_x: 10.0,
             w_y: 8.0,
@@ -1117,11 +1468,11 @@ mod tests {
         assert_eq!(mean_vecs.len(), 2, "one vector per row");
 
         let probs_row0 = mean_vecs[0]
-            .get("target_label")
-            .expect("target_label must be present");
+            .get(target_name("label").as_str())
+            .expect("target label must be present");
         let probs_row1 = mean_vecs[1]
-            .get("target_label")
-            .expect("target_label must be present");
+            .get(target_name("label").as_str())
+            .expect("target label must be present");
 
         // Row 0 (x=2): cat_A → index 0 should be 1.0, rest 0.0
         assert_eq!(probs_row0.len(), 3, "domain has 3 categories");
@@ -1162,8 +1513,8 @@ mod tests {
         let df = tree.predict_mean(&dataset);
 
         let col = df
-            .column("target_label")
-            .expect("predict_mean must produce a 'target_label' column");
+            .column(target_name("label").as_str())
+            .expect("predict_mean must produce a label column");
         let utf8 = col.str().expect("categorical column must be Utf8/String");
 
         assert_eq!(
@@ -1219,7 +1570,10 @@ mod tests {
                         false,
                     )) as Box<dyn DynRule>,
                 )
-                .with_rule("target_label", Box::new(two_cat) as Box<dyn DynRule>),
+                .with_rule(
+                    target_name("label").as_str(),
+                    Box::new(two_cat) as Box<dyn DynRule>,
+                ),
             w_xy: 10.0,
             w_x: 10.0,
             w_y: 10.0,
@@ -1247,8 +1601,8 @@ mod tests {
 
         let mean_vecs = tree.predict_mean_vectors(&dataset);
         let probs = mean_vecs[0]
-            .get("target_label")
-            .expect("target_label must be present");
+            .get(target_name("label").as_str())
+            .expect("target label must be present");
 
         // Both cat_A (0) and cat_B (1) are in the leaf; cat_C (2) is not.
         // With indicator/volume normalization, each active category gets 1/2 = 0.5
@@ -1259,7 +1613,7 @@ mod tests {
 
         // `predict_mean` must resolve the tie to a real domain label.
         let df = tree.predict_mean(&dataset);
-        let col = df.column("target_label").unwrap();
+        let col = df.column(target_name("label").as_str()).unwrap();
         let label = col.str().unwrap().get(0).expect("must produce a label");
         assert!(
             label == "cat_A" || label == "cat_B",
@@ -1287,12 +1641,225 @@ mod tests {
 
         let m0 = dists[0].mean_vector();
         let m1 = dists[1].mean_vector();
-        let y0 = m0["target_y"][0];
-        let y1 = m1["target_y"][0];
+        let y0 = m0[target_name("y").as_str()][0];
+        let y1 = m1[target_name("y").as_str()][0];
         assert!(
             (y0 - y1).abs() > 1e-12,
             "means should differ between x=2 and x=8 ({y0} vs {y1})"
         );
+    }
+
+    #[test]
+    fn continuous_segments_match_generic_distributions() {
+        let tree = make_tree_with_target_split_then_feature_split();
+        let x = DataFrame::new(vec![Column::new(
+            PlSmallStr::from_static("x"),
+            vec![Some(2.0_f64), Some(8.0_f64)],
+        )])
+        .unwrap();
+        let dataset = PolarsDatasetView::new(&x);
+
+        let direct = tree
+            .predict_continuous_segments(&dataset, target_name("y").as_str())
+            .unwrap();
+        let generic: Vec<Vec<(f64, f64, f64)>> = tree
+            .predict_distributions(&dataset)
+            .into_iter()
+            .map(|distribution| distribution.pdf_segments())
+            .collect();
+
+        assert_eq!(direct, generic);
+    }
+
+    #[test]
+    fn smoothed_continuous_segments_return_raw_pseudocount_densities() {
+        let target_interval = |low, high| {
+            Box::new(ContinuousInterval::new(
+                low,
+                high,
+                true,
+                true,
+                Some((0.0, 1.0)),
+                false,
+            )) as Box<dyn DynRule>
+        };
+        let root = FittedNode {
+            cell: Cell::new().with_rule(target_name("y").as_str(), target_interval(0.0, 1.0)),
+            w_xy: 13.0,
+            w_x: 20.0,
+            w_y: 13.0,
+            depth: 0,
+            parent: None,
+            left_child: Some(1),
+            right_child: Some(2),
+            is_leaf: false,
+            split_col: Some(target_name("y")),
+            split_kind: Some(SplitKind::YSplit),
+        };
+        let left = FittedNode {
+            cell: Cell::new().with_rule(target_name("y").as_str(), target_interval(0.0, 0.25)),
+            w_xy: 1.0,
+            w_x: 20.0,
+            w_y: 1.0,
+            depth: 1,
+            parent: Some(0),
+            left_child: None,
+            right_child: None,
+            is_leaf: true,
+            split_col: None,
+            split_kind: None,
+        };
+        let right = FittedNode {
+            cell: Cell::new().with_rule(target_name("y").as_str(), target_interval(0.25, 1.0)),
+            w_xy: 12.0,
+            w_x: 20.0,
+            w_y: 12.0,
+            depth: 1,
+            parent: Some(0),
+            left_child: None,
+            right_child: None,
+            is_leaf: true,
+            split_col: None,
+            split_kind: None,
+        };
+        let tree = Tree {
+            nodes: vec![root, left, right],
+            leaves: vec![1, 2],
+            split_history: vec![],
+        };
+        let x = df!["x" => [0.0_f64]].unwrap();
+        let dataset = PolarsDatasetView::new(&x);
+
+        let smoothed = tree
+            .predict_continuous_segments_smoothed(&dataset, target_name("y").as_str(), 2.0)
+            .unwrap();
+        let segments = &smoothed[0];
+        let left_raw = (1.0 + 2.0) / (20.0 * 0.25 + 2.0);
+        let right_raw = (12.0 + 2.0) / (20.0 * 0.75 + 2.0);
+        assert!((segments[0].0 - left_raw).abs() < 1e-12);
+        assert!((segments[1].0 - right_raw).abs() < 1e-12);
+
+        let unsmoothed_raw = tree
+            .predict_continuous_segments_smoothed(&dataset, target_name("y").as_str(), 0.0)
+            .unwrap();
+        assert!((unsmoothed_raw[0][0].0 - 1.0 / (20.0 * 0.25)).abs() < 1e-12);
+        assert!((unsmoothed_raw[0][1].0 - 12.0 / (20.0 * 0.75)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn continuous_segments_match_generic_distributions_for_quantized_target() {
+        let quantized_rule = |low_idx, high_idx| {
+            Box::new(QuantizedContinuousInterval::new(
+                low_idx,
+                high_idx,
+                0.5,
+                Some((-1, 2)),
+                false,
+            )) as Box<dyn DynRule>
+        };
+        let root = FittedNode {
+            cell: Cell::new().with_rule(target_name("y").as_str(), quantized_rule(-1, 2)),
+            w_xy: 20.0,
+            w_x: 20.0,
+            w_y: 20.0,
+            depth: 0,
+            parent: None,
+            left_child: Some(1),
+            right_child: Some(2),
+            is_leaf: false,
+            split_col: Some(target_name("y")),
+            split_kind: Some(SplitKind::YSplit),
+        };
+        let left = FittedNode {
+            cell: Cell::new().with_rule(target_name("y").as_str(), quantized_rule(-1, 0)),
+            w_xy: 8.0,
+            w_x: 20.0,
+            w_y: 8.0,
+            depth: 1,
+            parent: Some(0),
+            left_child: None,
+            right_child: None,
+            is_leaf: true,
+            split_col: None,
+            split_kind: None,
+        };
+        let right = FittedNode {
+            cell: Cell::new().with_rule(target_name("y").as_str(), quantized_rule(1, 2)),
+            w_xy: 12.0,
+            w_x: 20.0,
+            w_y: 12.0,
+            depth: 1,
+            parent: Some(0),
+            left_child: None,
+            right_child: None,
+            is_leaf: true,
+            split_col: None,
+            split_kind: None,
+        };
+        let tree = Tree {
+            nodes: vec![root, left, right],
+            leaves: vec![1, 2],
+            split_history: vec![],
+        };
+        let x = df!["x" => [0.0_f64, 1.0]].unwrap();
+        let dataset = PolarsDatasetView::new(&x);
+
+        let direct = tree
+            .predict_continuous_segments(&dataset, target_name("y").as_str())
+            .unwrap();
+        let generic: Vec<_> = tree
+            .predict_distributions(&dataset)
+            .into_iter()
+            .map(|distribution| distribution.quantized_pdf_segments().unwrap())
+            .collect();
+        assert_eq!(direct, generic);
+
+    }
+
+    #[test]
+    fn continuous_segments_preserve_zero_mass_uniform_fallback() {
+        let mut tree = make_tree_with_target_split_then_feature_split();
+        for &leaf_idx in &tree.leaves {
+            tree.nodes[leaf_idx].w_xy = 0.0;
+        }
+        let x = DataFrame::new(vec![Column::new(
+            PlSmallStr::from_static("x"),
+            vec![Some(2.0_f64), Some(8.0_f64)],
+        )])
+        .unwrap();
+        let dataset = PolarsDatasetView::new(&x);
+
+        let direct = tree
+            .predict_continuous_segments(&dataset, target_name("y").as_str())
+            .unwrap();
+        let generic: Vec<_> = tree
+            .predict_distributions(&dataset)
+            .into_iter()
+            .map(|distribution| distribution.pdf_segments())
+            .collect();
+
+        assert_eq!(direct, generic);
+    }
+
+    #[test]
+    fn continuous_segments_reject_missing_or_wrong_target_rule() {
+        let tree = make_tree_with_target_split_then_feature_split();
+        let x = df!["x" => [2.0_f64]].unwrap();
+        let dataset = PolarsDatasetView::new(&x);
+
+        let err = tree
+            .predict_continuous_segments(&dataset, target_name("missing").as_str())
+            .unwrap_err();
+
+        assert!(err.to_string().contains(target_name("missing").as_str()));
+
+        let categorical_tree = make_categorical_tree();
+        let err = categorical_tree
+            .predict_continuous_segments(&dataset, target_name("label").as_str())
+            .unwrap_err();
+
+        assert!(err.to_string().contains(target_name("label").as_str()));
+        assert!(err.to_string().contains("not continuous"));
     }
 
     // -----------------------------------------------------------------------
@@ -1331,7 +1898,7 @@ mod tests {
             cell: Cell::new()
                 .with_rule("x1", ci(0.0, 10.0, true, true))
                 .with_rule("x2", ci(0.0, 10.0, true, true))
-                .with_rule("target__y", ci(0.0, 10.0, true, true)),
+                .with_rule(target_name("y").as_str(), ci(0.0, 10.0, true, true)),
             w_xy: 100.0,
             w_x: 100.0,
             w_y: 100.0,
@@ -1348,7 +1915,7 @@ mod tests {
             cell: Cell::new()
                 .with_rule("x1", ci(0.0, 5.0, true, false))
                 .with_rule("x2", ci(0.0, 10.0, true, true))
-                .with_rule("target__y", ci(0.0, 10.0, true, true)),
+                .with_rule(target_name("y").as_str(), ci(0.0, 10.0, true, true)),
             w_xy: 50.0,
             w_x: 50.0,
             w_y: 100.0,
@@ -1360,12 +1927,12 @@ mod tests {
             split_col: Some("x2".to_string()),
             split_kind: Some(SplitKind::XSplit),
         };
-        // node2: x1 >= 5, split on target__y
+        // node2: x1 >= 5, split on target y
         let node2 = FittedNode {
             cell: Cell::new()
                 .with_rule("x1", ci(5.0, 10.0, true, true))
                 .with_rule("x2", ci(0.0, 10.0, true, true))
-                .with_rule("target__y", ci(0.0, 10.0, true, true)),
+                .with_rule(target_name("y").as_str(), ci(0.0, 10.0, true, true)),
             w_xy: 50.0,
             w_x: 50.0,
             w_y: 100.0,
@@ -1374,7 +1941,7 @@ mod tests {
             left_child: Some(5),
             right_child: Some(6),
             is_leaf: false,
-            split_col: Some("target__y".to_string()),
+            split_col: Some(target_name("y")),
             split_kind: Some(SplitKind::YSplit),
         };
         // leaf0: x1<5, x2<3
@@ -1382,7 +1949,7 @@ mod tests {
             cell: Cell::new()
                 .with_rule("x1", ci(0.0, 5.0, true, false))
                 .with_rule("x2", ci(0.0, 3.0, true, false))
-                .with_rule("target__y", ci(0.0, 10.0, true, true)),
+                .with_rule(target_name("y").as_str(), ci(0.0, 10.0, true, true)),
             w_xy: 20.0,
             w_x: 20.0,
             w_y: 100.0,
@@ -1399,7 +1966,7 @@ mod tests {
             cell: Cell::new()
                 .with_rule("x1", ci(0.0, 5.0, true, false))
                 .with_rule("x2", ci(3.0, 10.0, true, true))
-                .with_rule("target__y", ci(0.0, 10.0, true, true)),
+                .with_rule(target_name("y").as_str(), ci(0.0, 10.0, true, true)),
             w_xy: 30.0,
             w_x: 30.0,
             w_y: 100.0,
@@ -1416,7 +1983,7 @@ mod tests {
             cell: Cell::new()
                 .with_rule("x1", ci(5.0, 10.0, true, true))
                 .with_rule("x2", ci(0.0, 10.0, true, true))
-                .with_rule("target__y", ci(0.0, 5.0, true, false)),
+                .with_rule(target_name("y").as_str(), ci(0.0, 5.0, true, false)),
             w_xy: 25.0,
             w_x: 50.0,
             w_y: 50.0,
@@ -1433,7 +2000,7 @@ mod tests {
             cell: Cell::new()
                 .with_rule("x1", ci(5.0, 10.0, true, true))
                 .with_rule("x2", ci(0.0, 10.0, true, true))
-                .with_rule("target__y", ci(5.0, 10.0, true, true)),
+                .with_rule(target_name("y").as_str(), ci(5.0, 10.0, true, true)),
             w_xy: 25.0,
             w_x: 50.0,
             w_y: 50.0,
@@ -1468,6 +2035,146 @@ mod tests {
         let matched = tree.match_leaves_given_features(0, &cols);
         // Target split at node2 is unreachable (x1 < 5 goes left), so 1 leaf.
         assert_eq!(matched, vec![3]);
+    }
+
+    #[test]
+    fn row_visitor_preserves_reachable_leaf_order_without_a_batch_result() {
+        let tree = make_two_feature_tree();
+        let frame = DataFrame::new(vec![
+            Column::new(PlSmallStr::from_static("x1"), vec![2.0_f64, 7.0]),
+            Column::new(PlSmallStr::from_static("x2"), vec![1.0_f64, 5.0]),
+        ])
+        .unwrap();
+        let dataset = PolarsDatasetView::new(&frame);
+        let columns = dataset.feature_columns();
+        let expected = tree.predict_leaves_x(&dataset);
+        let routes = tree.split_routes(&columns);
+
+        for (row_idx, expected_row) in expected.iter().enumerate() {
+            let mut visited = Vec::new();
+            tree.visit_leaves_x_row(row_idx, &routes, |leaf_idx| visited.push(leaf_idx));
+            assert_eq!(&visited, expected_row);
+        }
+    }
+
+    #[test]
+    fn predict_leaves_x_call_counter_isolated_per_tree_instance() {
+        let first = make_two_feature_tree();
+        let second = first.clone();
+        let frame = DataFrame::new(vec![Column::new(
+            PlSmallStr::from_static("x1"),
+            vec![2.0_f64],
+        )])
+        .unwrap();
+        let dataset = PolarsDatasetView::new(&frame);
+
+        let recorder = Tree::record_predict_leaves_x_calls(&dataset);
+        first.predict_leaves_x(&dataset);
+
+        assert_eq!(recorder.count(), 1);
+        second.predict_leaves_x(&dataset);
+        assert_eq!(recorder.count(), 2);
+    }
+
+    #[test]
+    fn predict_leaves_x_recorder_isolated_between_datasets_and_scopes() {
+        let tree = make_two_feature_tree();
+        let frame_a = DataFrame::new(vec![Column::new(
+            PlSmallStr::from_static("x1"),
+            vec![2.0_f64],
+        )])
+        .unwrap();
+        let frame_b = frame_a.clone();
+        let dataset_a = PolarsDatasetView::new(&frame_a);
+        let dataset_b = PolarsDatasetView::new(&frame_b);
+
+        let recorder_a = Tree::record_predict_leaves_x_calls(&dataset_a);
+        let recorder_b = Tree::record_predict_leaves_x_calls(&dataset_b);
+        tree.predict_leaves_x(&dataset_a);
+        assert_eq!(recorder_a.count(), 1);
+        assert_eq!(recorder_b.count(), 0);
+        drop(recorder_a);
+        drop(recorder_b);
+
+        let recorder_a = Tree::record_predict_leaves_x_calls(&dataset_a);
+        assert_eq!(recorder_a.count(), 0);
+    }
+
+    #[test]
+    fn predict_leaves_x_recorder_aggregates_parallel_tree_calls() {
+        let trees: Vec<_> = (0..4).map(|_| make_two_feature_tree()).collect();
+        let frame = DataFrame::new(vec![Column::new(
+            PlSmallStr::from_static("x1"),
+            vec![2.0_f64],
+        )])
+        .unwrap();
+        let dataset = PolarsDatasetView::new(&frame);
+        let recorder = Tree::record_predict_leaves_x_calls(&dataset);
+
+        trees.par_iter().for_each(|tree| {
+            tree.predict_leaves_x(&dataset);
+        });
+
+        assert_eq!(recorder.count(), trees.len());
+    }
+
+    #[test]
+    fn duplicate_predict_leaves_x_recorder_preserves_state_and_allows_new_scope() {
+        let tree = make_two_feature_tree();
+        let frame = DataFrame::new(vec![Column::new(
+            PlSmallStr::from_static("x1"),
+            vec![2.0_f64],
+        )])
+        .unwrap();
+        let dataset = PolarsDatasetView::new(&frame);
+        let recorder = Tree::record_predict_leaves_x_calls(&dataset);
+        tree.predict_leaves_x(&dataset);
+
+        let duplicate = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Tree::record_predict_leaves_x_calls(&dataset)
+        }));
+        assert!(duplicate.is_err());
+        assert_eq!(recorder.count(), 1);
+        drop(recorder);
+
+        let fresh = Tree::record_predict_leaves_x_calls(&dataset);
+        assert_eq!(fresh.count(), 0);
+    }
+
+    #[test]
+    fn zero_row_predict_leaves_x_call_is_recorded() {
+        let tree = make_two_feature_tree();
+        let frame = DataFrame::new(vec![Column::new(
+            PlSmallStr::from_static("x1"),
+            Vec::<f64>::new(),
+        )])
+        .unwrap();
+        let dataset = PolarsDatasetView::new(&frame);
+        let recorder = Tree::record_predict_leaves_x_calls(&dataset);
+        assert!(tree.predict_leaves_x(&dataset).is_empty());
+        assert_eq!(recorder.count(), 1);
+    }
+
+    #[test]
+    fn unscoped_predict_leaves_x_does_not_create_recorder_state() {
+        let tree = make_two_feature_tree();
+        let frame = DataFrame::new(vec![Column::new(
+            PlSmallStr::from_static("x1"),
+            vec![2.0_f64],
+        )])
+        .unwrap();
+        let dataset = PolarsDatasetView::new(&frame);
+        let key = dataset_key(&dataset);
+
+        tree.predict_leaves_x(&dataset);
+        let calls = predict_leaves_x_calls()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(!calls.contains_key(&key));
+        drop(calls);
+
+        let recorder = Tree::record_predict_leaves_x_calls(&dataset);
+        assert_eq!(recorder.count(), 0);
     }
 
     #[test]
@@ -1526,7 +2233,7 @@ mod tests {
 
         // Only x2=1 provided, no x1 → root split on x1 absent → both children.
         // node1 split on x2: present, x2=1 < 3 → left → leaf0 (3)
-        // node2 split on target__y: absent → both → leaf2 (5) + leaf3 (6)
+        // node2 split on target y: absent → both → leaf2 (5) + leaf3 (6)
         let df = DataFrame::new(vec![Column::new(
             PlSmallStr::from_static("x2"),
             vec![1.0_f64],
@@ -1538,4 +2245,5 @@ mod tests {
         matched.sort();
         assert_eq!(matched, vec![3, 5, 6]);
     }
+
 }

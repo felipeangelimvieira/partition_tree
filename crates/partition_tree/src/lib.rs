@@ -58,14 +58,21 @@
 
 // ── Core modules ────────────────────────────────────────────────────────────
 
+pub mod artifact;
+pub mod learning_rate;
 pub mod cell;
 pub mod column_split;
 pub mod conf;
 pub mod dataset_view;
 pub mod dtype_plugin;
 pub mod estimators;
+pub mod flow;
+pub mod interaction;
 pub mod loss;
+pub mod mutual_information;
 pub mod node;
+pub mod outcome_base;
+pub mod parallelism;
 pub mod predict;
 pub mod rule;
 pub mod rules;
@@ -74,19 +81,30 @@ pub mod split_result;
 pub mod split_searcher;
 pub mod tree;
 pub mod tree_builder;
+pub mod validation;
+pub mod x_split;
 
 // ── Re-exports for convenience ──────────────────────────────────────────────
 
 /// Loss function trait and built-in implementations.
 pub use loss::{
-    BalancedLogLoss, CellStats, ConditionalLogLoss, LossFunc, MeanIntegratedSquaredError,
+    BalancedLogLoss, CellStats, ConditionalLogLoss, DensityRatioSquaredError, InverseWeightSquaredError, LossFunc,
+    MeanIntegratedSquaredError, SplitObjective,
 };
+
+pub use mutual_information::{
+    BuiltMutualInformationTree, CoordinateOrder, MutualInformationBuilderConfig,
+    MutualInformationTreeBuilder, ReferencePartitionSummary,
+};
+
+pub use x_split::{DEFAULT_X_HISTOGRAM_MAX_BINS, XHistogramConfig, XSplitBackend};
 
 /// Multi-dimensional partition constraint.
 pub use cell::Cell;
 
 /// Rule types and dtype-erased rule trait.
 pub use rule::{DynRule, DynValue};
+pub use rules::ContinuousInterval;
 
 /// Split result types, restrictions, and priority-queue entry.
 pub use split_result::{
@@ -96,8 +114,8 @@ pub use split_result::{
 
 /// Dataset abstraction and Polars-backed implementation.
 pub use dataset_view::{
-    ColumnView, DatasetView, LogicalDType, LogicalDTypeKind, PolarsColumnView,
-    PolarsDatasetView, QuantizedContinuousSpec,
+    ColumnView, DatasetView, LogicalDType, LogicalDTypeKind, PolarsColumnView, PolarsDatasetView,
+    QuantizedContinuousSpec,
 };
 
 /// Construction-time tree node.
@@ -125,10 +143,26 @@ pub use tree_builder::{TreeBuilder, TreeBuilderConfig};
 pub use tree::{FittedNode, LeafInfo, SplitRecord, Tree};
 
 /// Prediction types: conditioned cells, piecewise distributions, and mean vectors.
-pub use predict::{ConditionedCell, MeanVector, PiecewiseConstantDistribution};
+pub use predict::ConditionalDistributions;
+pub use predict::{
+    ConditionedCell, DensityRatioCell, MeanVector, PiecewiseConstantDistribution,
+    PiecewiseDensityRatioDistribution, TargetReferenceSummary,
+};
 
 /// Estimator wrapper (implements `estimators::api::Estimator`).
-pub use estimators::PartitionTree;
+pub use estimators::{
+    PartitionTree, PartitionTreeFittedState, PartitionTreeParams, ResearchDiagnosticsError,
+};
+
+/// Mutual-information tree and forest estimators (implement `estimators::api::Estimator`).
+pub use estimators::{
+    BalancingPartitionForest, BalancingPartitionTree,
+};
 
 /// Forest estimator (implements `estimators::api::Estimator`).
-pub use estimators::PartitionForest;
+pub use estimators::{PartitionForest, PartitionForestFittedState, PartitionForestParams};
+
+/// Stacked-flow estimator and its base-CDF configuration.
+/// Members retain fitting order: an exhaustive anchor followed by random-pair
+/// members. Fitted diagnostics use the same member-major order.
+pub use flow::{BaseCdf, BaseCdfKind, FlowPartitionTree};
