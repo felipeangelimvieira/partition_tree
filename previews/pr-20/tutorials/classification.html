@@ -262,7 +262,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="read-the-prediction-for-one-row" class="level2">
 <h2 class="anchored" data-anchor-id="read-the-prediction-for-one-row">Read the prediction for one specimen</h2>
 <p>A classifier can return a label or the probabilities behind it. Start with three specimens from scikit-learn’s breast cancer dataset. Their row IDs let us look up the recorded labels after predicting.</p>
-<div id="161794c4" class="cell" data-execution_count="1">
+<div id="cf71a91d" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">matplotlib.pyplot</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">plt</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">numpy</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">np</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
@@ -285,7 +285,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">X_test</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">,</span> <span class="pt-n">y_test</span> <span class="pt-o">=</span> <span class="pt-nf">split</span><span class="pt-p">(</span><span class="pt-nf">load_breast_cancer</span><span class="pt-p">(</span><span class="pt-n">as_frame</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">))</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="0673b961" class="cell" data-execution_count="2">
+<div id="fd9c3912" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">specimens</span> <span class="pt-o">=</span> <span class="pt-n">X_test</span><span class="pt-o">.</span><span class="pt-n">loc</span><span class="pt-p">[[</span><span class="pt-mi">519</span><span class="pt-p">,</span> <span class="pt-mi">408</span><span class="pt-p">,</span> <span class="pt-mi">385</span><span class="pt-p">]]</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">tree</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PartitionTreeClassifier</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-n">seed</span><span class="pt-p">)</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">tree</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span>
@@ -336,7 +336,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 </div>
-<div id="22bfa53d" class="cell" data-execution_count="3">
+<div id="076dd647" class="cell" data-execution_count="3">
 <details class="code-fold">
 <summary>Plot the ordinary tree’s probabilities for the held-out specimens</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">fig</span><span class="pt-p">,</span> <span class="pt-n">axes</span> <span class="pt-o">=</span> <span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-nf">subplots</span><span class="pt-p">(</span><span class="pt-mi">1</span><span class="pt-p">,</span> <span class="pt-mi">3</span><span class="pt-p">,</span> <span class="pt-n">sharey</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span> <span class="pt-n">figsize</span><span class="pt-o">=</span><span class="pt-p">(</span><span class="pt-mi">8</span><span class="pt-p">,</span> <span class="pt-mf">2.8</span><span class="pt-p">),</span> <span class="pt-n">layout</span><span class="pt-o">=</span><span class="pt-s2">"constrained"</span><span class="pt-p">)</span></span>
@@ -363,10 +363,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="compare-classifiers-on-one-split" class="level2">
 <h2 class="anchored" data-anchor-id="compare-classifiers-on-one-split">Follow each specimen across the classifiers</h2>
 <p>Each panel holds the specimen fixed. Read down a column to see how much probability different models assign to the same class. An outline marks the class returned by <code>predict</code>. The title gives the observed label.</p>
-<div id="48811308" class="cell" data-execution_count="4">
+<div id="7aa4ad78" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forest</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PartitionForestClassifier</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-n">seed</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="45894e81" class="cell" data-execution_count="5">
+<div id="970f564f" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>Draw the predicted probabilities for each specimen</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-k">def</span><span class="pt-w"> </span><span class="pt-nf">plot_specimens</span><span class="pt-p">(</span><span class="pt-n">fitted</span><span class="pt-p">,</span> <span class="pt-n">rows</span><span class="pt-p">,</span> <span class="pt-n">observed</span><span class="pt-p">):</span></span>
@@ -432,7 +432,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="where-do-the-binary-predictions-disagree-with-the-observed-labels" class="level2">
 <h2 class="anchored" data-anchor-id="where-do-the-binary-predictions-disagree-with-the-observed-labels">Where do the binary predictions disagree with the observed labels?</h2>
 <p>Predict all 143 held-out specimens. Rows in a confusion matrix are observed classes, columns are predicted classes, and each number counts specimens. For example, the <strong>malignant row, benign column</strong> counts malignant specimens predicted benign.</p>
-<div id="806b596c" class="cell" data-execution_count="6">
+<div id="b897e1f4" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">predicted</span> <span class="pt-o">=</span> <span class="pt-p">{</span><span class="pt-n">name</span><span class="pt-p">:</span> <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">)</span> <span class="pt-k">for</span> <span class="pt-n">name</span><span class="pt-p">,</span> <span class="pt-n">model</span> <span class="pt-ow">in</span> <span class="pt-n">binary</span><span class="pt-o">.</span><span class="pt-nf">items</span><span class="pt-p">()}</span></span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">classes</span> <span class="pt-o">=</span> <span class="pt-n">tree</span><span class="pt-o">.</span><span class="pt-n">classes_</span></span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">matrices</span> <span class="pt-o">=</span> <span class="pt-p">{</span></span>
@@ -447,7 +447,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <pre><code>Partition tree: 7 malignant specimens predicted benign.</code></pre>
 </div>
 </div>
-<div id="772844a3" class="cell" data-execution_count="7">
+<div id="df57679d" class="cell" data-execution_count="7">
 <details class="code-fold">
 <summary>Draw the held-out confusion matrices</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-k">def</span><span class="pt-w"> </span><span class="pt-nf">plot_confusions</span><span class="pt-p">(</span><span class="pt-n">matrices</span><span class="pt-p">,</span> <span class="pt-n">classes</span><span class="pt-p">,</span> <span class="pt-n">observed</span><span class="pt-p">):</span></span>
@@ -498,7 +498,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="validate-probabilities-and-tune-on-training-data" class="level2">
 <h2 class="anchored" data-anchor-id="validate-probabilities-and-tune-on-training-data">Validate probabilities and tune on training data</h2>
 <p>A confusion matrix evaluates decisions. Log loss also penalizes confident wrong probabilities; lower is better. Compare the two fitted models with a baseline that predicts the training class frequencies for every specimen. All three use the same held-out specimens.</p>
-<div id="ba36b9b1" class="cell" data-execution_count="8">
+<div id="6b7b1fde" class="cell" data-execution_count="8">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">sklearn.dummy</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">DummyClassifier</span></span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">sklearn.metrics</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">log_loss</span></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -543,12 +543,12 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="use-the-multiclass-estimators" class="level2">
 <h2 class="anchored" data-anchor-id="use-the-multiclass-estimators">Read a three-class prediction</h2>
 <p>An Iris flower can be setosa, versicolor, or virginica. Fit the tree and forest on the same training flowers.</p>
-<div id="f9da1a5e" class="cell" data-execution_count="9">
+<div id="81c88182" class="cell" data-execution_count="9">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">X_test</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">,</span> <span class="pt-n">y_test</span> <span class="pt-o">=</span> <span class="pt-nf">split</span><span class="pt-p">(</span><span class="pt-nf">load_iris</span><span class="pt-p">(</span><span class="pt-n">as_frame</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">))</span></span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">tree</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PartitionTreeClassifier</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-n">seed</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span>
 <span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forest</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PartitionForestClassifier</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-n">seed</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="f4066d17" class="cell" data-execution_count="10">
+<div id="db85212e" class="cell" data-execution_count="10">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">flowers</span> <span class="pt-o">=</span> <span class="pt-p">{</span><span class="pt-s2">"Partition tree"</span><span class="pt-p">:</span> <span class="pt-n">tree</span><span class="pt-p">,</span> <span class="pt-s2">"Partition forest"</span><span class="pt-p">:</span> <span class="pt-n">forest</span><span class="pt-p">}</span></span>
 <span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">plot_specimens</span><span class="pt-p">(</span><span class="pt-n">flowers</span><span class="pt-p">,</span> <span class="pt-n">X_test</span><span class="pt-o">.</span><span class="pt-n">loc</span><span class="pt-p">[[</span><span class="pt-mi">42</span><span class="pt-p">,</span> <span class="pt-mi">77</span><span class="pt-p">,</span> <span class="pt-mi">138</span><span class="pt-p">]],</span> <span class="pt-n">y_test</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
@@ -564,7 +564,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="which-species-are-confused-across-all-held-out-flowers" class="level2">
 <h2 class="anchored" data-anchor-id="which-species-are-confused-across-all-held-out-flowers">Which species are confused across all held-out flowers?</h2>
 <p>Each panel uses the same 38 test flowers. Follow the <strong>virginica row</strong> to see how often a classifier calls a virginica versicolor. The cell on the other side of the diagonal counts errors in the opposite direction.</p>
-<div id="8c8d69ea" class="cell" data-execution_count="11">
+<div id="91841add" class="cell" data-execution_count="11">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">classes</span> <span class="pt-o">=</span> <span class="pt-n">tree</span><span class="pt-o">.</span><span class="pt-n">classes_</span></span>
 <span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">matrices</span> <span class="pt-o">=</span> <span class="pt-p">{</span></span>
 <span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">name</span><span class="pt-p">:</span> <span class="pt-nf">confusion_matrix</span><span class="pt-p">(</span><span class="pt-n">y_test</span><span class="pt-p">,</span> <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">),</span> <span class="pt-n">labels</span><span class="pt-o">=</span><span class="pt-n">classes</span><span class="pt-p">)</span></span>
