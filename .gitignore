@@ -1,7 +1,11 @@
 # Byte-compiled / optimized / DLL files
+.worktrees/
+/brainstorm/
 __pycache__/
 *.py[cod]
 *$py.class
+analysis/
+**/catboost_info/*
 
 *.DS_Store
 *.prof
@@ -184,3 +188,5 @@ cython_debug/
 *.exe
 # Uncomment if you want to ignore Cargo.lock (for libraries)
 Cargo.lock
+.superpowers/
+/docs/superpowers/

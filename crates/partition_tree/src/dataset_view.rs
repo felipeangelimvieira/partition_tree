@@ -71,17 +71,125 @@ impl QuantizedContinuousSpec {
         self.resolution
     }
 
+    /// Find a width with at least 95% of observations in bins containing two or more.
+    /// An optional measurement lattice anchors the search to whole multiples of its width.
+    pub fn infer(values: &[f64], lattice: Option<Self>) -> Option<Self> {
+        if values.len() < 2 || values.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+
+        let mut unique = values.to_vec();
+        unique.sort_unstable_by(f64::total_cmp);
+        unique.dedup();
+        if unique.len() < 2 {
+            return None;
+        }
+        let lattice_width = lattice.map(Self::resolution);
+        let initial = lattice_width.unwrap_or_else(|| {
+            unique
+                .windows(2)
+                .map(|pair| pair[1] - pair[0])
+                .fold(f64::INFINITY, f64::min)
+        });
+        let max_abs = unique[0].abs().max(unique.last()?.abs());
+        let index_floor = (max_abs / i64::MAX as f64).next_up();
+        let mut upper = initial.max(index_floor);
+        if let Some(step) = lattice_width {
+            upper = (upper / step).ceil() * step;
+        }
+
+        let required = values.len() - values.len() / 20;
+        let mut counts = HashMap::new();
+        let mut passes = |width| {
+            counts.clear();
+            let spec = Self::new(width).ok()?;
+            let mut populated = 0;
+            for &value in values {
+                let index = spec.quantize_value(value).ok()?;
+                if !(index as f64 * width).is_finite() {
+                    return None;
+                }
+                let count = counts.entry(index).or_insert(0);
+                *count += 1;
+                populated += match *count {
+                    1 => 0,
+                    2 => 2,
+                    _ => 1,
+                };
+            }
+            (populated >= required).then_some(spec)
+        };
+
+        if !upper.is_finite() {
+            return None;
+        }
+        if let Some(spec) = passes(upper) {
+            return Some(spec);
+        }
+        let (mut lower, mut selected) = loop {
+            let next = (upper * 2.0).min(f64::MAX);
+            let next = match lattice_width {
+                Some(step) if next == f64::MAX => (next / step).floor() * step,
+                _ => next,
+            };
+            if !next.is_finite() || next <= upper {
+                return None;
+            }
+            if let Some(spec) = passes(next) {
+                break (upper, spec);
+            }
+            upper = next;
+        };
+
+        // Occupancy can be nonmonotone on a zero-anchored grid. Always retain a
+        // passing width while searching this bracket.
+        for _ in 0..24 {
+            let midpoint = lower + (selected.resolution() - lower) / 2.0;
+            let midpoint = match lattice_width {
+                Some(step) if (midpoint / step).is_finite() => (midpoint / step).floor() * step,
+                _ => midpoint,
+            };
+            if midpoint <= lower || midpoint >= selected.resolution() {
+                break;
+            }
+            if let Some(spec) = passes(midpoint) {
+                selected = spec;
+            } else {
+                lower = midpoint;
+            }
+        }
+        Some(selected)
+    }
+
     pub fn quantize_value(self, value: f64) -> Result<i64, String> {
         if !value.is_finite() {
             return Err(format!("value {value} is not finite"));
         }
 
         let scaled = value / self.resolution;
-        let shifted = scaled + 0.5;
-        let tolerance = f64::EPSILON * shifted.abs().max(1.0) * 16.0;
-        let bucket = (shifted + tolerance).floor();
+        if !scaled.is_finite() {
+            return Err(format!("value {value} is outside the quantized i64 range"));
+        }
+        let lower = scaled.floor();
+        let fraction = scaled - lower;
+        let value_ulp = if value == 0.0 {
+            f64::from_bits(1)
+        } else {
+            let magnitude = value.abs();
+            f64::from_bits(magnitude.to_bits() + 1) - magnitude
+        };
+        // Repair only a one-ULP division artefact immediately below a half-bin
+        // boundary.  The fractional-bin cap is essential when the physical
+        // value is so large that its ULP is comparable with the resolution:
+        // genuine within-bin offsets must not be promoted to the next atom.
+        let boundary_tolerance = (value_ulp / self.resolution).min(0.125);
+        let bucket = if fraction >= 0.5 || 0.5 - fraction < boundary_tolerance {
+            lower + 1.0
+        } else {
+            lower
+        };
 
-        if bucket < i64::MIN as f64 || bucket > i64::MAX as f64 {
+        if bucket < i64::MIN as f64 || bucket >= i64::MAX as f64 {
             return Err(format!("value {value} is outside the quantized i64 range"));
         }
 
@@ -141,7 +249,7 @@ impl LogicalDType {
 ///
 /// The default [`is_target`](ColumnView::is_target) implementation checks
 /// whether the column name starts with the configured `TARGET_PREFIX`
-/// (typically `"target__"`).
+/// constant.
 pub trait ColumnView: Send + Sync {
     /// Column name.
     fn name(&self) -> &str;
@@ -164,7 +272,7 @@ pub trait ColumnView: Send + Sync {
     /// Whether the value at `idx` is null.
     fn is_null(&self, idx: usize) -> bool;
 
-    /// Whether this is a target column (name starts with `target__`).
+    /// Whether this is a target column (name starts with `TARGET_PREFIX`).
     fn is_target(&self) -> bool {
         self.name().starts_with(TARGET_PREFIX)
     }
@@ -228,10 +336,10 @@ pub trait DatasetView: Send + Sync {
     /// All columns.
     fn columns(&self) -> Vec<&dyn ColumnView>;
 
-    /// Feature columns only (not prefixed with `target__`).
+    /// Feature columns only (not prefixed with `TARGET_PREFIX`).
     fn feature_columns(&self) -> Vec<&dyn ColumnView>;
 
-    /// Target columns only (prefixed with `target__`).
+    /// Target columns only (prefixed with `TARGET_PREFIX`).
     fn target_columns(&self) -> Vec<&dyn ColumnView>;
 
     /// All column names.
@@ -387,7 +495,7 @@ impl ColumnStorage {
         let len = series.len();
 
         match series.dtype() {
-            DataType::Enum(_, _) | DataType::Categorical(_, _) => {
+            DataType::String | DataType::Enum(_, _) | DataType::Categorical(_, _) => {
                 let str_series = series
                     .cast(&DataType::String)
                     .map_err(|e| format!("failed to cast categorical column to String: {e}"))?;
@@ -694,6 +802,22 @@ impl PolarsDatasetView {
         Self::try_build_inner(df, None, None, None, None, Some(dtype_overrides))
     }
 
+    /// Build with one shared sample-weight vector and logical dtype overrides.
+    pub fn try_with_weights_and_dtype_overrides(
+        df: &DataFrame,
+        sample_weights: Vec<f64>,
+        dtype_overrides: &HashMap<String, LogicalDType>,
+    ) -> Result<Self, String> {
+        Self::try_build_inner(
+            df,
+            Some(sample_weights.clone()),
+            Some(sample_weights.clone()),
+            Some(sample_weights),
+            None,
+            Some(dtype_overrides),
+        )
+    }
+
     /// Build from a Polars `DataFrame` using pre-existing category labels and
     /// per-column logical dtype overrides.
     pub fn try_with_category_labels_and_dtype_overrides(
@@ -737,7 +861,7 @@ impl PolarsDatasetView {
             .unwrap_or_else(|e| panic!("PolarsDatasetView: {e}"))
     }
 
-    fn try_build_inner(
+    pub(crate) fn try_build_inner(
         df: &DataFrame,
         weights_xy: Option<Vec<f64>>,
         weights_x: Option<Vec<f64>>,
@@ -762,26 +886,46 @@ impl PolarsDatasetView {
 
         let n_rows = df.height();
 
+        for (name, weights) in [
+            ("XY", weights_xy.as_deref()),
+            ("X", weights_x.as_deref()),
+            ("Y", weights_y.as_deref()),
+        ] {
+            if let Some(weights) = weights {
+                if weights.len() != n_rows {
+                    return Err(format!(
+                        "{name} weights have length {}, expected {n_rows}",
+                        weights.len()
+                    ));
+                }
+                if weights
+                    .iter()
+                    .any(|weight| !weight.is_finite() || *weight < 0.0)
+                {
+                    return Err(format!(
+                        "{name} weights must contain only finite non-negative values"
+                    ));
+                }
+            }
+        }
+
         let columns: Vec<PolarsColumnView> = df
             .get_columns()
             .iter()
             .map(|c| {
-                let series = match c.as_series() {
-                    Some(s) => s.clone(),
-                    None => Series::new_null(c.name().clone(), c.len()),
-                };
+                let series = c.as_materialized_series();
                 let col_name = c.name().to_string();
                 let labels = cat_labels.and_then(|map| map.get(&col_name).map(Vec::as_slice));
 
                 match dtype_overrides.and_then(|map| map.get(&col_name)).copied() {
                     Some(dtype) => PolarsColumnView::try_from_series_with_dtype_and_labels(
-                        &series, dtype, labels,
+                        series, dtype, labels,
                     ),
                     None => match labels {
                         Some(existing) => {
-                            Ok(PolarsColumnView::from_series_with_labels(&series, existing))
+                            Ok(PolarsColumnView::from_series_with_labels(series, existing))
                         }
-                        None => Ok(PolarsColumnView::from_series(&series)),
+                        None => Ok(PolarsColumnView::from_series(series)),
                     },
                 }
             })
@@ -931,11 +1075,16 @@ impl DatasetView for PolarsDatasetView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conf::target_name;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
 
     fn make_df() -> DataFrame {
         DataFrame::new(vec![
             Column::new("x1".into(), &[1.0_f64, 3.0, 2.0, 5.0, 4.0]),
-            Column::new("target__y1".into(), &[10.0_f64, 30.0, 20.0, 50.0, 40.0]),
+            Column::new(
+                target_name("y1").as_str().into(),
+                &[10.0_f64, 30.0, 20.0, 50.0, 40.0],
+            ),
         ])
         .unwrap()
     }
@@ -952,6 +1101,179 @@ mod tests {
         assert_eq!(col.get_f64(0), Some(1.0));
         assert_eq!(col.get_f64(3), Some(5.0));
         assert!(!col.is_target());
+    }
+
+    #[test]
+    fn scalar_columns_preserve_supported_values_and_logical_dtypes() {
+        let category = make_cat_series("category", &["banana"], &["apple", "banana", "cherry"]);
+        let null = Series::full_null("null_value".into(), 1, &DataType::Null);
+        let frame = DataFrame::new(vec![
+            scalar_from_series(Series::new("f64_value".into(), [1.25_f64])),
+            scalar_from_series(Series::new("f32_value".into(), [2.5_f32])),
+            scalar_from_series(Series::new("i32_value".into(), [7_i32])),
+            scalar_from_series(Series::new("i64_value".into(), [11_i64])),
+            scalar_from_series(category),
+            scalar_from_series(null),
+        ])
+        .unwrap();
+
+        assert!(
+            frame
+                .get_columns()
+                .iter()
+                .all(|c| c.as_scalar_column().is_some())
+        );
+
+        let view = PolarsDatasetView::new(&frame);
+        assert_eq!(view.n_rows(), 1);
+
+        let f64_col = view.column("f64_value").unwrap();
+        assert_eq!(f64_col.logical_dtype(), LogicalDType::Continuous);
+        assert_eq!(f64_col.get_f64(0), Some(1.25));
+
+        let f32_col = view.column("f32_value").unwrap();
+        assert_eq!(f32_col.logical_dtype(), LogicalDType::Continuous);
+        assert_eq!(f32_col.get_f64(0), Some(2.5));
+
+        let i32_col = view.column("i32_value").unwrap();
+        assert_eq!(i32_col.logical_dtype(), LogicalDType::Integer);
+        assert_eq!(i32_col.get_i64(0), Some(7));
+
+        let i64_col = view.column("i64_value").unwrap();
+        assert_eq!(i64_col.logical_dtype(), LogicalDType::Integer);
+        assert_eq!(i64_col.get_i64(0), Some(11));
+
+        let category_col = view.column("category").unwrap();
+        assert_eq!(category_col.logical_dtype(), LogicalDType::Categorical);
+        assert_eq!(category_col.get_cat(0), Some(0));
+        assert_eq!(category_col.cat_labels(), Some(&["banana".to_string()][..]));
+
+        let null_col = view.column("null_value").unwrap();
+        assert_eq!(null_col.logical_dtype(), LogicalDType::Continuous);
+        assert!(null_col.is_null(0));
+
+        for name in view.column_names() {
+            assert_eq!(view.column(name).unwrap().len(), 1);
+            assert_eq!(view.sorted_indices(name), &[0]);
+        }
+    }
+
+    #[test]
+    fn explicit_scalar_columns_preserve_lengths_values_and_typed_nulls() {
+        for len in [0_usize, 1, 3] {
+            let frame = DataFrame::new(vec![
+                Column::new_scalar(
+                    "repeated".into(),
+                    Scalar::new(DataType::Float64, AnyValue::Float64(2.5)),
+                    len,
+                ),
+                Column::new_scalar(
+                    "typed_null".into(),
+                    Scalar::new(DataType::Int64, AnyValue::Null),
+                    len,
+                ),
+            ])
+            .unwrap();
+
+            assert!(
+                frame
+                    .get_columns()
+                    .iter()
+                    .all(|c| c.as_scalar_column().is_some())
+            );
+
+            let view = PolarsDatasetView::new(&frame);
+            assert_eq!(view.n_rows(), len);
+
+            let repeated = view.column("repeated").unwrap();
+            assert_eq!(repeated.logical_dtype(), LogicalDType::Continuous);
+            assert_eq!(repeated.len(), len);
+            for row in 0..len {
+                assert_eq!(repeated.get_f64(row), Some(2.5));
+            }
+
+            let typed_null = view.column("typed_null").unwrap();
+            assert_eq!(typed_null.logical_dtype(), LogicalDType::Integer);
+            assert_eq!(typed_null.len(), len);
+            for row in 0..len {
+                assert!(typed_null.is_null(row));
+            }
+
+            let expected: Vec<u32> = (0..len as u32).collect();
+            assert_eq!(view.sorted_indices("repeated"), expected.as_slice());
+            assert_eq!(view.sorted_indices("typed_null"), expected.as_slice());
+        }
+    }
+
+    #[test]
+    fn scalar_columns_honor_category_labels_and_dtype_overrides() {
+        let training = DataFrame::new(vec![
+            make_cat_series(
+                "category",
+                &["apple", "banana", "cherry", "banana"],
+                &["apple", "banana", "cherry"],
+            )
+            .into(),
+            Column::new("bucket".into(), &[0.0_f64, 0.25, 0.5, 0.75]),
+        ])
+        .unwrap();
+        let labels = PolarsDatasetView::new(&training).category_labels();
+
+        let prediction = DataFrame::new(vec![
+            scalar_from_series(make_cat_series(
+                "category",
+                &["banana"],
+                &["apple", "banana", "cherry"],
+            )),
+            scalar_from_series(Series::new("bucket".into(), [0.75_f64])),
+        ])
+        .unwrap();
+
+        let mut overrides = HashMap::new();
+        overrides.insert("category".to_string(), LogicalDType::Categorical);
+        overrides.insert(
+            "bucket".to_string(),
+            LogicalDType::quantized_continuous(0.25).unwrap(),
+        );
+
+        let view = PolarsDatasetView::try_with_category_labels_and_dtype_overrides(
+            &prediction,
+            &labels,
+            &overrides,
+        )
+        .unwrap();
+
+        let category = view.column("category").unwrap();
+        assert_eq!(category.logical_dtype(), LogicalDType::Categorical);
+        assert_eq!(category.get_cat(0), Some(1));
+        assert_eq!(
+            category.cat_labels(),
+            Some(
+                &[
+                    "apple".to_string(),
+                    "banana".to_string(),
+                    "cherry".to_string(),
+                ][..]
+            )
+        );
+
+        let bucket = view.column("bucket").unwrap();
+        assert_eq!(
+            bucket.logical_dtype(),
+            LogicalDType::quantized_continuous(0.25).unwrap()
+        );
+        assert_eq!(bucket.get_f64(0), Some(0.75));
+    }
+
+    #[test]
+    fn unsupported_boolean_dtype_rejection_is_representation_invariant() {
+        let series_backed: Column = Series::new("flag".into(), [true, false]).into();
+        assert!(series_backed.as_series().is_some());
+
+        let scalar_backed = scalar_from_series(Series::new("flag".into(), [true]));
+
+        assert!(view_construction_panics(series_backed));
+        assert!(view_construction_panics(scalar_backed));
     }
 
     #[test]
@@ -1047,6 +1369,74 @@ mod tests {
         assert!(err.contains("is not finite"));
     }
 
+    #[test]
+    fn quantize_value_preserves_large_integer_representatives() {
+        let spec = QuantizedContinuousSpec::new(1.0).unwrap();
+        for expected in [
+            9_000_000_000_000_000_i64,
+            9_000_000_000_000_001_i64,
+            -9_000_000_000_000_000_i64,
+            -9_000_000_000_000_001_i64,
+        ] {
+            let value = expected as f64;
+            assert_eq!(
+                value as i64, expected,
+                "fixture must be exactly representable"
+            );
+            assert_eq!(
+                spec.quantize_value(value),
+                Ok(expected),
+                "representative {value} must remain in lattice bin {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn quantize_value_preserves_large_within_bin_offsets() {
+        let spec = QuantizedContinuousSpec::new(1.0).unwrap();
+        let base = 100_000_000_000_000_i64;
+        for offset in [0.25, 0.3125] {
+            let value = base as f64 + offset;
+            assert_eq!(spec.quantize_value(value), Ok(base), "value {value}");
+        }
+    }
+
+    #[test]
+    fn quantize_value_does_not_promote_offset_equal_to_repair_tolerance() {
+        let spec = QuantizedContinuousSpec::new(1.0).unwrap();
+        let base = 1_000_000_000_000_000_i64;
+
+        assert_eq!(spec.quantize_value(base as f64 + 0.375), Ok(base));
+        assert_eq!(spec.quantize_value(base as f64 + 0.5), Ok(base + 1));
+    }
+
+    #[test]
+    fn quantize_value_handles_subnormal_resolution_without_underflow_drift() {
+        let resolution = f64::from_bits(1);
+        let spec = QuantizedContinuousSpec::new(resolution).unwrap();
+        assert_eq!(spec.quantize_value(0.0), Ok(0));
+        assert!(spec.quantize_value(1.0).unwrap_err().contains("outside"));
+    }
+
+    #[test]
+    fn quantize_value_preserves_half_up_and_near_boundary_semantics() {
+        let unit = QuantizedContinuousSpec::new(1.0).unwrap();
+        for (value, expected) in [
+            (0.5, 1),
+            (-0.5, 0),
+            (0.5 - 1e-12, 0),
+            (0.5 + 1e-12, 1),
+            (-0.5 - 1e-12, -1),
+            (-0.5 + 1e-12, 0),
+        ] {
+            assert_eq!(unit.quantize_value(value), Ok(expected), "value {value}");
+        }
+
+        let decimal = QuantizedContinuousSpec::new(0.2).unwrap();
+        assert_eq!(decimal.quantize_value(0.3), Ok(2));
+        assert_eq!(decimal.quantize_value(-0.3), Ok(-1));
+    }
+
     // -----------------------------------------------------------------------
     // Categorical code stability tests
     // -----------------------------------------------------------------------
@@ -1058,6 +1448,20 @@ mod tests {
         str_series
             .cast(&DataType::from_frozen_categories(cats))
             .expect("cast to Enum")
+    }
+
+    fn scalar_from_series(series: Series) -> Column {
+        let column: Column = series.into();
+        assert!(
+            column.as_scalar_column().is_some(),
+            "fixture must exercise Column::Scalar"
+        );
+        column
+    }
+
+    fn view_construction_panics(column: Column) -> bool {
+        let frame = DataFrame::new(vec![column]).unwrap();
+        catch_unwind(AssertUnwindSafe(|| PolarsDatasetView::new(&frame))).is_err()
     }
 
     /// Proves that `from_series` alone assigns different codes when category

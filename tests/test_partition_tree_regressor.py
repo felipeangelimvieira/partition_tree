@@ -6,11 +6,8 @@ import pytest
 from sklearn.datasets import make_regression
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import train_test_split
-from partition_tree.estimators import (
-    Domain,
-    PartitionForestRegressor,
-    PartitionTreeRegressor,
-)
+from partition_tree import Domain
+from partition_tree.sklearn import PartitionForestRegressor, PartitionTreeRegressor
 from partition_tree.utils import _infer_quantized_resolution
 
 

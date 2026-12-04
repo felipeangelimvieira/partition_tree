@@ -17,7 +17,7 @@ fn main() {
     .unwrap();
 
     let target_strs = Series::new(
-        PlSmallStr::from_static("target_a"),
+        partition_tree::conf::target_name("a").into(),
         &[Some("A"), Some("A"), Some("B"), Some("B")],
     );
     let cats = FrozenCategories::new(["A", "B"]).unwrap();
@@ -82,8 +82,10 @@ fn main() {
         min_samples_split: 2.0,
     };
 
-    let target_col = dataset.column("target_a").unwrap();
-    println!("\nSearching categorical split on target_a (YSplit)...");
+    let target_col = dataset
+        .column(&partition_tree::conf::target_name("a"))
+        .unwrap();
+    println!("\nSearching categorical split on target a (YSplit)...");
     let cat_searcher = CategoricalColumnSplitSearcher;
     let result = cat_searcher.search(
         &node,
@@ -106,7 +108,7 @@ fn main() {
 
     let x1_col = dataset.column("x1").unwrap();
     println!("\nSearching continuous split on x1 (XSplit)...");
-    let cont_searcher = ContinuousColumnSplitSearcher;
+    let cont_searcher = ContinuousColumnSplitSearcher::new();
     let result2 = cont_searcher.search(
         &node,
         &node.cell,

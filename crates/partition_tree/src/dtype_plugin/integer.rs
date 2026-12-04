@@ -106,6 +106,7 @@ impl DTypePlugin for IntegerPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conf::target_name;
     use crate::dataset_view::{DatasetView, PolarsDatasetView};
     use crate::rules::IntegerInterval;
     use polars::prelude::*;
@@ -129,9 +130,13 @@ mod tests {
 
     #[test]
     fn integer_plugin_creates_bounded_target_rule() {
-        let df = DataFrame::new(vec![Column::new("target__y1".into(), &[10_i64, 20, 30])]).unwrap();
+        let df = DataFrame::new(vec![Column::new(
+            target_name("y1").as_str().into(),
+            &[10_i64, 20, 30],
+        )])
+        .unwrap();
         let view = PolarsDatasetView::new(&df);
-        let col = view.column("target__y1").unwrap();
+        let col = view.column(target_name("y1").as_str()).unwrap();
 
         let plugin = IntegerPlugin::new();
         let rule = plugin.default_rule(col, 0.1);

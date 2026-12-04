@@ -8,7 +8,7 @@
 //!
 //! The cell volume is the product of per-rule volumes (multiplicative
 //! independence assumption). The **target volume** considers only columns
-//! prefixed with `target__`, which is the quantity used in the density
+//! prefixed with `TARGET_PREFIX`, which is the quantity used in the density
 //! denominator $f(y|x) = w_{xy} / (w_x \cdot V_{\text{target}})$.
 //!
 //! ## Splitting
@@ -42,7 +42,7 @@ use crate::split_result::SplitOp;
 /// ```rust,ignore
 /// let cell = Cell::new()
 ///     .with_rule("x1", Box::new(continuous_rule(0.0, 10.0)))
-///     .with_rule("target__y", Box::new(continuous_rule(0.0, 5.0)));
+///     .with_rule(&partition_tree::conf::target_name("y"), Box::new(continuous_rule(0.0, 5.0)));
 ///
 /// assert!((cell.volume() - 50.0).abs() < 1e-10);
 /// assert!((cell.target_volume() - 5.0).abs() < 1e-10);
@@ -97,19 +97,25 @@ impl Cell {
         self.rules.values().map(|r| r.phi_volume()).product()
     }
 
-    /// Target-only volume: product of volumes of `target__`-prefixed rules.
+    /// Target-only volume: product of volumes of target-prefixed rules.
     ///
-    /// Returns at least 1.0 when no target rules exist (unconstrained target
-    /// space has unit measure by convention).
+    /// Returns 1.0 when no target rules exist (unconstrained target space has
+    /// unit measure by convention) — this is the natural empty product, so no
+    /// clamp is applied. A genuine target volume below 1.0 (a narrow target
+    /// sub-interval) is returned as-is: clamping it to 1.0 would break the
+    /// affine-covariance of the split gain, because the parent volume feeds the
+    /// gain denominator while child volumes (see [`child_target_volumes`]) are
+    /// not clamped, so the `ln(V)` terms would no longer cancel.
+    ///
+    /// [`child_target_volumes`]: Self::child_target_volumes
     pub fn target_volume(&self) -> f64 {
         self.target_rules()
             .map(|(_, r)| r.volume())
             .product::<f64>()
-            .max(1.0) // at least 1.0 when no target rules exist
     }
 
     /// Domain volume of the target space: product of `domain_volume()` for
-    /// each `target__`-prefixed rule.
+    /// each target-prefixed rule.
     ///
     /// This reflects the full target domain (as encoded in each rule's domain
     /// bounds), regardless of how much of it the cell currently covers.
@@ -171,36 +177,33 @@ impl Cell {
             return None;
         }
 
-        if !col.starts_with(TARGET_PREFIX) {
+        if self.split_keeps_target_cell(col) {
             let v = self.target_continuous_volume().unwrap();
             return Some((v, v));
         }
 
-        let parent_rule = self.rules.get(col).expect("column not found");
-
-        // If the split column is not continuous, the continuous volume is unchanged.
-        if !parent_rule.is_continuous() {
-            let v = self.target_continuous_volume().unwrap();
-            return Some((v, v));
+        // One pass in `rules` order: the products below multiply the same
+        // factors in the same order as `target_continuous_volume`.
+        let mut parent_continuous = None;
+        let (mut left, mut right) = (1.0_f64, 1.0_f64);
+        for (k, r) in self.target_rules() {
+            if k.as_str() == col {
+                parent_continuous = Some(r.is_continuous());
+                if r.is_continuous() {
+                    let (left_vol, right_vol) = op.child_volumes(r, none_to_left);
+                    left *= left_vol;
+                    right *= right_vol;
+                }
+            } else if r.is_continuous() {
+                left *= r.volume();
+                right *= r.volume();
+            }
         }
-
-        let (left_vol, right_vol) = op.child_volumes(parent_rule.as_ref(), none_to_left);
-
-        let compute_vol = |replacement_vol: f64| -> f64 {
-            self.target_rules()
-                .filter(|(_, r)| r.is_continuous())
-                .map(|(k, r)| {
-                    if k.as_str() == col {
-                        replacement_vol
-                    } else {
-                        r.volume()
-                    }
-                })
-                .product::<f64>()
-                .max(f64::MIN_POSITIVE)
-        };
-
-        Some((compute_vol(left_vol), compute_vol(right_vol)))
+        match parent_continuous.expect("column not found") {
+            // A split on a non-continuous column leaves the continuous volume unchanged.
+            false => Some((left, left)),
+            true => Some((left.max(f64::MIN_POSITIVE), right.max(f64::MIN_POSITIVE))),
+        }
     }
 
     /// Target-only phi-volume.
@@ -211,7 +214,13 @@ impl Cell {
             .max(1.0)
     }
 
-    /// Iterate over rules on target columns (prefixed with `target__`).
+    /// Whether a split on `col` leaves the target cell, and with it every
+    /// target volume, unchanged: only target columns refine the target cell.
+    pub fn split_keeps_target_cell(&self, col: &str) -> bool {
+        !col.starts_with(TARGET_PREFIX)
+    }
+
+    /// Iterate over rules on target columns (prefixed with `TARGET_PREFIX`).
     pub fn target_rules(&self) -> impl Iterator<Item = (&String, &dyn DynRule)> {
         self.rules
             .iter()
@@ -219,7 +228,7 @@ impl Cell {
             .map(|(k, r)| (k, r.as_ref()))
     }
 
-    /// Iterate over rules on feature columns (not prefixed with `target__`).
+    /// Iterate over rules on feature columns (not prefixed with `TARGET_PREFIX`).
     pub fn feature_rules(&self) -> impl Iterator<Item = (&String, &dyn DynRule)> {
         self.rules
             .iter()
@@ -261,7 +270,7 @@ impl Cell {
     /// Compute child **target volumes** for a hypothetical split
     /// without constructing the child cells.
     ///
-    /// If `col` is a feature column (not `target__`-prefixed), both children
+    /// If `col` is a feature column (not target-prefixed), both children
     /// have the same target volume as the parent. Otherwise, the target
     /// volume is recomputed with the split column's rule replaced.
     ///
@@ -273,30 +282,27 @@ impl Cell {
         op: &dyn SplitOp,
         none_to_left: bool,
     ) -> (f64, f64) {
-        // Only target columns affect volume; feature splits leave volume unchanged.
-        if !col.starts_with(TARGET_PREFIX) {
+        if self.split_keeps_target_cell(col) {
             let v = self.target_volume();
             return (v, v);
         }
 
-        let parent_rule = self.rules.get(col).expect("column not found");
-        let (left_vol, right_vol) = op.child_volumes(parent_rule.as_ref(), none_to_left);
-
-        // Recompute target volume replacing only the split column's volume
-        let compute_vol = |replacement_vol: f64| -> f64 {
-            self.target_rules()
-                .map(|(k, r)| {
-                    if k.as_str() == col {
-                        replacement_vol
-                    } else {
-                        r.volume()
-                    }
-                })
-                .product::<f64>()
-                .max(f64::MIN_POSITIVE)
-        };
-
-        (compute_vol(left_vol), compute_vol(right_vol))
+        // One pass in `rules` order, replacing only the split column's volume.
+        let mut found = false;
+        let (mut left, mut right) = (1.0_f64, 1.0_f64);
+        for (k, r) in self.target_rules() {
+            if k.as_str() == col {
+                found = true;
+                let (left_vol, right_vol) = op.child_volumes(r, none_to_left);
+                left *= left_vol;
+                right *= right_vol;
+            } else {
+                left *= r.volume();
+                right *= r.volume();
+            }
+        }
+        assert!(found, "column not found");
+        (left.max(f64::MIN_POSITIVE), right.max(f64::MIN_POSITIVE))
     }
 
     /// Per-column mean vector, concatenated. Used for prediction decoding.
@@ -333,6 +339,7 @@ impl fmt::Display for Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conf::target_name;
     use crate::rules::{BelongsTo, ContinuousInterval};
     use crate::split_result::{CategoricalSplitOp, ContinuousSplitOp};
     use std::collections::HashSet;
@@ -414,7 +421,7 @@ mod tests {
     fn target_volume_only_considers_target_columns() {
         let cell = Cell::new()
             .with_rule("x1", continuous_rule(0.0, 10.0))
-            .with_rule("target__y1", continuous_rule(0.0, 4.0));
+            .with_rule(target_name("y1").as_str(), continuous_rule(0.0, 4.0));
 
         assert!((cell.target_volume() - 4.0).abs() < 1e-10);
         assert!((cell.volume() - 40.0).abs() < 1e-10);
@@ -424,7 +431,7 @@ mod tests {
     fn feature_split_preserves_target_volume() {
         let cell = Cell::new()
             .with_rule("x1", continuous_rule(0.0, 10.0))
-            .with_rule("target__y1", continuous_rule(0.0, 4.0));
+            .with_rule(target_name("y1").as_str(), continuous_rule(0.0, 4.0));
 
         let op = ContinuousSplitOp {
             threshold: 3.0,
@@ -440,14 +447,14 @@ mod tests {
     fn target_split_changes_target_volume() {
         let cell = Cell::new()
             .with_rule("x1", continuous_rule(0.0, 10.0))
-            .with_rule("target__y1", continuous_rule(0.0, 4.0));
+            .with_rule(target_name("y1").as_str(), continuous_rule(0.0, 4.0));
 
         let op = ContinuousSplitOp {
             threshold: 1.0,
             k_candidate: 0,
             p_xy: 0,
         };
-        let (vol_l, vol_r) = cell.child_target_volumes("target__y1", &op, true);
+        let (vol_l, vol_r) = cell.child_target_volumes(target_name("y1").as_str(), &op, true);
         assert!((vol_l - 1.0).abs() < 1e-10);
         assert!((vol_r - 3.0).abs() < 1e-10);
     }

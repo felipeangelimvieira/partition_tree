@@ -1,18 +1,15 @@
-//! Scikit-learn style estimator wrapper around the v2 partition tree.
+//! A conditional density tree on the joint feature and outcome space.
 //!
-//! [`PartitionTreeV2`] implements the [`Estimator`](estimators::api::Estimator)
-//! trait, providing a familiar `fit` / `predict` interface on top of the v2
-//! [`TreeBuilder`] and [`Tree`].
-//!
-//! ## Quick Start
-//!
-//! ```rust,ignore
-//! use partition_tree::v2::estimator::PartitionTreeV2;
+//! ```rust
 //! use estimators::api::Estimator;
+//! use partition_tree::PartitionTree;
+//! use polars::df;
 //!
-//! let mut model = PartitionTreeV2::default();
-//! let fitted = model.fit(&x_train, &y_train, None).unwrap();
-//! let preds  = fitted.predict(&x_test).unwrap();
+//! let x = df!("x" => [0., 1., 2., 3.]).unwrap();
+//! let y = df!("y" => [0., 0.5, 1., 1.5]).unwrap();
+//! let model = PartitionTree::with_defaults().fit(&x, &y, None).unwrap();
+//! let density = model.predict_density(&x, &y).unwrap();
+//! assert_eq!(density.len(), x.height());
 //! ```
 //!
 //! ## Prediction API
@@ -23,38 +20,46 @@
 //! | `predict_proba`           | `Vec<PiecewiseConstantDistribution>`          |
 //! | `predict_mean_vectors`    | `Vec<MeanVector>`                             |
 //! | `feature_importances`     | `HashMap<String, f64>`                        |
-//! | `apply`                   | `Vec<usize>` (leaf node indices)              |
+//! | `apply_x`                 | `Vec<Vec<usize>>` (leaves reachable by x)     |
+//! | `apply_xy`                | `Vec<Vec<usize>>` (leaf for the (x, y) pair)  |
 use std::collections::HashMap;
+use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 
 use estimators::api::{Estimator, FitError, PredictError};
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::conf::TARGET_PREFIX;
-use crate::serde::schema as schema_serde;
-
+use crate::artifact::{ArtifactOptions, LoadError, LoadOptions, ModelPersistence, SaveError};
+use crate::conf::{TARGET_PREFIX, original_target_name, target_name};
 use crate::dataset_view::{LogicalDType, PolarsDatasetView};
 use crate::dtype_plugin::DTypeRegistry;
+use crate::estimators::partition_state::{
+    PartitionResearchDiagnostics, PartitionTreeFittedState, PartitionTreePredictor,
+    ResearchDiagnosticsError, validate_dtype_overrides_against_schema,
+};
+use crate::estimators::target_join::{join_targets, validate_target_dtypes};
 use crate::loss::{ConditionalLogLoss, LossFunc};
 use crate::predict::piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
+use crate::predict::PredictionSchema;
 use crate::split_result::SplitRestrictions;
-use crate::tree::Tree;
+use crate::tree::SplitRecord;
 use crate::tree_builder::{TreeBuilder, TreeBuilderConfig};
+use crate::x_split::{XHistogramConfig, XSplitBackend, default_x_max_bins, validate_x_max_bins};
 
-// ---------------------------------------------------------------------------
-// PartitionTreeV2
-// ---------------------------------------------------------------------------
-
-/// Estimator wrapper around the v2 partition tree.
-///
-/// Stores the builder configuration as public fields (mirroring v1's
-/// `PartitionTree` API) plus a fitted `Tree` after calling `fit`.
+/// User-selected configuration required to fit or refit a partition tree.
 #[derive(Serialize, Deserialize)]
-pub struct PartitionTree {
-    // ── Builder configuration ──────────────────────────────────────────
+pub struct PartitionTreeParams {
     /// Maximum number of leaves (`max_iter + 1` equivalent).
     pub max_leaves: usize,
+    /// Maximum committed feature splits per tree.
+    #[serde(default)]
+    pub max_x_splits: Option<usize>,
+    /// Maximum committed target splits per tree.
+    #[serde(default)]
+    pub max_y_splits: Option<usize>,
+    pub n_jobs: crate::parallelism::WorkerBudget,
     /// Expansion factor applied to target column boundaries.
     pub boundaries_expansion_factor: f64,
     /// Minimum w_xy in each child.
@@ -74,32 +79,152 @@ pub struct PartitionTree {
     pub min_samples_split: f64,
     /// Fraction of rows to bootstrap-sample.
     /// `None` means use all rows.
-    pub max_samples: Option<f64>,
+    pub row_subsampling_per_tree: Option<f64>,
     /// Whether bootstrap sampling is done with replacement (`true`, default)
     /// or without replacement (`false`).
-    pub replace: bool,
+    pub row_subsampling_per_tree_with_replacement: bool,
     /// Fraction of feature columns to consider at each split.
     /// `None` means use all features.
-    pub max_features: Option<f64>,
+    pub col_subsample_per_node: Option<f64>,
     /// Maximum number of candidate split points evaluated per column during a
     /// split search. `None` means consider every valid candidate.
     pub max_candidate_split_points: Option<usize>,
+    /// Numeric X splits scan histogram bin boundaries by default.
+    /// `Exact` scans every distinct value.
+    #[serde(default)]
+    pub x_split_backend: XSplitBackend,
+    /// Bin budget per numeric feature. Used only when `x_split_backend` is
+    /// [`XSplitBackend::Histogram`].
+    #[serde(default = "default_x_max_bins")]
+    pub x_max_bins: usize,
     // Loss function to be used
     pub loss: Option<Box<dyn LossFunc>>,
     /// RNG seed for reproducible bootstrap / feature subsampling.
     pub seed: Option<u64>,
     /// Per-column logical dtype overrides applied during fit and prediction.
     pub dtype_overrides: HashMap<String, LogicalDType>,
+}
 
-    // ── Fitted state ───────────────────────────────────────────────────
-    /// The fitted tree (populated after `fit`).
-    pub tree: Option<Tree>,
-    /// Schema of the XY DataFrame used for fitting.
-    #[serde(with = "schema_serde")]
-    pub schema: Option<Schema>,
-    /// Category label mappings from training (col_name → sorted labels).
-    /// Used to ensure consistent code assignment at prediction time.
-    pub cat_labels: Option<HashMap<String, Vec<String>>>,
+impl Clone for PartitionTreeParams {
+    fn clone(&self) -> Self {
+        Self {
+            max_leaves: self.max_leaves,
+            max_x_splits: self.max_x_splits,
+            max_y_splits: self.max_y_splits,
+            n_jobs: self.n_jobs.clone(),
+            boundaries_expansion_factor: self.boundaries_expansion_factor,
+            min_samples_xy: self.min_samples_xy,
+            min_samples_x: self.min_samples_x,
+            min_samples_y: self.min_samples_y,
+            min_gain: self.min_gain,
+            min_volume_fraction: self.min_volume_fraction,
+            max_depth: self.max_depth,
+            min_samples_split: self.min_samples_split,
+            row_subsampling_per_tree: self.row_subsampling_per_tree,
+            row_subsampling_per_tree_with_replacement: self.row_subsampling_per_tree_with_replacement,
+            col_subsample_per_node: self.col_subsample_per_node,
+            max_candidate_split_points: self.max_candidate_split_points,
+            x_split_backend: self.x_split_backend,
+            x_max_bins: self.x_max_bins,
+            loss: self.loss.as_deref().map(LossFunc::clone_box),
+            seed: self.seed,
+            dtype_overrides: self.dtype_overrides.clone(),
+        }
+    }
+}
+
+impl fmt::Debug for PartitionTreeParams {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PartitionTreeParams")
+            .field("max_leaves", &self.max_leaves)
+            .field("max_x_splits", &self.max_x_splits)
+            .field("max_y_splits", &self.max_y_splits)
+            .field("n_jobs", &self.n_jobs)
+            .field(
+                "boundaries_expansion_factor",
+                &self.boundaries_expansion_factor,
+            )
+            .field("min_samples_xy", &self.min_samples_xy)
+            .field("min_samples_x", &self.min_samples_x)
+            .field("min_samples_y", &self.min_samples_y)
+            .field("min_gain", &self.min_gain)
+            .field("min_volume_fraction", &self.min_volume_fraction)
+            .field("max_depth", &self.max_depth)
+            .field("min_samples_split", &self.min_samples_split)
+            .field("row_subsampling_per_tree", &self.row_subsampling_per_tree)
+            .field("row_subsampling_per_tree_with_replacement", &self.row_subsampling_per_tree_with_replacement)
+            .field("col_subsample_per_node", &self.col_subsample_per_node)
+            .field(
+                "max_candidate_split_points",
+                &self.max_candidate_split_points,
+            )
+            .field("x_split_backend", &self.x_split_backend)
+            .field("x_max_bins", &self.x_max_bins)
+            .field("loss", &self.loss.as_ref().map(|_| "configured"))
+            .field("seed", &self.seed)
+            .field("dtype_overrides", &self.dtype_overrides)
+            .finish()
+    }
+}
+
+impl PartialEq for PartitionTreeParams {
+    fn eq(&self, other: &Self) -> bool {
+        self.max_leaves == other.max_leaves
+            && self.max_x_splits == other.max_x_splits
+            && self.max_y_splits == other.max_y_splits
+            && self.n_jobs == other.n_jobs
+            && self.boundaries_expansion_factor == other.boundaries_expansion_factor
+            && self.min_samples_xy == other.min_samples_xy
+            && self.min_samples_x == other.min_samples_x
+            && self.min_samples_y == other.min_samples_y
+            && self.min_gain == other.min_gain
+            && self.min_volume_fraction == other.min_volume_fraction
+            && self.max_depth == other.max_depth
+            && self.min_samples_split == other.min_samples_split
+            && self.row_subsampling_per_tree == other.row_subsampling_per_tree
+            && self.row_subsampling_per_tree_with_replacement == other.row_subsampling_per_tree_with_replacement
+            && self.col_subsample_per_node == other.col_subsample_per_node
+            && self.max_candidate_split_points == other.max_candidate_split_points
+            && self.x_split_backend == other.x_split_backend
+            && self.x_max_bins == other.x_max_bins
+            && loss_params_equal(self.loss.as_deref(), other.loss.as_deref())
+            && self.seed == other.seed
+            && self.dtype_overrides == other.dtype_overrides
+    }
+}
+
+pub(super) fn loss_params_equal(left: Option<&dyn LossFunc>, right: Option<&dyn LossFunc>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            let left = bincode::serialize(left);
+            let right = bincode::serialize(right);
+            matches!((left, right), (Ok(left), Ok(right)) if left == right)
+        }
+        _ => false,
+    }
+}
+
+/// Estimator configuration plus optional compact fitted state.
+#[derive(Clone)]
+pub struct PartitionTree {
+    params: PartitionTreeParams,
+    fitted: Option<PartitionTreeFittedState>,
+}
+
+impl std::ops::Deref for PartitionTree {
+    type Target = PartitionTreeParams;
+
+    fn deref(&self) -> &Self::Target {
+        &self.params
+    }
+}
+
+impl std::ops::DerefMut for PartitionTree {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.params_mut()
+    }
 }
 
 impl PartitionTree {
@@ -115,15 +240,18 @@ impl PartitionTree {
         min_volume_fraction: f64,
         max_depth: usize,
         min_samples_split: f64,
-        max_samples: Option<f64>,
-        replace: bool,
-        max_features: Option<f64>,
+        row_subsampling_per_tree: Option<f64>,
+        row_subsampling_per_tree_with_replacement: bool,
+        col_subsample_per_node: Option<f64>,
         loss: Option<Box<dyn LossFunc>>,
         seed: Option<u64>,
         dtype_overrides: HashMap<String, LogicalDType>,
     ) -> Self {
-        Self {
+        Self::from_params(PartitionTreeParams {
             max_leaves,
+            max_x_splits: None,
+            max_y_splits: None,
+            n_jobs: Default::default(),
             boundaries_expansion_factor,
             min_samples_xy,
             min_samples_x,
@@ -132,45 +260,148 @@ impl PartitionTree {
             min_volume_fraction,
             max_depth,
             min_samples_split,
-            max_samples,
-            replace,
-            max_features,
+            row_subsampling_per_tree,
+            row_subsampling_per_tree_with_replacement,
+            col_subsample_per_node,
             max_candidate_split_points: None,
+            x_split_backend: XSplitBackend::default(),
+            x_max_bins: default_x_max_bins(),
             loss,
             seed,
             dtype_overrides,
-            tree: None,
-            schema: None,
-            cat_labels: None,
-        }
+        })
     }
 
     /// Sensible defaults matching the v1 `PartitionTree::default()`.
     pub fn with_defaults() -> Self {
-        Self {
-            max_leaves: 101,
+        Self::from_params(PartitionTreeParams {
+            max_leaves: usize::MAX,
+            max_x_splits: None,
+            max_y_splits: None,
+            n_jobs: Default::default(),
             boundaries_expansion_factor: 0.1,
-            min_samples_xy: 1.0,
+            min_samples_xy: 0.0,
             min_samples_x: 1.0,
             min_samples_y: 1.0,
             min_gain: 0.0,
             min_volume_fraction: 0.0,
             max_depth: usize::MAX,
             min_samples_split: 2.0,
-            max_samples: None,
-            replace: true,
-            max_features: None,
+            row_subsampling_per_tree: None,
+            row_subsampling_per_tree_with_replacement: true,
+            col_subsample_per_node: None,
             max_candidate_split_points: None,
+            x_split_backend: XSplitBackend::default(),
+            x_max_bins: default_x_max_bins(),
             loss: None,
             seed: None,
             dtype_overrides: HashMap::new(),
-            tree: None,
-            schema: None,
-            cat_labels: None,
+        })
+    }
+
+    /// Creates an unfitted estimator from a complete parameter object.
+    pub fn from_params(params: PartitionTreeParams) -> Self {
+        Self {
+            params,
+            fitted: None,
         }
     }
 
+    /// Checked construction boundary for decoded runtime state.
+    pub fn try_from_parts(
+        params: PartitionTreeParams,
+        fitted: Option<PartitionTreeFittedState>,
+        options: &LoadOptions,
+    ) -> Result<Self, LoadError> {
+        if let Some(state) = &fitted {
+            validate_dtype_overrides_against_schema(
+                &params.dtype_overrides,
+                state.predictor().schema(),
+            )?;
+        }
+        let fitted = fitted
+            .map(|state| {
+                state.validate(options)?;
+                Ok::<_, LoadError>(state)
+            })
+            .transpose()?;
+        Ok(Self { params, fitted })
+    }
+
+    pub fn params(&self) -> &PartitionTreeParams {
+        &self.params
+    }
+
+    pub fn params_mut(&mut self) -> &mut PartitionTreeParams {
+        self.fitted.take();
+        &mut self.params
+    }
+
+    pub fn fitted_state(&self) -> Option<&PartitionTreeFittedState> {
+        self.fitted.as_ref()
+    }
+
+    pub fn is_fitted(&self) -> bool {
+        self.fitted.is_some()
+    }
+
+    /// Encodes this estimator as the canonical Partition Tree V0 artifact.
+    pub fn to_bytes(&self, options: ArtifactOptions) -> Result<Vec<u8>, SaveError> {
+        <Self as ModelPersistence>::to_bytes(self, options)
+    }
+
+    /// Loads a canonical Partition Tree artifact after bounded validation.
+    pub fn from_bytes(bytes: &[u8], options: LoadOptions) -> Result<Self, LoadError> {
+        <Self as ModelPersistence>::from_bytes(bytes, options)
+    }
+
+    /// Saves exactly the bytes returned by [`Self::to_bytes`].
+    pub fn save(&self, path: impl AsRef<Path>, options: ArtifactOptions) -> Result<(), SaveError> {
+        let bytes = self.to_bytes(options)?;
+        crate::artifact::model::write_artifact_file(path.as_ref(), &bytes)
+    }
+
+    /// Reads and loads a canonical artifact under the caller's byte limits.
+    pub fn load(path: impl AsRef<Path>, options: LoadOptions) -> Result<Self, LoadError> {
+        let bytes = crate::artifact::model::read_artifact_file(path.as_ref(), &options)?;
+        Self::from_bytes(&bytes, options)
+    }
+
     // ── Prediction helpers ─────────────────────────────────────────────
+
+    /// Return a queryable conditional law for each complete feature row.
+    pub fn predict_distribution(
+        &self,
+        x: &DataFrame,
+    ) -> Result<crate::ConditionalDistributions, PredictError> {
+        self.predict_marginal(x, &[])
+    }
+
+    /// Predict the conditional law from all leaves reachable across splits on `over`.
+    pub fn predict_marginal(
+        &self,
+        x: &DataFrame,
+        over: &[String],
+    ) -> Result<crate::ConditionalDistributions, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || {
+            let predictor = self.fitted_predictor()?;
+            let dataset = self.prediction_dataset(x, over)?;
+            let laws = predictor.shared_distributions(&dataset)?;
+            Ok(crate::ConditionalDistributions::new(
+                predictor.shared_schema().clone(), laws, self.params.n_jobs.clone(),
+            ))
+        })
+    }
+
+    /// Evaluate one conditional density per paired feature and target row.
+    pub fn predict_density(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || {
+            let predictor = self.fitted_predictor()?;
+            let dataset = self.prediction_dataset(x, &[])?;
+            crate::predict::conditional::paired_density(std::iter::once(predictor), &dataset, y, predictor.schema())
+        })
+    }
+
 
     /// Predict conditional distributions for every row of `x`.
     ///
@@ -181,18 +412,31 @@ impl PartitionTree {
         &self,
         x: &DataFrame,
     ) -> Result<Vec<PiecewiseConstantDistribution>, PredictError> {
-        let tree = self.fitted_tree()?;
-        let xy = self.expand_with_schema(x)?;
-        let dataset = self.build_prediction_dataset(&xy)?;
-        Ok(tree.predict_distributions(&dataset))
+        self.predict_proba_marginal(x, &[])
+    }
+
+    /// Return the target cells reached by the supplied features, combining both branches at omitted splits.
+    pub fn predict_proba_marginal(
+        &self,
+        x: &DataFrame,
+        over: &[String],
+    ) -> Result<Vec<PiecewiseConstantDistribution>, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || {
+            let predictor = self.fitted_predictor()?;
+            let dataset = self.prediction_dataset(x, over)?;
+            predictor.predict_distributions(&dataset)
+        })
     }
 
     /// Predict mean vectors for every row of `x`.
     pub fn predict_mean_vectors(&self, x: &DataFrame) -> Result<Vec<MeanVector>, PredictError> {
-        let tree = self.fitted_tree()?;
-        let xy = self.expand_with_schema(x)?;
-        let dataset = self.build_prediction_dataset(&xy)?;
-        Ok(tree.predict_mean_vectors(&dataset))
+        self.params.n_jobs.install(PredictError::InvalidInput, || self.predict_mean_vectors_in_pool(x))
+    }
+
+    fn predict_mean_vectors_in_pool(&self, x: &DataFrame) -> Result<Vec<MeanVector>, PredictError> {
+        let predictor = self.fitted_predictor()?;
+        let dataset = self.prediction_dataset(x, &[])?;
+        predictor.predict_mean_vectors(&dataset)
     }
 
     /// Feature importances (cumulative gain per column).
@@ -202,104 +446,124 @@ impl PartitionTree {
         &self,
         normalize: bool,
     ) -> Result<HashMap<String, f64>, PredictError> {
-        let tree = self.fitted_tree()?;
-        Ok(tree.feature_importances(normalize))
+        let state = self.fitted_state_or_error()?;
+        Ok(state
+            .diagnostics()
+            .feature_importances(state.predictor().schema(), normalize))
     }
 
-    /// Apply the tree, returning the leaf node index for every row.
-    pub fn apply(&self, x: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
-        let tree = self.fitted_tree()?;
-        let xy = self.expand_with_schema(x)?;
-        let dataset = self.build_prediction_dataset(&xy)?;
-        Ok(tree.apply(&dataset))
+    /// Leaf indices reachable by each row's **features alone**, for any target
+    /// value.
+    ///
+    /// A tree that splits on the target reaches one leaf per target-space
+    /// region, so rows commonly map to several leaves — the same set backing
+    /// [`predict_proba`](Self::predict_proba). Use [`apply_xy`](Self::apply_xy)
+    /// when the targets are known and a single leaf per row is wanted.
+    pub fn apply_x(&self, x: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || self.apply_x_in_pool(x))
+    }
+
+    fn apply_x_in_pool(&self, x: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+        let predictor = self.fitted_predictor()?;
+        let schema = predictor.schema();
+        schema.validate_feature_subset(x.schema())?;
+        let dataset = schema.query_dataset(x, &self.params.dtype_overrides)?;
+        predictor.apply_x(&dataset)
+    }
+
+    /// Leaf indices for each row's **joint (x, y)** position.
+    ///
+    /// `y` uses the same column names as at fit time; they are prefixed with
+    /// the configured target prefix here exactly as `fit` does. Every target
+    /// column the tree constrains must be present, but null *values* are legal and route
+    /// through the rules' `accept_none` flag.
+    ///
+    /// Rows map to a single leaf unless a *feature* column the tree splits on
+    /// is missing from `x`.
+    pub fn apply_xy(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || self.apply_xy_in_pool(x, y))
+    }
+
+    fn apply_xy_in_pool(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+        let predictor = self.fitted_predictor()?;
+        predictor.schema().validate_feature_subset(x.schema())?;
+        let target_schema = predictor.target_schema();
+        let required: Vec<String> = target_schema.iter().map(|(name, _)| name.clone()).collect();
+        let xy = join_targets(x, y, &required)?;
+        let dataset = predictor.schema().query_dataset(&xy, &self.params.dtype_overrides)?;
+        validate_target_dtypes(&dataset, &target_schema)?;
+        predictor.apply_xy(&dataset)
     }
 
     /// Get detailed leaf information.
     pub fn leaves_info(&self) -> Result<Vec<crate::tree::LeafInfo>, PredictError> {
-        let tree = self.fitted_tree()?;
-        Ok(tree.leaf_info())
+        self.fitted_predictor()?.leaf_info()
     }
 
     /// Target schema: `(column_name, logical_dtype)` pairs.
     pub fn target_schema(
         &self,
     ) -> Result<Vec<(String, crate::dataset_view::LogicalDType)>, PredictError> {
-        let tree = self.fitted_tree()?;
-        Ok(tree.target_schema())
+        Ok(self.fitted_predictor()?.target_schema())
+    }
+
+    /// Detailed nodes retained by a direct fit or research-profile artifact.
+    pub fn research_diagnostics(
+        &self,
+    ) -> Result<&PartitionResearchDiagnostics, ResearchDiagnosticsError> {
+        self.fitted
+            .as_ref()
+            .ok_or(ResearchDiagnosticsError::NotFitted)?
+            .research_diagnostics()
+    }
+
+    /// Best-first split history when research diagnostics are available.
+    pub fn get_split_history(&self) -> Result<&[SplitRecord], ResearchDiagnosticsError> {
+        Ok(self.research_diagnostics()?.split_history())
     }
 
     // ── Internal helpers ───────────────────────────────────────────────
 
-    /// Get the fitted tree or return `PredictError::NotFitted`.
-    fn fitted_tree(&self) -> Result<&Tree, PredictError> {
-        self.tree.as_ref().ok_or(PredictError::NotFitted)
+    fn fitted_state_or_error(&self) -> Result<&PartitionTreeFittedState, PredictError> {
+        self.fitted.as_ref().ok_or(PredictError::NotFitted)
     }
 
-    /// Expand X-only features into the full XY schema expected by the tree.
-    ///
-    /// During prediction, target columns are not available. We create
-    /// placeholder null columns so that `PolarsDatasetView` can resolve all
-    /// column names that appear in the tree's cell rules.
-    fn expand_with_schema(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
-        let schema = self.schema.as_ref().ok_or(PredictError::NotFitted)?;
-
-        let mut cols: Vec<Column> = x.get_columns().to_vec();
-        let n_rows = x.height();
-
-        // Add target columns as typed placeholders (None-filled)
-        for (col_name, dtype) in schema.iter() {
-            if col_name.starts_with(TARGET_PREFIX) && x.column(col_name.as_str()).is_err() {
-                let placeholder = Series::full_null(col_name.clone(), n_rows, dtype);
-                cols.push(placeholder.into());
-            }
-        }
-
-        DataFrame::new(cols).map_err(|e| {
-            PredictError::InvalidInput(format!("Failed to build prediction DataFrame: {e}"))
-        })
+    pub fn fitted_predictor(&self) -> Result<&PartitionTreePredictor, PredictError> {
+        Ok(self.fitted_state_or_error()?.predictor())
     }
 
-    /// Build a `PolarsDatasetView` for prediction, using stored category
-    /// labels to ensure consistent code assignment.
-    fn build_prediction_dataset(&self, xy: &DataFrame) -> Result<PolarsDatasetView, PredictError> {
-        match &self.cat_labels {
-            Some(labels) if self.dtype_overrides.is_empty() => {
-                Ok(PolarsDatasetView::with_category_labels(xy, labels))
-            }
-            Some(labels) => PolarsDatasetView::try_with_category_labels_and_dtype_overrides(
-                xy,
-                labels,
-                &self.dtype_overrides,
-            )
-            .map_err(|e| {
-                PredictError::InvalidInput(format!("Failed to build prediction dataset: {e}"))
-            }),
-            None if self.dtype_overrides.is_empty() => Ok(PolarsDatasetView::new(xy)),
-            None => PolarsDatasetView::try_with_dtype_overrides(xy, &self.dtype_overrides).map_err(
-                |e| PredictError::InvalidInput(format!("Failed to build prediction dataset: {e}")),
-            ),
-        }
+    fn prediction_dataset(&self, x: &DataFrame, over: &[String]) -> Result<PolarsDatasetView, PredictError> {
+        let schema = self.fitted_predictor()?.schema();
+        schema.validate_marginal_features(x.schema(), over)?;
+        schema.query_dataset(x, &self.params.dtype_overrides)
     }
 
     /// Build the `TreeBuilderConfig` from our fields.
     fn build_config(&self) -> TreeBuilderConfig {
         TreeBuilderConfig {
-            max_leaves: self.max_leaves,
-            boundaries_expansion_factor: self.boundaries_expansion_factor,
+            max_leaves: self.params.max_leaves,
+            max_x_splits: self.params.max_x_splits,
+            max_y_splits: self.params.max_y_splits,
+            boundaries_expansion_factor: self.params.boundaries_expansion_factor,
             restrictions: SplitRestrictions {
-                min_samples_xy: self.min_samples_xy,
-                min_samples_x: self.min_samples_x,
-                min_samples_y: self.min_samples_y,
-                min_gain: self.min_gain,
-                min_volume_fraction: self.min_volume_fraction,
-                max_depth: self.max_depth,
-                min_samples_split: self.min_samples_split,
+                min_samples_xy: self.params.min_samples_xy,
+                min_samples_x: self.params.min_samples_x,
+                min_samples_y: self.params.min_samples_y,
+                min_gain: self.params.min_gain,
+                min_volume_fraction: self.params.min_volume_fraction,
+                max_depth: self.params.max_depth,
+                min_samples_split: self.params.min_samples_split,
             },
-            max_samples: self.max_samples,
-            replace: self.replace,
-            max_features: self.max_features,
-            max_candidate_split_points: self.max_candidate_split_points,
-            seed: self.seed,
+            row_subsampling_per_tree: self.params.row_subsampling_per_tree,
+            row_subsampling_per_tree_with_replacement: self.params.row_subsampling_per_tree_with_replacement,
+            col_subsample_per_tree: None,
+            col_subsample_per_node: self.params.col_subsample_per_node,
+            max_candidate_split_points: self.params.max_candidate_split_points,
+            seed: self.params.seed,
+            x_split_backend: self.params.x_split_backend,
+            x_histogram: XHistogramConfig {
+                max_bins: self.params.x_max_bins,
+            },
         }
     }
 }
@@ -309,12 +573,31 @@ impl PartitionTree {
 // ---------------------------------------------------------------------------
 
 impl Estimator for PartitionTree {
+    fn fit(
+        &mut self,
+        x: &DataFrame,
+        y: &DataFrame,
+        sample_weights: Option<&Float64Chunked>,
+    ) -> Result<Self, FitError> {
+        self.params.n_jobs.clone().install(FitError::InvalidInput, || self._fit_impl(x, y, sample_weights))
+    }
+
     fn _fit_impl(
         &mut self,
         x: &DataFrame,
         y: &DataFrame,
-        _sample_weights: Option<&Float64Chunked>,
+        sample_weights: Option<&Float64Chunked>,
     ) -> Result<Self, FitError> {
+        super::validate_feature_names(x)?;
+        crate::tree_builder::validate_sampling_fraction(
+            "col_subsample_per_node",
+            self.params.col_subsample_per_node,
+        )?;
+        validate_x_max_bins(self.params.x_max_bins).map_err(FitError::InvalidInput)?;
+        if x.height() == 0 || x.height() != y.height() || y.width() == 0 {
+            return Err(FitError::InvalidInput("expected aligned nonempty feature and target rows".into()));
+        }
+
         // ── 1. Prefix target columns with TARGET_PREFIX if needed ──────
         let mut y = y.clone();
         let column_names: Vec<String> = y
@@ -325,11 +608,8 @@ impl Estimator for PartitionTree {
 
         for col_name in column_names {
             if !col_name.starts_with(TARGET_PREFIX) {
-                y.rename(
-                    &col_name,
-                    PlSmallStr::from_str(&format!("{}_{}", TARGET_PREFIX, col_name)),
-                )
-                .map_err(|e| FitError::InvalidInput(e.to_string()))?;
+                y.rename(&col_name, target_name(&col_name).into())
+                    .map_err(|e| FitError::InvalidInput(e.to_string()))?;
             }
         }
 
@@ -337,24 +617,23 @@ impl Estimator for PartitionTree {
         let xy = polars::functions::concat_df_horizontal(&[x.clone(), y], true)
             .map_err(|e| FitError::InvalidInput(e.to_string()))?;
 
-        let schema = xy.schema().as_ref().clone();
-
         // ── 3. Build tree ─────────────────────────────────────────────
-        let dataset = if self.dtype_overrides.is_empty() {
-            PolarsDatasetView::new(&xy)
-        } else {
-            PolarsDatasetView::try_with_dtype_overrides(&xy, &self.dtype_overrides).map_err(
-                |e| FitError::InvalidInput(format!("Failed to build training dataset: {e}")),
-            )?
-        };
+        let dataset = match super::sample_weight_values(sample_weights, x.height())? {
+            Some(weights) => PolarsDatasetView::try_with_weights_and_dtype_overrides(&xy, weights, &self.params.dtype_overrides),
+            None => PolarsDatasetView::try_with_dtype_overrides(&xy, &self.params.dtype_overrides),
+        }.map_err(FitError::InvalidInput)?;
 
         // Extract category label mappings before the tree consumes the dataset.
         let cat_labels = dataset.category_labels();
+        let prediction_schema =
+            PredictionSchema::from_training(&dataset, &self.params.dtype_overrides, &cat_labels)
+                .map_err(save_as_fit)?;
 
         let config = self.build_config();
         // Clone the loss non-destructively so `self.loss` is preserved for
         // future `fit` calls and so we can return it in the fitted struct.
         let loss: Box<dyn LossFunc> = self
+            .params
             .loss
             .as_deref()
             .map(|l| l.clone_box())
@@ -364,59 +643,48 @@ impl Estimator for PartitionTree {
         let builder = TreeBuilder::new(config, loss.clone_box(), registry);
         let tree = builder.build(&dataset);
 
-        // ── 4. Store fitted state and return ──────────────────────────
-        self.tree = Some(tree);
-        self.schema = Some(schema.clone());
-        self.cat_labels = Some(cat_labels.clone());
+        // ── 4. Convert and drop the fit-oriented builder tree ─────────
+        let fitted = PartitionTreeFittedState::try_from_tree_with_shared_schema(
+            &tree,
+            Arc::new(prediction_schema),
+        )
+        .map_err(save_as_fit)?;
+        drop(tree);
 
         Ok(PartitionTree {
-            max_leaves: self.max_leaves,
-            boundaries_expansion_factor: self.boundaries_expansion_factor,
-            min_samples_xy: self.min_samples_xy,
-            min_samples_x: self.min_samples_x,
-            min_samples_y: self.min_samples_y,
-            min_gain: self.min_gain,
-            min_volume_fraction: self.min_volume_fraction,
-            max_depth: self.max_depth,
-            min_samples_split: self.min_samples_split,
-            max_samples: self.max_samples,
-            replace: self.replace,
-            max_features: self.max_features,
-            max_candidate_split_points: self.max_candidate_split_points,
-            loss: Some(loss),
-            seed: self.seed,
-            dtype_overrides: self.dtype_overrides.clone(),
-            tree: self.tree.take(),
-            schema: Some(schema),
-            cat_labels: Some(cat_labels),
+            params: self.params.clone(),
+            fitted: Some(fitted),
         })
     }
 
+    fn predict(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || self._predict_impl(x))
+    }
+
     fn _predict_impl(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
-        let tree = self.fitted_tree()?;
-        let xy = self.expand_with_schema(x)?;
-        let dataset = self.build_prediction_dataset(&xy)?;
+        let predictor = self.fitted_predictor()?;
+        let dataset = self.prediction_dataset(x, &[])?;
 
-        let mut out = tree.predict_mean(&dataset);
+        let mut out = predictor.predict_mean(&dataset)?;
 
-        // Remove target_ prefix from column names
+        // Restore caller target column names.
         let new_names: Vec<String> = out
             .get_column_names()
             .iter()
-            .map(|&name| {
-                let s = name.as_str();
-                if s.starts_with("target_") {
-                    s["target_".len()..].to_string()
-                } else {
-                    s.to_string()
-                }
-            })
+            .map(|&name| original_target_name(name.as_str()).to_owned())
             .collect();
-        out.set_column_names(&new_names)
-            .expect("Failed to strip target_ prefix from prediction columns");
+        out.set_column_names(&new_names).map_err(|error| {
+            PredictError::InvalidInput(format!(
+                "failed to restore prediction column names: {error}"
+            ))
+        })?;
 
         Ok(out)
     }
+}
+
+fn save_as_fit(error: SaveError) -> FitError {
+    FitError::InvalidInput(format!("failed to construct compact fitted state: {error}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -426,7 +694,9 @@ impl Estimator for PartitionTree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{ContinuousInterval, IntegerInterval, QuantizedContinuousInterval};
+    use crate::conf::target_name;
+    use crate::predict::{CompactNode, CompactRule};
+    use crate::x_split::DEFAULT_X_HISTOGRAM_MAX_BINS;
     use estimators::api::Estimator;
 
     fn make_xy() -> (DataFrame, DataFrame) {
@@ -451,9 +721,21 @@ mod tests {
         (x, y_df)
     }
 
+    fn root_rule<'a>(model: &'a PartitionTree, name: &str) -> &'a CompactRule {
+        let predictor = model.fitted_state().unwrap().predictor();
+        let axis = predictor.schema().axis_id(name).unwrap();
+        predictor
+            .root_rules()
+            .iter()
+            .find_map(|(candidate, rule)| (*candidate == axis).then_some(rule))
+            .unwrap()
+    }
+
     #[test]
     fn fit_and_predict_roundtrip() {
-        let (x, y) = make_xy();
+        let (mut x, mut y) = make_xy();
+        x.rename("x1", "targeting_score".into()).unwrap();
+        y.rename("y", "target_score".into()).unwrap();
         let mut model = PartitionTree::new(
             13,
             0.0,
@@ -476,9 +758,38 @@ mod tests {
 
         assert_eq!(preds.height(), x.height());
         assert!(
-            preds.column("y").is_ok(),
-            "prediction should have column 'y'"
+            preds.column("target_score").is_ok(),
+            "prediction should preserve the target label"
         );
+        assert_eq!(fitted.target_schema().unwrap().len(), 1);
+        assert!(
+            fitted
+                .predict_density(&x, &y)
+                .unwrap()
+                .iter()
+                .all(|value| *value > 0.0)
+        );
+        assert!(
+            fitted
+                .apply_xy(&x, &y)
+                .unwrap()
+                .iter()
+                .all(|leaves| leaves.len() == 1)
+        );
+    }
+
+    #[test]
+    fn fit_reports_reserved_feature_names() {
+        let (mut x, y) = make_xy();
+        let reserved = target_name("score");
+        x.rename("x1", reserved.clone().into()).unwrap();
+        let mut model = PartitionTree::with_defaults();
+        let error = model
+            .fit(&x, &y, None)
+            .err()
+            .expect("reserved feature name must fail");
+        assert!(matches!(error, FitError::InvalidInput(_)));
+        assert!(error.to_string().contains(&reserved));
     }
 
     #[test]
@@ -541,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_returns_leaf_indices() {
+    fn apply_x_returns_leaf_indices() {
         let (x, y) = make_xy();
         let mut model = PartitionTree::new(
             13,
@@ -561,15 +872,15 @@ mod tests {
             HashMap::new(),
         );
         let fitted = model.fit(&x, &y, None).unwrap();
-        let leaf_indices = fitted.apply(&x).unwrap();
+        let leaf_indices = fitted.apply_x(&x).unwrap();
 
         assert_eq!(leaf_indices.len(), x.height());
-        let tree = fitted.tree.as_ref().unwrap();
+        let tree = fitted.fitted_state().unwrap().predictor().tree();
         for row_leaves in leaf_indices {
             for idx in row_leaves {
                 assert!(
-                    tree.nodes[idx].is_leaf,
-                    "apply should return leaf node indices"
+                    matches!(tree.nodes()[idx], CompactNode::Leaf { .. }),
+                    "apply_x should return leaf node indices"
                 );
             }
         }
@@ -598,8 +909,8 @@ mod tests {
         let fitted = model.fit(&x, &y, None).unwrap();
         let infos = fitted.leaves_info().unwrap();
 
-        let tree = fitted.tree.as_ref().unwrap();
-        assert_eq!(infos.len(), tree.n_leaves());
+        let tree = fitted.fitted_state().unwrap().predictor().tree();
+        assert_eq!(infos.len(), tree.leaf_payloads().len());
     }
 
     #[test]
@@ -620,7 +931,7 @@ mod tests {
             model.feature_importances(true),
             Err(PredictError::NotFitted)
         ));
-        assert!(matches!(model.apply(&x), Err(PredictError::NotFitted)));
+        assert!(matches!(model.apply_x(&x), Err(PredictError::NotFitted)));
     }
 
     #[test]
@@ -662,7 +973,7 @@ mod tests {
     }
 
     #[test]
-    fn serde_roundtrip_bincode() {
+    fn fitted_clone_preserves_params_structure_and_predictions() {
         let (x, y) = make_xy();
         let mut model = PartitionTree::new(
             13,
@@ -683,25 +994,22 @@ mod tests {
         );
         let fitted = model.fit(&x, &y, None).unwrap();
 
-        // ── Serialize ──
-        let bytes = bincode::serialize(&fitted).expect("serialize should succeed");
-        assert!(!bytes.is_empty());
-
-        // ── Deserialize ──
-        let restored: PartitionTree =
-            bincode::deserialize(&bytes).expect("deserialize should succeed");
+        let restored = fitted.clone();
 
         // ── Config fields should match ──
-        assert_eq!(restored.max_leaves, fitted.max_leaves);
-        assert_eq!(restored.max_depth, fitted.max_depth);
-        assert!((restored.min_gain - fitted.min_gain).abs() < 1e-15);
+        assert_eq!(restored.params().max_leaves, fitted.params().max_leaves);
+        assert_eq!(restored.params().max_depth, fitted.params().max_depth);
+        assert!((restored.params().min_gain - fitted.params().min_gain).abs() < 1e-15);
 
         // ── Tree structure should match ──
-        let t1 = fitted.tree.as_ref().unwrap();
-        let t2 = restored.tree.as_ref().unwrap();
-        assert_eq!(t1.n_leaves(), t2.n_leaves());
-        assert_eq!(t1.nodes.len(), t2.nodes.len());
-        assert_eq!(t1.split_history.len(), t2.split_history.len());
+        let t1 = fitted.fitted_state().unwrap().predictor().tree();
+        let t2 = restored.fitted_state().unwrap().predictor().tree();
+        assert_eq!(t1.leaf_payloads().len(), t2.leaf_payloads().len());
+        assert_eq!(t1.nodes().len(), t2.nodes().len());
+        assert_eq!(
+            fitted.get_split_history().unwrap().len(),
+            restored.get_split_history().unwrap().len()
+        );
 
         // ── Predictions should be identical ──
         let preds_orig = fitted.predict(&x).unwrap();
@@ -714,7 +1022,7 @@ mod tests {
             let b = col_rest.get(i).unwrap();
             assert!(
                 (a - b).abs() < 1e-12,
-                "row {i}: original {a} vs restored {b} differ after serde roundtrip"
+                "row {i}: original {a} vs cloned {b} differ"
             );
         }
     }
@@ -754,27 +1062,14 @@ mod tests {
         );
 
         let fitted = model.fit(&x, &y, None).expect("fit should succeed");
-        let root_rule = fitted
-            .tree
-            .as_ref()
-            .expect("tree should be fitted")
-            .root()
-            .cell
-            .get_rule("x1")
-            .expect("x1 rule should exist");
+        let root_rule = root_rule(&fitted, "x1");
 
         assert!(
-            root_rule
-                .as_any()
-                .downcast_ref::<IntegerInterval>()
-                .is_some(),
+            matches!(root_rule, CompactRule::Integer { .. }),
             "expected x1 to use IntegerInterval after override"
         );
         assert!(
-            root_rule
-                .as_any()
-                .downcast_ref::<ContinuousInterval>()
-                .is_none(),
+            !matches!(root_rule, CompactRule::Continuous { .. }),
             "override should replace the default continuous rule"
         );
 
@@ -820,20 +1115,10 @@ mod tests {
         );
 
         let fitted = model.fit(&x, &y, None).expect("fit should succeed");
-        let root_rule = fitted
-            .tree
-            .as_ref()
-            .expect("tree should be fitted")
-            .root()
-            .cell
-            .get_rule("x1")
-            .expect("x1 rule should exist");
+        let root_rule = root_rule(&fitted, "x1");
 
         assert!(
-            root_rule
-                .as_any()
-                .downcast_ref::<QuantizedContinuousInterval>()
-                .is_some(),
+            matches!(root_rule, CompactRule::QuantizedContinuous { .. }),
             "expected x1 to use QuantizedContinuousInterval after override"
         );
 
@@ -905,35 +1190,14 @@ mod tests {
             .fit(&x, &y, None)
             .expect("quantized fit should succeed");
 
-        let integer_rule = fitted_integer
-            .tree
-            .as_ref()
-            .expect("integer tree should be fitted")
-            .root()
-            .cell
-            .get_rule("x1")
-            .expect("integer x1 rule should exist");
-        let quantized_rule = fitted_quantized
-            .tree
-            .as_ref()
-            .expect("quantized tree should be fitted")
-            .root()
-            .cell
-            .get_rule("x1")
-            .expect("quantized x1 rule should exist");
+        let integer_rule = root_rule(&fitted_integer, "x1");
+        let quantized_rule = root_rule(&fitted_quantized, "x1");
 
-        assert!(
-            integer_rule
-                .as_any()
-                .downcast_ref::<IntegerInterval>()
-                .is_some()
-        );
-        assert!(
-            quantized_rule
-                .as_any()
-                .downcast_ref::<QuantizedContinuousInterval>()
-                .is_some()
-        );
+        assert!(matches!(integer_rule, CompactRule::Integer { .. }));
+        assert!(matches!(
+            quantized_rule,
+            CompactRule::QuantizedContinuous { .. }
+        ));
 
         let preds_integer = fitted_integer
             .predict(&x)
@@ -954,8 +1218,123 @@ mod tests {
         }
 
         assert_eq!(
-            fitted_integer.apply(&x).unwrap(),
-            fitted_quantized.apply(&x).unwrap()
+            fitted_integer.apply_x(&x).unwrap(),
+            fitted_quantized.apply_x(&x).unwrap()
+        );
+    }
+
+    #[test]
+    fn quantized_target_zero_expansion_preserves_large_negative_odd_domain() {
+        let low_value = -9_000_000_000_000_129_i64;
+        let high_value = -9_000_000_000_000_001_i64;
+        let x = df!["x1" => (0..16).map(|i| i as f64).collect::<Vec<_>>()].unwrap();
+        let y = df![
+            "y" => (0..16)
+                .map(|i| if i % 2 == 0 { low_value as f64 } else { high_value as f64 })
+                .collect::<Vec<_>>()
+        ]
+        .unwrap();
+        let mut model = PartitionTree::with_defaults();
+        model.params_mut().max_leaves = 1;
+        model.params_mut().boundaries_expansion_factor = 0.0;
+        model.params_mut().dtype_overrides.insert(
+            target_name("y"),
+            LogicalDType::quantized_continuous(1.0).unwrap(),
+        );
+
+        let fitted = model.fit(&x, &y, None).unwrap();
+        let interval = root_rule(&fitted, target_name("y").as_str());
+        let CompactRule::QuantizedContinuous {
+            low_index,
+            high_index,
+            domain_low_index,
+            domain_high_index,
+            ..
+        } = interval
+        else {
+            panic!("target root rule must retain quantized geometry")
+        };
+
+        assert_eq!((*low_index, *high_index), (low_value, high_value));
+        assert_eq!(
+            (*domain_low_index, *domain_high_index),
+            (low_value, high_value)
+        );
+    }
+    // ── Histogram X split backend ──────────────────────────────────────
+
+    fn make_step_xy(n: usize, step_at: f64) -> (DataFrame, DataFrame) {
+        let x1: Vec<f64> = (0..n).map(|i| i as f64).collect();
+        let y: Vec<f64> = x1
+            .iter()
+            .map(|&v| if v < step_at { 2.0 } else { 4.0 })
+            .collect();
+        (
+            DataFrame::new(vec![Column::new(PlSmallStr::from_static("x1"), x1)]).unwrap(),
+            DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y)]).unwrap(),
+        )
+    }
+
+    fn first_x_gain(model: &PartitionTree) -> f64 {
+        model
+            .get_split_history()
+            .expect("model must retain direct-fit diagnostics")
+            .iter()
+            .find(|s| s.col_name == "x1")
+            .map(|s| s.gain)
+            .expect("the step data must produce an x1 split")
+    }
+
+    #[test]
+    fn x_split_backend_defaults_to_histogram_and_survives_an_unfitted_clone() {
+        let model = PartitionTree::with_defaults();
+        assert_eq!(model.params().x_split_backend, XSplitBackend::Histogram);
+        assert_eq!(model.params().x_max_bins, DEFAULT_X_HISTOGRAM_MAX_BINS);
+
+        let cloned = model.clone();
+        assert_eq!(cloned.params().x_split_backend, XSplitBackend::Histogram);
+        assert_eq!(cloned.params().x_max_bins, DEFAULT_X_HISTOGRAM_MAX_BINS);
+    }
+
+    #[test]
+    fn x_max_bins_below_two_is_rejected_at_fit() {
+        let (x, y) = make_step_xy(16, 5.0);
+        let mut model = PartitionTree::with_defaults();
+        model.params_mut().x_split_backend = XSplitBackend::Histogram;
+        model.params_mut().x_max_bins = 1;
+
+        match model.fit(&x, &y, None) {
+            Err(FitError::InvalidInput(msg)) => assert!(
+                msg.contains("x_max_bins"),
+                "unexpected error message: {msg}"
+            ),
+            Err(other) => panic!("unexpected error: {other:?}"),
+            Ok(_) => panic!("fit must reject 1 bin"),
+        }
+    }
+
+    #[test]
+    fn histogram_backend_reaches_the_tree_builder() {
+        let (x, y) = make_step_xy(64, 10.0);
+
+        let mut exact = PartitionTree::with_defaults();
+        exact.params_mut().x_split_backend = XSplitBackend::Exact;
+        exact.params_mut().max_leaves = 4;
+        let exact = exact.fit(&x, &y, None).expect("exact fit should succeed");
+
+        let mut coarse = PartitionTree::with_defaults();
+        coarse.params_mut().max_leaves = 4;
+        coarse.params_mut().x_split_backend = XSplitBackend::Histogram;
+        coarse.params_mut().x_max_bins = 2;
+        let coarse = coarse
+            .fit(&x, &y, None)
+            .expect("histogram fit should succeed");
+
+        assert!(
+            first_x_gain(&coarse) < first_x_gain(&exact),
+            "a two-bin histogram cannot reach the exact threshold: coarse {} vs exact {}",
+            first_x_gain(&coarse),
+            first_x_gain(&exact)
         );
     }
 }

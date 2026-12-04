@@ -1,7 +1,7 @@
 /// V2 equivalent of simple_tree.rs — categorical target (Enum)
 ///
 /// Expected to produce the same split structure as the v1 example:
-///   Split 0: target_a (gain ≈ 0.693147)
+///   Split 0: target a (gain ≈ 0.693147)
 ///   Split 1: x1       (gain ≈ 0.346574)
 ///   Split 2: x1       (gain ≈ 0.346574)
 ///   → 7 nodes, 4 leaves
@@ -62,7 +62,7 @@ fn generate_sample_dataframe(n_samples: usize, n_features: usize) -> DataFrame {
         cols.push(Series::new(PlSmallStr::from_str(&name), col));
     }
 
-    let target_utf8 = Series::new(PlSmallStr::from_static("target_a"), target_strs);
+    let target_utf8 = Series::new(partition_tree::conf::target_name("a").into(), target_strs);
     let cats = FrozenCategories::new(["A", "B"]).unwrap();
     let enum_dt = DataType::from_frozen_categories(cats);
     let target_enum = target_utf8.cast(&enum_dt).unwrap();

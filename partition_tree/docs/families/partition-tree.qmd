@@ -1,0 +1,40 @@
+---
+title: "Partition Tree"
+---
+
+A Partition Tree grows one piecewise-constant law over covariates $X$ and
+outcomes $Y$. Splits on $X$ let the distribution change with the features.
+Splits on $Y$ refine the conditional histogram. At prediction time it fixes
+the supplied $X$ and normalizes the reachable outcome cells. For continuous
+outcomes, each cell's probability is spread uniformly across its outcome
+interval. The default split criterion is conditional log loss. Use `loss`
+to select `"balanced_log_loss"` or `"mise"`.
+
+Use this family for a single fitted partition you can inspect. The sklearn
+classifier and skpro regressor expose `apply_x(X)`, `apply_xy(X, y)`, and
+`get_leaves_info()`. A [Partition Forest](partition-forest.qmd) averages
+several such laws when you want to reduce sensitivity to any one partition.
+
+### Tuning
+
+- Set `max_leaves` and `max_depth` to control overall complexity. Set `max_x_splits`
+  to limit where the law can vary across features and `max_y_splits` to limit
+  its outcome resolution.
+- `min_samples_xy`, `min_samples_x`, and `min_samples_y` impose distinct joint
+  and marginal support floors. `min_samples_split` governs whether a parent
+  can be split.
+- `x_split_backend="histogram"` limits numeric feature thresholds to a fitted
+  grid controlled by `x_max_bins`. Use `"exact"` to search distinct numeric
+  feature values.
+- `boundaries_expansion_factor` pads bounded numeric support. Use
+  `dtype_overrides` to choose continuous or quantized handling where the
+  regressor supports it.
+
+### Python adapters
+
+- [`sklearn.PartitionTreeClassifier`](../api.qmd#sklearn-partitiontreeclassifier) · [Classification](../tutorials/classification.qmd)
+- [`sklearn.PartitionTreeRegressor`](../api.qmd#sklearn-partitiontreeregressor) · [Regression](../tutorials/regression.qmd)
+- [`skpro.PartitionTreeRegressor`](../api.qmd#skpro-partitiontreeregressor) · [Probabilistic regression](../tutorials/probabilistic_regression.qmd)
+- [`skcausal.PartitionTreeDensity`](../api.qmd#skcausal-partitiontreedensity) · [Treatment](../tutorials/treatment.qmd)
+
+[Estimator Guide](../estimators.qmd).
