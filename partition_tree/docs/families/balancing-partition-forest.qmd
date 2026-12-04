@@ -1,0 +1,35 @@
+---
+title: "Balancing Partition Forest"
+---
+
+A Balancing Partition Forest estimates stabilized treatment density ratios
+for causal inference by combining several
+[Balancing Partition Trees](balancing-partition-tree.qmd). Members share the
+empirical treatment marginal and numeric histogram boundaries.
+`BalancingPartitionForestDensity.predict_density(X, t)` evaluates the
+combined ratio at each covariate–treatment pair for scalar or joint
+treatments. The worked example shows how to turn the ratio into a stabilized
+weight. [Treatment density and weighting](../tutorials/treatment.qmd).
+
+### Tuning
+
+- `n_estimators` controls ensemble size. `row_subsampling_per_tree` and
+  `row_subsampling_per_tree_with_replacement` control each member's root
+  sample. Depth and X/Y budgets apply per member.
+- Use `loss` and the marginal support floors as for the single tree. Use
+  `x_max_bins` and `y_max_bins` to control numeric threshold resolution.
+- For skcausal ratios, `mean` selects arithmetic, geometric, or harmonic
+  member aggregation. With geometric or harmonic averaging, any zero member
+  ratio yields zero, and the combined ratio may have a conditional integral
+  different from one. `normalization="xy"` instead scales aggregated raw
+  ratios so the inverse ratios have mean one on the fitting pairs. A zero
+  aggregated ratio on a positive-weight fitting pair makes this scaling
+  undefined.
+
+### Python adapter
+
+[`skcausal.BalancingPartitionForestDensity`](../api.qmd#skcausal-balancingpartitionforestdensity)
+accepts mixed numeric and categorical data in pandas or Polars.
+[Balancing input data](../api.qmd#balancing-input-data).
+
+[Estimator Guide](../estimators.qmd).

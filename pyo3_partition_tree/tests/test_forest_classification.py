@@ -48,8 +48,8 @@ def _fit_forest(x_df: pl.DataFrame, y_df: pl.DataFrame, **kwargs) -> PyPartition
         min_volume_fraction=0.0,
         max_depth=15,
         min_gain=0.0,
-        max_samples=0.8,
-        max_features=0.8,
+        row_subsampling_per_tree=0.8,
+        col_subsample_per_node=0.8,
         seed=42,
     )
     defaults.update(kwargs)
@@ -555,8 +555,8 @@ class TestForestClassificationSampleWeights:
             min_volume_fraction=0.0,
             max_depth=15,
             min_gain=0.0,
-            max_samples=0.8,
-            max_features=0.8,
+            row_subsampling_per_tree=0.8,
+            col_subsample_per_node=0.8,
             seed=42,
         )
         model.fit(x_df, y_df, w_df)
@@ -592,8 +592,8 @@ class TestForestClassificationSampleWeights:
             min_volume_fraction=0.0,
             max_depth=15,
             min_gain=0.0,
-            max_samples=0.8,
-            max_features=0.8,
+            row_subsampling_per_tree=0.8,
+            col_subsample_per_node=0.8,
             seed=42,
         )
         model.fit(x_df, y_df, w_df)
@@ -613,7 +613,7 @@ class TestForestClassificationFeatureImportances:
     def test_feature_importances_keys_include_feature_columns(self):
         """Importance dict keys should include all feature column names.
 
-        The model may also report a target-space key (e.g. ``target_y``);
+        The model may also report a target-space key;
         we verify that every feature column appears in the importance dict.
         """
         X, y = load_iris(return_X_y=True)

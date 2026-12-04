@@ -107,8 +107,9 @@ mod tests {
         assert!(reg.get(LogicalDType::Continuous).is_some());
         assert!(reg.get(LogicalDType::Categorical).is_some());
         assert!(reg.get(LogicalDType::Integer).is_some());
-        assert!(reg
-            .get(LogicalDType::quantized_continuous(1.0).unwrap())
-            .is_some());
+        assert!(
+            reg.get(LogicalDType::quantized_continuous(1.0).unwrap())
+                .is_some()
+        );
     }
 }

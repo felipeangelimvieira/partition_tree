@@ -1,150 +1,239 @@
 ---
-title: "Tutorial: Classification"
-subtitle: "Class probability estimation with Partition Trees"
+title: "Classification · sklearn"
+subtitle: "Predict labels and class probabilities with the scikit-learn interface."
 ---
 
-Partition Trees model the **conditional distribution** $p(y \mid x)$ as a
-piecewise-constant density over the outcome space. Depending on the dataset
-and hyperparameters, this can yield not only a better probabilitistic 
-classification but also improved accuracy.
+Use `partition_tree.sklearn` to follow the same held-out specimens through two classifiers. Install `partition-tree[sklearn]` and `matplotlib` to run the complete walkthrough. The datasets are bundled with scikit-learn; no download is needed. This is a benchmark-data demonstration of prediction and evaluation, not a clinical decision study.
 
-## Setup
+## Read the prediction for one specimen {#read-the-prediction-for-one-row}
 
-We use the UCI letter recognition dataset — a well-known classification benchmark with 26 classes. We initially use a simple train-test split for clarity, but the same code works with cross-validation and pipelines.
+A classifier can return a label or the probabilities behind it. Start with three specimens from scikit-learn’s breast cancer dataset. Their row IDs let us look up the recorded labels after predicting.
 
 ```{python}
-from ucimlrepo import fetch_ucirepo
-from sklearn.model_selection import train_test_split
-from sklearn.datasets import load_digits
-from sklearn.metrics import accuracy_score, log_loss
+import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.patches import Rectangle
+from sklearn.metrics import confusion_matrix
+from sklearn.datasets import load_breast_cancer, load_iris
+from sklearn.model_selection import train_test_split
+from partition_tree import sklearn as pt
 
-# fetch dataset
-letter_recognition = fetch_ucirepo(id=59)
+seed = 42
 
-# data (as pandas dataframes)
-X = letter_recognition.data.features
-y = letter_recognition.data.targets
 
-X, y = load_digits(return_X_y=True)  # --- IGNORE ---
+def split(data):
+    labels = data.target.map(dict(enumerate(data.target_names)))
+    return train_test_split(
+        data.data, labels, stratify=data.target, test_size=0.25, random_state=seed
+    )
 
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.3, random_state=42
+
+X_train, X_test, y_train, y_test = split(load_breast_cancer(as_frame=True))
+```
+
+```{python}
+specimens = X_test.loc[[519, 408, 385]]
+tree = pt.PartitionTreeClassifier(random_state=seed)
+tree.fit(X_train, y_train)
+labels = tree.predict(specimens)
+probabilities = pd.DataFrame(
+    tree.predict_proba(specimens), index=specimens.index, columns=tree.classes_
 )
-X_train.shape, X_test.shape
+probabilities.assign(predicted=labels, observed=y_test.loc[specimens.index]).round(3)
 ```
 
+```{python}
+#| code-fold: true
+#| code-summary: Plot the ordinary tree’s probabilities for the held-out specimens
+#| fig-alt: "Grouped bars show benign and malignant probabilities for specimens 519, 408 and 385. Titles give the tree’s predicted label and the observed label."
+fig, axes = plt.subplots(1, 3, sharey=True, figsize=(8, 2.8), layout="constrained")
+for ax, (row_id, scores), label in zip(axes, probabilities.iterrows(), labels):
+    ax.bar(scores.index, scores, color=["#006d68", "#b74d26"])
+    ax.set(
+        ylim=(0, 1),
+        title=f"Specimen {row_id}\nPredicted {label}\nObserved {y_test.loc[row_id]}",
+    )
+    ax.spines[["top", "right"]].set_visible(False)
+axes[0].set_ylabel("Class probability")
+plt.show()
+```
 
-## Partition Tree Classifier
+Each row is one specimen. `predict_proba` gives a column for every class, and `classes_` supplies the column names in order. Read across row **385** to see the tree’s probability for each label, its decision, and the recorded outcome.
+
+## Follow each specimen across the classifiers {#compare-classifiers-on-one-split}
+
+Each panel holds the specimen fixed. Read down a column to see how much probability different models assign to the same class. An outline marks the class returned by `predict`. The title gives the observed label.
 
 ```{python}
-from partition_tree.sklearn import PartitionTreeClassifier
+forest = pt.PartitionForestClassifier(random_state=seed).fit(X_train, y_train)
+```
+
+```{python}
+#| code-fold: true
+#| code-summary: Draw the predicted probabilities for each specimen
+#| fig-alt: "Three probability matrices compare both classifiers on specimens 519, 408 and 385. Numbers give probabilities and an outlined cell marks each predicted class. Models disagree on specimen 385."
+def plot_specimens(fitted, rows, observed):
+    palette = LinearSegmentedColormap.from_list(
+        "probability", ["#fbfaf6", "#9acfc1", "#005b59"]
+    )
+    classes = next(iter(fitted.values())).classes_
+    probabilities, decisions = [], []
+    for model in fitted.values():
+        scores = pd.DataFrame(model.predict_proba(rows), columns=model.classes_)
+        probabilities.append(scores.loc[:, classes].to_numpy())
+        decisions.append(model.predict(rows))
+    probabilities, decisions = np.array(probabilities), np.array(decisions)
+    np.testing.assert_allclose(probabilities.sum(axis=2), 1, atol=1e-8)
+
+    fig, axes = plt.subplots(
+        1, len(rows), sharey=True, figsize=(9, 3.5), layout="constrained"
+    )
+    for j, (ax, row_id) in enumerate(zip(axes, rows.index)):
+        panel = probabilities[:, j, :]
+        ax.imshow(panel, cmap=palette, vmin=0, vmax=1, aspect="auto")
+        for (i, k), value in np.ndenumerate(panel):
+            if classes[k] == decisions[i, j]:
+                ax.add_patch(
+                    Rectangle(
+                        (k - 0.46, i - 0.46),
+                        0.92,
+                        0.92,
+                        fill=False,
+                        edgecolor="white" if value > 0.65 else "#213b40",
+                        linewidth=2,
+                    )
+                )
+            ax.text(
+                k,
+                i,
+                f"{value:.0%}",
+                ha="center",
+                va="center",
+                color="white" if value > 0.65 else "#173335",
+            )
+        ax.set_xticks(range(len(classes)), classes, rotation=30, ha="right")
+        ax.set_yticks(range(len(fitted)), list(fitted))
+        ax.set_title(f"Specimen {row_id}\nObserved {observed.loc[row_id]}", fontsize=11)
+        ax.tick_params(length=0)
+        ax.spines[:].set_visible(False)
+    plt.show()
 
 
-pt = PartitionTreeClassifier(
-    random_state=42,
-    min_samples_split=2,
-    min_samples_xy=1,
-    min_samples_x=1,
-    min_samples_y=1,
-    min_volume_fraction=0,
+binary = {"Partition tree": tree, "Partition forest": forest}
+plot_specimens(binary, specimens, y_test)
+```
+
+Specimen **385** illustrates a disagreement. The ordinary tree predicts the recorded malignant label. The partition forest predicts benign.
+
+## Where do the binary predictions disagree with the observed labels?
+
+Predict all 143 held-out specimens. Rows in a confusion matrix are observed classes, columns are predicted classes, and each number counts specimens. For example, the **malignant row, benign column** counts malignant specimens predicted benign.
+
+```{python}
+predicted = {name: model.predict(X_test) for name, model in binary.items()}
+classes = tree.classes_
+matrices = {
+    name: confusion_matrix(y_test, labels, labels=classes)
+    for name, labels in predicted.items()
+}
+tree_counts = pd.DataFrame(matrices["Partition tree"], index=classes, columns=classes)
+print(
+    f"Partition tree: {tree_counts.loc['malignant', 'benign']} malignant specimens predicted benign."
 )
-
-pt.fit(X_train, y_train)
-```
-
-
-```{python}
-y_pred_pt = pt.predict(X_test)
-y_proba_pt = pt.predict_proba(X_test)
-y_pred_train_pt = pt.predict(X_train)
-y_proba_train_pt = pt.predict_proba(X_train)
-
-logloss_pt = log_loss(y_test, y_proba_pt)
-acc_pt = accuracy_score(y_test, y_pred_pt)
-
-logloss_pt, acc_pt, log_loss(y_train, y_proba_train_pt), accuracy_score(y_train, y_pred_train_pt)
 ```
 
 ```{python}
-from sklearn.tree import DecisionTreeClassifier
+#| code-fold: true
+#| code-summary: Draw the held-out confusion matrices
+#| fig-alt: "Two two-by-two confusion matrices for the same 143 held-out specimens. Rows are labeled by observed class and columns by predicted class; each cell gives the number of specimens."
+def plot_confusions(matrices, classes, observed):
+    palette = LinearSegmentedColormap.from_list(
+        "counts", ["#fbfaf6", "#9acfc1", "#005b59"]
+    )
+    fig, axes = plt.subplots(
+        1, len(matrices), figsize=(len(matrices) * 3.1, 3), layout="constrained"
+    )
+    row_counts = observed.value_counts().loc[classes].to_numpy()
+    for ax, (name, counts) in zip(axes.flat, matrices.items()):
+        np.testing.assert_array_equal(counts.sum(axis=1), row_counts)
+        fractions = counts / row_counts[:, None]
+        ax.imshow(fractions, cmap=palette, vmin=0, vmax=1)
+        for (i, j), value in np.ndenumerate(counts):
+            ax.text(
+                j,
+                i,
+                str(value),
+                ha="center",
+                va="center",
+                color="white" if fractions[i, j] > 0.65 else "#173335",
+            )
+        ax.set_xticks(range(len(classes)), classes, rotation=30, ha="right")
+        ax.set_yticks(range(len(classes)), classes)
+        ax.set_title(name, fontsize=11)
+        ax.tick_params(length=0)
+        ax.spines[:].set_visible(False)
+    for ax in list(axes.flat)[len(matrices) :]:
+        ax.set_visible(False)
+    fig.supxlabel("Predicted class")
+    fig.supylabel("Observed class")
+    plt.show()
 
-cart = DecisionTreeClassifier(random_state=42, criterion="log_loss")
-cart.fit(X_train, y_train)
+
+plot_confusions(matrices, classes, y_test)
+```
+
+Shading shows the fraction within each observed class. Read across a row to see how predictions for that class are distributed, and down a column to see which observations received the same prediction.
+
+## Validate probabilities and tune on training data
+
+A confusion matrix evaluates decisions. Log loss also penalizes confident wrong probabilities; lower is better. Compare the two fitted models with a baseline that predicts the training class frequencies for every specimen. All three use the same held-out specimens.
+
+```{python}
+from sklearn.dummy import DummyClassifier
+from sklearn.metrics import log_loss
+
+baseline = DummyClassifier(strategy="prior").fit(X_train, y_train)
+probability_models = {"Training class frequencies": baseline, **binary}
+pd.Series({
+    name: log_loss(y_test, model.predict_proba(X_test), labels=model.classes_)
+    for name, model in probability_models.items()
+}, name="held_out_log_loss").to_frame()
+```
+
+The baseline ignores the features. A lower held-out log loss indicates better probability predictions on this split; a few selected specimens cannot establish that. For tuning, use `GridSearchCV` on the training data with `scoring="neg_log_loss"`, then evaluate the selected model once on an untouched test set. Choose group or time folds when rows share a patient, customer, or time period.
+
+## Read a three-class prediction {#use-the-multiclass-estimators}
+
+An Iris flower can be setosa, versicolor, or virginica. Fit the tree and forest on the same training flowers.
+
+```{python}
+X_train, X_test, y_train, y_test = split(load_iris(as_frame=True))
+tree = pt.PartitionTreeClassifier(random_state=seed).fit(X_train, y_train)
+forest = pt.PartitionForestClassifier(random_state=seed).fit(X_train, y_train)
 ```
 
 ```{python}
-y_pred_cart = cart.predict(X_test)
-y_proba_cart = cart.predict_proba(X_test)
-y_pred_train_cart = cart.predict(X_train)
-y_proba_train_cart = cart.predict_proba(X_train)
-logloss_cart = log_loss(y_test, y_proba_cart)
-acc_cart = accuracy_score(y_test, y_pred_cart)
-
-logloss_cart, acc_cart, log_loss(y_train, y_proba_train_cart), accuracy_score(y_train, y_pred_train_cart)
+#| fig-alt: "Three matrices show class probabilities from two classifiers for Iris specimens 42, 77 and 138. Models give different probabilities to versicolor and virginica for flower 138."
+flowers = {"Partition tree": tree, "Partition forest": forest}
+plot_specimens(flowers, X_test.loc[[42, 77, 138]], y_test)
 ```
+
+Follow **138**, a virginica, across the last panel. The ordinary tree predicts virginica. The forest predicts versicolor. Looking at the neighboring probability shows how close that decision was.
+
+## Which species are confused across all held-out flowers?
+
+Each panel uses the same 38 test flowers. Follow the **virginica row** to see how often a classifier calls a virginica versicolor. The cell on the other side of the diagonal counts errors in the opposite direction.
 
 ```{python}
-from partition_tree.sklearn import PartitionForestClassifier
-
-pf = PartitionForestClassifier(
-    n_estimators=50,
-    random_state=42,
-    max_samples=1,
-    max_features=1,
-    min_samples_xy=0,
-    max_leaves=10000,
-    max_depth=10000,
-)
-
-pf.fit(X_train, y_train)
+#| fig-alt: "Two confusion matrices for 38 held-out Iris flowers. Counts by observed and predicted species show the direction of errors for each classifier."
+classes = tree.classes_
+matrices = {
+    name: confusion_matrix(y_test, model.predict(X_test), labels=classes)
+    for name, model in flowers.items()
+}
+plot_confusions(matrices, classes, y_test)
 ```
 
-```{python}
-y_pred_pf = pf.predict(X_test)
-y_proba_pf = pf.predict_proba(X_test)
-y_pred_train_pf = pf.predict(X_train)
-y_proba_train_pf = pf.predict_proba(X_train)
-
-logloss_pf = log_loss(y_test, y_proba_pf)
-acc_pf = accuracy_score(y_test, y_pred_pf)
-logloss_pf, acc_pf, log_loss(y_train, y_proba_train_pf), accuracy_score(y_train, y_pred_train_pf)
-```
-
-```{python}
-from sklearn.ensemble import RandomForestClassifier
-
-random_forest = RandomForestClassifier(
-    n_estimators=50,
-    random_state=42,
-    max_depth=50,
-    min_samples_leaf=1,
-    bootstrap=False,
-    criterion="log_loss",
-)
-random_forest.fit(X_train, y_train)
-```
-
-
-```{python}
-y_pred_rf = random_forest.predict(X_test)
-y_proba_rf = random_forest.predict_proba(X_test)
-y_pred_train_rf = random_forest.predict(X_train)
-y_proba_train_rf = random_forest.predict_proba(X_train)
-
-logloss_rf = log_loss(y_test, y_proba_rf)
-acc_rf = accuracy_score(y_test, y_pred_rf)
-logloss_rf, acc_rf, log_loss(y_train, y_proba_train_rf), accuracy_score(y_train, y_pred_train_rf)
-```
-
-
-```{python}
-
-comparison_df = pd.DataFrame({
-    "Model": ["PartitionTree", "PartitionForest", "DecisionTree (CART)", "RandomForest"],
-    "Log Loss": [logloss_pt, logloss_pf, logloss_cart, logloss_rf],
-    "Accuracy": [acc_pt, acc_pf, acc_cart, acc_rf],
-})
-
-comparison_df.sort_values("Log Loss")
-```
+[Compare estimator families](../estimators.qmd) · [Look up a classifier](../api.qmd)

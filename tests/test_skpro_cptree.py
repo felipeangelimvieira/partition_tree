@@ -8,17 +8,14 @@ from sklearn.datasets import make_regression, load_diabetes
 from sklearn.model_selection import train_test_split
 from skpro.metrics import CRPS
 
-from partition_tree.estimators import (
-    Domain,
-    PartitionForestRegressorSkpro,
-    PartitionTreeRegressorSkpro,
-)
+from partition_tree import Domain
+from partition_tree.skpro import PartitionForestRegressor, PartitionTreeRegressor
 from partition_tree.skpro.distribution import IntervalDistribution
 
 
 def test_cptree_skpro_predict_proba_matches_mean():
     X, y = make_regression(n_samples=30, n_features=3, noise=0.1, random_state=0)
-    est = PartitionTreeRegressorSkpro(max_depth=2, max_leaves=20, min_samples_split=2)
+    est = PartitionTreeRegressor(max_depth=2, max_leaves=20, min_samples_split=2)
 
     est.fit(X, y)
 
@@ -35,7 +32,7 @@ def test_cptree_skpro_predict_proba_matches_mean():
 
 
 def test_cptree_skpro_check_estimator():
-    estimator = PartitionTreeRegressorSkpro(
+    estimator = PartitionTreeRegressor(
         max_depth=2, max_leaves=20, min_samples_split=2
     )
     # skpro's check_estimator exercises fit/predict/proba contracts
@@ -53,7 +50,7 @@ def test_cptree_skpro_crps_runs():
     y_train_df = pd.Series(y_train).to_frame("target")
     y_test_df = pd.Series(y_test).to_frame("target")
 
-    est = PartitionTreeRegressorSkpro(max_depth=2, max_leaves=30, min_samples_split=2)
+    est = PartitionTreeRegressor(max_depth=2, max_leaves=30, min_samples_split=2)
     est.fit(X_train, y_train_df)
 
     y_pred = est.predict_proba(X_test)
@@ -72,7 +69,7 @@ def test_predict_proba_pdfs_vary_across_samples():
     X = np.array([[0.3], [1.7], [2.4], [3.8]])
     y = np.array([0.0, 0.5, 2.0, 3.0])
 
-    est = PartitionTreeRegressorSkpro(
+    est = PartitionTreeRegressor(
         max_depth=2,
         max_leaves=20,
         min_samples_split=1,
@@ -106,7 +103,7 @@ def test_no_zero_pdf_for_training_samples():
     y = pd.DataFrame(y)
 
     # Use a simple tree that should cover all training points
-    tree = PartitionTreeRegressorSkpro(
+    tree = PartitionTreeRegressor(
         max_leaves=20,
         max_depth=5,
         min_samples_x=5.0,
@@ -182,13 +179,13 @@ def test_cptree_skpro_passes_dtype_overrides_to_backend():
     )
     y = pd.Series([10.0, 10.0, 20.0, 20.0, 30.0, 30.0], name="target").to_frame()
 
-    integer_model = PartitionTreeRegressorSkpro(
+    integer_model = PartitionTreeRegressor(
         max_depth=5,
         min_samples_split=2,
         random_state=42,
         dtype_overrides={"x1": Domain.integer()},
     )
-    quantized_model = PartitionTreeRegressorSkpro(
+    quantized_model = PartitionTreeRegressor(
         max_depth=5,
         min_samples_split=2,
         random_state=42,
@@ -213,7 +210,7 @@ def test_cptree_skpro_auto_dtype_override_detects_quantized_resolution():
     )
     y = pd.Series([10.0, 10.0, 20.0, 20.0, 30.0, 30.0], name="target").to_frame()
 
-    model = PartitionTreeRegressorSkpro(
+    model = PartitionTreeRegressor(
         max_depth=5,
         min_samples_split=2,
         random_state=42,
@@ -235,7 +232,7 @@ def test_cpforest_skpro_auto_dtype_override_detects_quantized_resolution():
     )
     y = pd.Series([10.0, 10.0, 20.0, 20.0, 30.0, 30.0], name="target").to_frame()
 
-    model = PartitionForestRegressorSkpro(
+    model = PartitionForestRegressor(
         n_estimators=2,
         max_depth=5,
         min_samples_split=2,

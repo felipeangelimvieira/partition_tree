@@ -1,0 +1,68 @@
+---
+title: "Citation"
+---
+
+If you use Partition Tree in research, cite the package and the paper describing
+the method you use. For work using both ordinary partition models and balancing
+weights, cite both papers.
+
+## Partition Tree and Forest
+
+For Partition Tree and Partition Forest methods, cite Felipe Angelim and
+Alessandro Leite (2026),
+[Partition Tree: Conditional Density Estimation over General Outcome Spaces](https://arxiv.org/abs/2602.04042).
+
+```bibtex
+@misc{angelim2026partitiontree,
+  title         = {Partition Tree: Conditional Density Estimation over General Outcome Spaces},
+  author        = {Angelim, Felipe and Leite, Alessandro},
+  year          = {2026},
+  eprint        = {2602.04042},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.LG},
+  doi           = {10.48550/arXiv.2602.04042},
+  url           = {https://arxiv.org/abs/2602.04042}
+}
+```
+
+## Balancing weights
+
+For Balancing Partition Tree and Balancing Partition Forest treatment weights,
+cite Felipe Angelim and Alessandro Leite (2026),
+[Balancing Partition Forest for Causal Weighting](https://arxiv.org/abs/2611.23524).
+
+```bibtex
+@misc{angelim2026balancingpartitionforest,
+  title         = {Balancing Partition Forest for Causal Weighting},
+  author        = {Angelim, Felipe and Leite, Alessandro},
+  year          = {2026},
+  eprint        = {2611.23524},
+  archivePrefix = {arXiv},
+  primaryClass  = {stat.ME},
+  doi           = {10.48550/arXiv.2611.23524},
+  url           = {https://arxiv.org/abs/2611.23524}
+}
+```
+
+## Python package
+
+Cite the [Partition Tree software repository](https://github.com/felipeangelimvieira/partition_tree)
+to credit the implementation. Include the package version used in your methods
+or software environment description. You can retrieve it with:
+
+```python
+from importlib.metadata import version
+
+print(version("partition_tree"))
+```
+
+```bibtex
+@misc{partition_tree,
+  title        = {{Partition Tree}: Python package},
+  author       = {Angelim, Felipe},
+  howpublished = {Software},
+  url          = {https://github.com/felipeangelimvieira/partition_tree}
+}
+```
+
+For an unreleased checkout, also report the Git commit used.

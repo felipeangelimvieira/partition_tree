@@ -90,9 +90,9 @@ fn partition_tree_accuracy_above_threshold() {
         /* min_volume_fraction */ 0.0,
         /* max_depth */ 100000,
         /* min_samples_split */ 2.0,
-        /* max_samples */ None,
-        /* replace */ false,
-        /* max_features */ None,
+        /* row_subsampling_per_tree */ None,
+        /* row_subsampling_per_tree_with_replacement */ false,
+        /* col_subsample_per_node */ None,
         /* loss */ None,
         /* seed */ Some(42),
         /* dtype_overrides */ std::collections::HashMap::new(),
@@ -138,9 +138,9 @@ fn partition_forest_accuracy_above_threshold() {
         /* min_volume_fraction */ 0.0,
         /* max_depth */ 100000,
         /* min_samples_split */ 2.0,
-        /* max_samples */ None,
-        /* replace */ true,
-        /* max_features */ None,
+        /* row_subsampling_per_tree */ None,
+        /* row_subsampling_per_tree_with_replacement */ true,
+        /* col_subsample_per_node */ None,
         /* loss */ None,
         /* seed */ Some(42),
         /* dtype_overrides */ std::collections::HashMap::new(),
@@ -159,7 +159,13 @@ fn partition_forest_accuracy_above_threshold() {
     let acc = accuracy(pred_col, true_col);
     eprintln!("PartitionForest accuracy: {acc:.4}");
 
-    let min_accuracy = 0.9794;
+    // 0.9794 characterised the mass-weighted forest mixture. Commit 5998742
+    // made `PiecewiseConstantDistribution::ensemble` weight each tree equally
+    // (1/k) after normalising it by its own total mass, which is the intended
+    // semantics and flips one borderline digit of 1797 (0.9794 -> 0.9789).
+    // Verified by running this test at 5998742^, where it still reads 0.9794.
+    // Relaxed with headroom rather than re-pinned to the observed value.
+    let min_accuracy = 0.9780;
     assert!(
         acc >= min_accuracy,
         "PartitionForest accuracy {acc:.4} should be >= {min_accuracy:.4}"
