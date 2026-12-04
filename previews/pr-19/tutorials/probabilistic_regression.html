@@ -257,7 +257,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 
 <p>How likely is each shipment to miss a <strong>35-minute deadline</strong>? Use <code>partition_tree.skpro</code> to fit conditional distributions, select a shipment by ID, and query its arrival time. Install <code>partition-tree[skpro]</code> and <code>matplotlib</code> to run the complete walkthrough. The shipments below are simulated independently with a fixed seed; they are not recorded operational deliveries. Route distance shifts the mean and rain increases the spread, giving us a known distribution for checking the forecasts.</p>
-<div id="2403eece" class="cell" data-execution_count="1">
+<div id="3ae2df20" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">numpy</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">np</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -284,7 +284,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="read-the-forecast-for-one-shipment" class="level2">
 <h2 class="anchored" data-anchor-id="read-the-forecast-for-one-shipment">Read the forecast for one shipment</h2>
 <p>Each row of <code>X_train</code> describes a route, and the matching row in <code>y_train</code> gives its delivery time in minutes. <code>predict_proba</code> returns a distribution for every supplied row. Select one with its shipment ID.</p>
-<div id="451f0cd2" class="cell" data-execution_count="2">
+<div id="821eabcb" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">tree</span> <span class="pt-o">=</span> <span class="pt-n">skpro</span><span class="pt-o">.</span><span class="pt-nf">PartitionTreeRegressor</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">1607</span><span class="pt-p">)</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">tree</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -339,7 +339,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="compare-three-predictive-distributions" class="level2">
 <h2 class="anchored" data-anchor-id="compare-three-predictive-distributions">Compare three predictive distributions</h2>
 <p>Start with <strong>test-7</strong>, a 14.6 km trip in the rain. Its observed time was 33.9 minutes. Each panel shows the full density for this shipment after fitting on the same 1,600 training examples. Compare the rust tail with the <code>1 - one.cdf(35)</code> query above: that area is the chance of missing the deadline.</p>
-<div id="46d451cf" class="cell" data-execution_count="3">
+<div id="6cd50f55" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forest</span> <span class="pt-o">=</span> <span class="pt-n">skpro</span><span class="pt-o">.</span><span class="pt-nf">PartitionForestRegressor</span><span class="pt-p">(</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">1607</span><span class="pt-p">,</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">,</span></span>
@@ -356,7 +356,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>    <span class="pt-s2">"Flow"</span><span class="pt-p">:</span> <span class="pt-n">flow</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">shipment</span><span class="pt-p">),</span></span>
 <span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a><span class="pt-p">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="41143e7f" class="cell" data-execution_count="4">
+<div id="b3d7104f" class="cell" data-execution_count="4">
 <details class="code-fold">
 <summary>Draw the exact PDF between each pair of fitted boundaries</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">matplotlib.pyplot</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">plt</span></span>
@@ -432,7 +432,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="rounded-outcomes" class="level2">
 <h2 class="anchored" data-anchor-id="rounded-outcomes">Work with rounded outcomes</h2>
 <p>Suppose delivery times are recorded to the nearest two minutes. Round the training outcomes to that grid and pass the known recording resolution to Flow with <code>Domain.quantized_continuous(2.0)</code>.</p>
-<div id="959850b7" class="cell" data-execution_count="5">
+<div id="02888e14" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">Domain</span></span>
 <span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">resolution</span> <span class="pt-o">=</span> <span class="pt-mf">2.0</span></span>
@@ -482,7 +482,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <p><code>pmf(36)</code> gives the probability of the 36-minute recording. The late probability includes every recording from 36 minutes onward.</p>
-<div id="5f87fe52" class="cell" data-execution_count="6">
+<div id="074aa341" class="cell" data-execution_count="6">
 <details class="code-fold">
 <summary>Plot the probability of every possible recorded time</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">recorded_actual</span> <span class="pt-o">=</span> <span class="pt-n">resolution</span> <span class="pt-o">*</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">round</span><span class="pt-p">(</span><span class="pt-n">actual</span> <span class="pt-o">/</span> <span class="pt-n">resolution</span><span class="pt-p">)</span></span>
@@ -531,7 +531,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="validate-intervals-and-the-full-distribution" class="level2">
 <h2 class="anchored" data-anchor-id="validate-intervals-and-the-full-distribution">Validate intervals and the full distribution</h2>
 <p>Evaluate all held-out shipments, not only <code>test-7</code>. A central 90% interval should contain roughly 90% of outcomes over repeated comparable forecasts. Report its average width too: coverage alone rewards unnecessarily wide intervals. CRPS evaluates the full predictive distribution and has the target’s units; lower is better.</p>
-<div id="bc601902" class="cell" data-execution_count="7">
+<div id="35d5f619" class="cell" data-execution_count="7">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">distribution_metrics</span> <span class="pt-o">=</span> <span class="pt-p">{}</span></span>
 <span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="pt-k">for</span> <span class="pt-n">name</span><span class="pt-p">,</span> <span class="pt-n">model</span> <span class="pt-ow">in</span> <span class="pt-p">{</span><span class="pt-s2">"Partition tree"</span><span class="pt-p">:</span> <span class="pt-n">tree</span><span class="pt-p">,</span> <span class="pt-s2">"Partition forest"</span><span class="pt-p">:</span> <span class="pt-n">forest</span><span class="pt-p">,</span> <span class="pt-s2">"Flow"</span><span class="pt-p">:</span> <span class="pt-n">flow</span><span class="pt-p">}</span><span class="pt-o">.</span><span class="pt-nf">items</span><span class="pt-p">():</span></span>
 <span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">law</span> <span class="pt-o">=</span> <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">)</span></span>
@@ -610,7 +610,7 @@ Comparing the same 400/400 held-out shipments</code></pre>
 </div>
 <p>All scores use the same finite rows for every model, with exclusions reported above. Investigate nonfinite forecasts before interpreting the comparison; excluding unsupported shipments changes the evaluated population. Check coverage separately for rainy and dry routes as well: aggregate coverage can hide a poorly calibrated subgroup. For tuning, reserve a validation split inside the training data, compare a small set of depth or support settings by CRPS, then evaluate the selected settings once on untouched test shipments. Use time or group splits when shipments are dependent. See the <a href="../estimators.html">Estimator Guide</a> for family-specific controls.</p>
 <p>Flow can reserve its own validation rows and stop adding layers when the validation score stops improving. These rows come only from <code>X_train</code>; the test shipments remain untouched during fitting.</p>
-<div id="7341fa37" class="cell" data-execution_count="8">
+<div id="e1a428f7" class="cell" data-execution_count="8">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">early_flow</span> <span class="pt-o">=</span> <span class="pt-n">skpro</span><span class="pt-o">.</span><span class="pt-nf">FlowPartitionTreeRegressor</span><span class="pt-p">(</span></span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_rounds</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">validation_fraction</span><span class="pt-o">=</span><span class="pt-mf">0.2</span><span class="pt-p">,</span></span>
