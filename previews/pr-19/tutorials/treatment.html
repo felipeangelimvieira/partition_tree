@@ -290,7 +290,7 @@ window.Quarto = {
 <section id="binary-exposure-score-the-actual-assignment" class="level2">
 <h2 class="anchored" data-anchor-id="binary-exposure-score-the-actual-assignment">Binary treatment: score the actual ad assignment</h2>
 <p>In this seeded campaign, engaged customers have an 80% chance of seeing an ad; other customers have a 20% chance. Engagement is equally likely in the population, so the population ad probability is one-half. Dose also depends on engagement. We hold out customers to inspect how weighting changes the association between engagement and assignment.</p>
-<div id="4d9fe462" class="cell" data-execution_count="1">
+<div id="248d98e9" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">functools</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">partial</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">numpy</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">np</span></span>
@@ -323,7 +323,7 @@ window.Quarto = {
 <span id="cb1-30"><a href="#cb1-30" aria-hidden="true" tabindex="-1"></a><span class="pt-n">treatment_train</span><span class="pt-p">,</span> <span class="pt-n">treatment_test</span> <span class="pt-o">=</span> <span class="pt-n">exposure_train</span><span class="pt-p">,</span> <span class="pt-n">exposure_test</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>Pass the covariate frame and the one-column treatment frame with the same rows in the same order. A balancing tree returns the forward ratio <span class="math inline">\(p(t\mid x)/p(t)\)</span>. Its reciprocal is the stabilized weight. We follow Maya (<code>test-0</code>) and Leon (<code>test-1538</code>) through the examples.</p>
-<div id="ad65c545" class="cell" data-execution_count="2">
+<div id="aaf46982" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">model</span> <span class="pt-o">=</span> <span class="pt-n">skcausal</span><span class="pt-o">.</span><span class="pt-nf">BalancingPartitionTreeDensity</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">6429</span><span class="pt-p">)</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">treatment_train</span><span class="pt-p">)</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">ratio</span> <span class="pt-o">=</span> <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict_density</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">,</span> <span class="pt-n">treatment_test</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">ravel</span><span class="pt-p">()</span></span>
@@ -368,7 +368,7 @@ window.Quarto = {
 </div>
 </div>
 <p>For a conditional adapter, the returned score is <span class="math inline">\(p(t\mid x)\)</span> itself. Divide the training marginal <span class="math inline">\(p(t)\)</span> by that score. Both calculations are shown on the same weight scale in the right-hand panel.</p>
-<div id="db8cb36b" class="cell" data-execution_count="3">
+<div id="79b9c4fd" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">conditional</span> <span class="pt-o">=</span> <span class="pt-n">skcausal</span><span class="pt-o">.</span><span class="pt-nf">PartitionTreeDensity</span><span class="pt-p">()</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">conditional</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">treatment_train</span><span class="pt-p">)</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">probability</span> <span class="pt-o">=</span> <span class="pt-n">conditional</span><span class="pt-o">.</span><span class="pt-nf">predict_density</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">,</span> <span class="pt-n">treatment_test</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">ravel</span><span class="pt-p">()</span></span>
@@ -424,7 +424,7 @@ window.Quarto = {
 </div>
 </div>
 </div>
-<div id="519505e3" class="cell" data-execution_count="4">
+<div id="fc095cfa" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">adapters</span> <span class="pt-o">=</span> <span class="pt-p">{</span></span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-s2">"Partition tree"</span><span class="pt-p">:</span> <span class="pt-n">skcausal</span><span class="pt-o">.</span><span class="pt-n">PartitionTreeDensity</span><span class="pt-p">,</span></span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-s2">"Partition forest"</span><span class="pt-p">:</span> <span class="pt-n">skcausal</span><span class="pt-o">.</span><span class="pt-n">PartitionForestDensity</span><span class="pt-p">,</span></span>
@@ -439,7 +439,7 @@ window.Quarto = {
 <span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a><span class="pt-p">}</span></span>
 <span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a><span class="pt-n">binary_adapters</span> <span class="pt-o">=</span> <span class="pt-p">{</span><span class="pt-n">name</span><span class="pt-p">:</span> <span class="pt-bp">cls</span><span class="pt-p">()</span> <span class="pt-k">for</span> <span class="pt-n">name</span><span class="pt-p">,</span> <span class="pt-bp">cls</span> <span class="pt-ow">in</span> <span class="pt-n">adapters</span><span class="pt-o">.</span><span class="pt-nf">items</span><span class="pt-p">()</span> <span class="pt-k">if</span> <span class="pt-n">name</span> <span class="pt-o">!=</span> <span class="pt-s2">"Flow"</span><span class="pt-p">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="9d528a5e" class="cell" data-execution_count="5">
+<div id="59130357" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>Fit aligned treatment rows and convert scores to weights</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-k">def</span><span class="pt-w"> </span><span class="pt-nf">fitted_scores</span><span class="pt-p">(</span><span class="pt-n">adapters</span><span class="pt-p">,</span> <span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">X_test</span><span class="pt-p">,</span> <span class="pt-n">train_treatment</span><span class="pt-p">,</span> <span class="pt-n">test_treatment</span><span class="pt-p">):</span></span>
@@ -467,7 +467,7 @@ window.Quarto = {
 <span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-k">return</span> <span class="pt-n">weights</span><span class="pt-o">.</span><span class="pt-nf">where</span><span class="pt-p">(</span><span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">isfinite</span><span class="pt-p">(</span><span class="pt-n">weights</span><span class="pt-p">)</span> <span class="pt-o">&amp;</span> <span class="pt-n">weights</span><span class="pt-o">.</span><span class="pt-nf">gt</span><span class="pt-p">(</span><span class="pt-mi">0</span><span class="pt-p">))</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 </div>
-<div id="b49d7bbd" class="cell" data-execution_count="6">
+<div id="9e8d0d96" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">binary_scores</span> <span class="pt-o">=</span> <span class="pt-nf">fitted_scores</span><span class="pt-p">(</span></span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">binary_adapters</span><span class="pt-p">,</span> <span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">X_test</span><span class="pt-p">,</span> <span class="pt-n">treatment_train</span><span class="pt-p">,</span> <span class="pt-n">treatment_test</span></span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
@@ -478,7 +478,7 @@ window.Quarto = {
 <span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
 <span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="pt-n">binary_weights</span> <span class="pt-o">=</span> <span class="pt-nf">stabilized_weights</span><span class="pt-p">(</span><span class="pt-n">binary_adapters</span><span class="pt-p">,</span> <span class="pt-n">binary_scores</span><span class="pt-p">,</span> <span class="pt-n">treatment_marginal</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="9ddd9904" class="cell" data-execution_count="7">
+<div id="0da67500" class="cell" data-execution_count="7">
 <details class="code-fold">
 <summary>Plot scores and weights for two held-out customers</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">matplotlib.pyplot</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">plt</span></span>
@@ -568,7 +568,7 @@ window.Quarto = {
 <section id="check-engagement-balance-on-held-out-customers" class="level2">
 <h2 class="anchored" data-anchor-id="check-engagement-balance-on-held-out-customers">Check engagement balance on held-out customers</h2>
 <p>Compare engagement within the shown and control groups before and after weighting. Use the same common set of rows with finite, positive weights from every model for all comparisons. These are covariate balance diagnostics, not estimates of an ad effect.</p>
-<div id="61f00f21" class="cell" data-execution_count="8">
+<div id="de6a2ff4" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>Compare within-group engagement rates on common eligible rows</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">eligible</span> <span class="pt-o">=</span> <span class="pt-p">(</span><span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">isfinite</span><span class="pt-p">(</span><span class="pt-n">binary_weights</span><span class="pt-p">)</span> <span class="pt-o">&amp;</span> <span class="pt-n">binary_weights</span><span class="pt-o">.</span><span class="pt-nf">gt</span><span class="pt-p">(</span><span class="pt-mi">0</span><span class="pt-p">))</span><span class="pt-o">.</span><span class="pt-nf">all</span><span class="pt-p">(</span><span class="pt-n">axis</span><span class="pt-o">=</span><span class="pt-mi">1</span><span class="pt-p">)</span></span>
@@ -639,7 +639,7 @@ Eligible group sizes: {'control': 804, 'shown': 796}</code></pre>
 <section id="continuous-dose-compare-density-at-the-recorded-value" class="level2">
 <h2 class="anchored" data-anchor-id="continuous-dose-compare-density-at-the-recorded-value">Continuous dose: compare density at the recorded value</h2>
 <p>Maya and Leon are two held-out customers who both went without an ad and received about one-third of a full dose. The known conditional dose densities are <span class="math inline">\(2d\)</span> for engaged customers and <span class="math inline">\(2(1-d)\)</span> for less engaged customers. The population marginal dose density is one, so the conditional-model weight is <span class="math inline">\(1/\widehat f(d\mid x)\)</span>. In observational data, estimate that marginal from the training data.</p>
-<div id="2ff79ab0" class="cell" data-execution_count="9">
+<div id="66991614" class="cell" data-execution_count="9">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">dose_model</span> <span class="pt-o">=</span> <span class="pt-n">skcausal</span><span class="pt-o">.</span><span class="pt-nf">PartitionTreeDensity</span><span class="pt-p">()</span></span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">dose_model</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">dose_train</span><span class="pt-p">)</span></span>
 <span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">dose_density</span> <span class="pt-o">=</span> <span class="pt-n">dose_model</span><span class="pt-o">.</span><span class="pt-nf">predict_density</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-o">.</span><span class="pt-n">loc</span><span class="pt-p">[</span><span class="pt-n">people</span><span class="pt-p">],</span> <span class="pt-n">dose_test</span><span class="pt-o">.</span><span class="pt-n">loc</span><span class="pt-p">[</span><span class="pt-n">people</span><span class="pt-p">])</span></span>
@@ -674,7 +674,7 @@ Eligible group sizes: {'control': 804, 'shown': 796}</code></pre>
 </div>
 </div>
 </div>
-<div id="fbc0e5fe" class="cell" data-execution_count="10">
+<div id="53601b36" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>Fit the five continuous-dose comparisons</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">numeric_adapters</span> <span class="pt-o">=</span> <span class="pt-p">{</span><span class="pt-n">name</span><span class="pt-p">:</span> <span class="pt-bp">cls</span><span class="pt-p">()</span> <span class="pt-k">for</span> <span class="pt-n">name</span><span class="pt-p">,</span> <span class="pt-bp">cls</span> <span class="pt-ow">in</span> <span class="pt-n">adapters</span><span class="pt-o">.</span><span class="pt-nf">items</span><span class="pt-p">()}</span></span>
@@ -682,7 +682,7 @@ Eligible group sizes: {'control': 804, 'shown': 796}</code></pre>
 <span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">dose_weights</span> <span class="pt-o">=</span> <span class="pt-nf">stabilized_weights</span><span class="pt-p">(</span><span class="pt-n">numeric_adapters</span><span class="pt-p">,</span> <span class="pt-n">dose_scores</span><span class="pt-p">,</span> <span class="pt-n">marginal</span><span class="pt-o">=</span><span class="pt-mf">1.0</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 </div>
-<div id="5e40a362" class="cell" data-execution_count="11">
+<div id="8cd46454" class="cell" data-execution_count="11">
 <details class="code-fold">
 <summary>Plot the continuous-dose scores and weights</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">weight_plot</span><span class="pt-p">(</span></span>
@@ -698,7 +698,7 @@ Eligible group sizes: {'control': 804, 'shown': 796}</code></pre>
 </div>
 </div>
 <p>Density has units of inverse dose and may exceed one. To see how a zero score affects the calculation, count invalid weights across all held-out customers. Zero, negative, or nonfinite scores cannot produce a usable inverse weight; mark them missing rather than silently treating them as unit weights. A balancing adapter can return a unit ratio outside its fitted support, so check the observed dose range as well.</p>
-<div id="abb7b1e2" class="cell" data-execution_count="12">
+<div id="b0122c37" class="cell" data-execution_count="12">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">inside</span> <span class="pt-o">=</span> <span class="pt-n">dose_test</span><span class="pt-p">[</span><span class="pt-s2">"dose"</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">between</span><span class="pt-p">(</span><span class="pt-n">dose_train</span><span class="pt-p">[</span><span class="pt-s2">"dose"</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">min</span><span class="pt-p">(),</span> <span class="pt-n">dose_train</span><span class="pt-p">[</span><span class="pt-s2">"dose"</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">max</span><span class="pt-p">())</span></span>
 <span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="pt-nb">print</span><span class="pt-p">(</span><span class="pt-s2">"Outside the observed training range:"</span><span class="pt-p">,</span> <span class="pt-p">(</span><span class="pt-o">~</span><span class="pt-n">inside</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">sum</span><span class="pt-p">())</span></span>
 <span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">invalid</span> <span class="pt-o">=</span> <span class="pt-n">dose_weights</span><span class="pt-o">.</span><span class="pt-nf">isna</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">sum</span><span class="pt-p">()</span></span>
@@ -712,7 +712,7 @@ Undefined weights by affected model: {'Partition tree': 1}</code></pre>
 <section id="joint-treatment-score-the-ad-and-dose-together" class="level2">
 <h2 class="anchored" data-anchor-id="joint-treatment-score-the-ad-and-dose-together">Joint treatment: score the ad and dose together</h2>
 <p>Now pass two treatment columns. The conditional score is the joint density of this dose and this exposure. The marginal density of a control assignment at dose <span class="math inline">\(d\)</span> is <span class="math inline">\(0.8(1-d)+0.2d\)</span>; for an exposed customer it is <span class="math inline">\(0.2(1-d)+0.8d\)</span>. Each balancing adapter learns a joint reference directly.</p>
-<div id="95eec5e2" class="cell" data-execution_count="13">
+<div id="9c6dbcfd" class="cell" data-execution_count="13">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">joint_train</span> <span class="pt-o">=</span> <span class="pt-n">exposure_train</span><span class="pt-o">.</span><span class="pt-nf">join</span><span class="pt-p">(</span><span class="pt-n">dose_train</span><span class="pt-p">)</span></span>
 <span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">joint_test</span> <span class="pt-o">=</span> <span class="pt-n">exposure_test</span><span class="pt-o">.</span><span class="pt-nf">join</span><span class="pt-p">(</span><span class="pt-n">dose_test</span><span class="pt-p">)</span></span>
 <span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">joint_model</span> <span class="pt-o">=</span> <span class="pt-n">skcausal</span><span class="pt-o">.</span><span class="pt-nf">BalancingPartitionTreeDensity</span><span class="pt-p">(</span><span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">6429</span><span class="pt-p">)</span></span>
@@ -749,7 +749,7 @@ Undefined weights by affected model: {'Partition tree': 1}</code></pre>
 </div>
 </div>
 </div>
-<div id="75e8437d" class="cell" data-execution_count="14">
+<div id="cf377d3b" class="cell" data-execution_count="14">
 <details class="code-fold">
 <summary>Fit all four joint-treatment comparisons</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">joint_names</span> <span class="pt-o">=</span> <span class="pt-p">[</span></span>
@@ -762,7 +762,7 @@ Undefined weights by affected model: {'Partition tree': 1}</code></pre>
 <span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a><span class="pt-n">joint_scores</span> <span class="pt-o">=</span> <span class="pt-nf">fitted_scores</span><span class="pt-p">(</span><span class="pt-n">joint_adapters</span><span class="pt-p">,</span> <span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">X_test</span><span class="pt-p">,</span> <span class="pt-n">joint_train</span><span class="pt-p">,</span> <span class="pt-n">joint_test</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 </div>
-<div id="aaa708bc" class="cell" data-execution_count="15">
+<div id="6732a4ee" class="cell" data-execution_count="15">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">dose</span> <span class="pt-o">=</span> <span class="pt-n">dose_test</span><span class="pt-p">[</span><span class="pt-s2">"dose"</span><span class="pt-p">]</span></span>
 <span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">shown_density</span> <span class="pt-o">=</span> <span class="pt-mf">0.2</span> <span class="pt-o">*</span> <span class="pt-p">(</span><span class="pt-mi">1</span> <span class="pt-o">-</span> <span class="pt-n">dose</span><span class="pt-p">)</span> <span class="pt-o">+</span> <span class="pt-mf">0.8</span> <span class="pt-o">*</span> <span class="pt-n">dose</span></span>
 <span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">joint_marginal</span> <span class="pt-o">=</span> <span class="pt-n">shown_density</span><span class="pt-o">.</span><span class="pt-nf">where</span><span class="pt-p">(</span></span>
@@ -770,7 +770,7 @@ Undefined weights by affected model: {'Partition tree': 1}</code></pre>
 <span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
 <span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="pt-n">joint_weights</span> <span class="pt-o">=</span> <span class="pt-nf">stabilized_weights</span><span class="pt-p">(</span><span class="pt-n">joint_adapters</span><span class="pt-p">,</span> <span class="pt-n">joint_scores</span><span class="pt-p">,</span> <span class="pt-n">joint_marginal</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="7af5dc02" class="cell" data-execution_count="16">
+<div id="cf00266b" class="cell" data-execution_count="16">
 <details class="code-fold">
 <summary>Plot the joint-treatment scores and weights</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">weight_plot</span><span class="pt-p">(</span></span>
@@ -867,7 +867,7 @@ Undefined weights by affected model: {'Partition tree': 1}</code></pre>
 <section id="validate-weights-before-using-them-downstream" class="level2">
 <h2 class="anchored" data-anchor-id="validate-weights-before-using-them-downstream">Validate weights before using them downstream</h2>
 <p>Alongside covariate balance, inspect the weight distribution and effective sample size. For positive weights, <span class="math inline">\(\mathrm{ESS}=(\sum_i w_i)^2/\sum_i w_i^2\)</span>; a few dominant weights can make it much smaller than the row count.</p>
-<div id="b90ee0a0" class="cell" data-execution_count="17">
+<div id="185afe4f" class="cell" data-execution_count="17">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">weight_diagnostics</span> <span class="pt-o">=</span> <span class="pt-p">[]</span></span>
 <span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="pt-k">for</span> <span class="pt-n">name</span><span class="pt-p">,</span> <span class="pt-n">values</span> <span class="pt-ow">in</span> <span class="pt-n">binary_weights</span><span class="pt-o">.</span><span class="pt-nf">items</span><span class="pt-p">():</span></span>
 <span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">valid</span> <span class="pt-o">=</span> <span class="pt-n">values</span><span class="pt-p">[</span><span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">isfinite</span><span class="pt-p">(</span><span class="pt-n">values</span><span class="pt-p">)</span> <span class="pt-o">&amp;</span> <span class="pt-n">values</span><span class="pt-o">.</span><span class="pt-nf">gt</span><span class="pt-p">(</span><span class="pt-mi">0</span><span class="pt-p">)]</span></span>
