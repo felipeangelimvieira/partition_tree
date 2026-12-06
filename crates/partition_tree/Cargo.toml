@@ -66,5 +66,5 @@ name = "flow_bench"
 harness = false
 
 [[bench]]
-name = "mi_bench"
+name = "balancing_bench"
 harness = false

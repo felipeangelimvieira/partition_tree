@@ -253,7 +253,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         except ValueError:
             raise
         except Exception as e:
-            raise ValueError(f"Error fitting PartitionTreeRegressorSkpro: {e}")
+            raise ValueError(f"Error fitting {type(self).__name__}: {e}") from e
         return self
 
     def _predict(self, X):
@@ -445,14 +445,6 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             ``x_split_backend="histogram"``.
         loss : str, optional
             Optional Rust loss function name.
-        output_distribution : {"merged", "mixture"}, default="merged"
-            How per-tree predictive distributions are combined in
-            ``predict_proba``:
-
-            * ``"merged"`` builds one :class:`IntervalDistribution` by merging
-              tree distributions via ``IntervalDistribution.from_mixture``.
-            * ``"mixture"`` keeps each tree distribution and combines them as a
-              :class:`MixtureIntervalDistribution` without upfront merging.
         random_state : int, default=42
             RNG seed for tree-level stochasticity.
         dtype_overrides : str or dict-like, default="auto"

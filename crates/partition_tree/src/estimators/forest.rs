@@ -23,6 +23,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::artifact::{ArtifactOptions, LoadError, LoadOptions, ModelPersistence, SaveError};
+use crate::binning::{default_max_bins, validate_max_bins};
 use crate::dataset_view::{LogicalDType, PolarsDatasetView};
 use crate::dtype_plugin::DTypeRegistry;
 use crate::estimators::partition_state::{
@@ -38,7 +39,7 @@ use crate::split_result::SplitRestrictions;
 use crate::tree::Tree;
 use crate::tree_builder::{TreeBuilder, TreeBuilderConfig};
 use crate::x_split::histogram::HistogramXSplitStrategy;
-use crate::x_split::{XHistogramConfig, XSplitBackend, default_x_max_bins, validate_x_max_bins};
+use crate::x_split::{XHistogramConfig, XSplitBackend};
 
 // ---------------------------------------------------------------------------
 // PartitionForest
@@ -185,7 +186,7 @@ pub struct PartitionForestParams {
     pub x_split_backend: XSplitBackend,
     /// Bin budget per numeric feature. Used only when `x_split_backend` is
     /// [`XSplitBackend::Histogram`].
-    #[serde(default = "default_x_max_bins")]
+    #[serde(default = "default_max_bins")]
     pub x_max_bins: usize,
     /// Per-column logical dtype overrides applied during fit and prediction.
     pub dtype_overrides: HashMap<String, LogicalDType>,
@@ -347,7 +348,7 @@ impl PartitionForest {
             col_subsample_per_node,
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
-            x_max_bins: default_x_max_bins(),
+            x_max_bins: default_max_bins(),
             dtype_overrides,
             loss: loss,
             seed: seed,
@@ -376,7 +377,7 @@ impl PartitionForest {
             col_subsample_per_node: None,
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
-            x_max_bins: default_x_max_bins(),
+            x_max_bins: default_max_bins(),
             dtype_overrides: HashMap::new(),
             loss: None,
         })
@@ -1293,7 +1294,7 @@ impl Estimator for PartitionForest {
             "col_subsample_per_node",
             self.params.col_subsample_per_node,
         )?;
-        validate_x_max_bins(self.params.x_max_bins).map_err(FitError::InvalidInput)?;
+        validate_max_bins("x_max_bins", self.params.x_max_bins).map_err(FitError::InvalidInput)?;
         if x.height() == 0 || x.height() != y.height() || y.width() == 0 {
             return Err(FitError::InvalidInput("expected aligned nonempty feature and target rows".into()));
         }
@@ -1445,7 +1446,7 @@ fn save_as_fit(error: SaveError) -> FitError {
 #[cfg(test)]
 mod x_split_tests {
     use super::*;
-    use crate::x_split::DEFAULT_X_HISTOGRAM_MAX_BINS;
+    use crate::DEFAULT_HISTOGRAM_MAX_BINS;
     use estimators::api::Estimator;
 
     fn make_step_xy(n: usize, step_at: f64) -> (DataFrame, DataFrame) {
@@ -1475,7 +1476,7 @@ mod x_split_tests {
     fn x_split_backend_defaults_to_histogram() {
         let forest = PartitionForest::with_defaults();
         assert_eq!(forest.params().x_split_backend, XSplitBackend::Histogram);
-        assert_eq!(forest.params().x_max_bins, DEFAULT_X_HISTOGRAM_MAX_BINS);
+        assert_eq!(forest.params().x_max_bins, DEFAULT_HISTOGRAM_MAX_BINS);
     }
 
     #[test]

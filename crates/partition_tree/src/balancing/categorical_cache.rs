@@ -11,11 +11,11 @@ use std::collections::HashMap;
 use crate::dataset_view::{DatasetView, LogicalDType};
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct MutualInformationCategoricalCache {
+pub(crate) struct BalancingCategoricalCache {
     first_occurrence: HashMap<String, HashMap<usize, u32>>,
 }
 
-impl MutualInformationCategoricalCache {
+impl BalancingCategoricalCache {
     pub(crate) fn fit(dataset: &dyn DatasetView) -> Self {
         let mut first_occurrence = HashMap::new();
         for column in dataset.columns() {
@@ -70,7 +70,7 @@ mod tests {
         ])
         .unwrap();
         let dataset = PolarsDatasetView::new(&frame);
-        let cache = MutualInformationCategoricalCache::fit(&dataset);
+        let cache = BalancingCategoricalCache::fit(&dataset);
 
         let column = dataset.column("g").unwrap();
         let first = cache

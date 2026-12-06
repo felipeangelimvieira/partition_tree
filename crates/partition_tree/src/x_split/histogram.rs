@@ -1,5 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
+use crate::binning::{BinBoundary, BinnedColumns, BinningColumn, MISSING_BIN};
 use crate::cell::Cell;
 use crate::column_split::clip_candidate_positions;
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, LogicalDTypeKind};
@@ -10,7 +11,6 @@ use crate::split_result::{
     SplitRestrictions,
 };
 use crate::split_searcher::XSplitStrategy;
-use crate::x_split::binning::{BinningColumn, MISSING_BIN, XBinBoundary, XBinnedFeatures};
 
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,7 +31,7 @@ struct HistogramCandidate {
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) struct HistogramXSplitStrategy {
-    bins: Arc<XBinnedFeatures>,
+    bins: Arc<BinnedColumns>,
     x_histograms: Option<Arc<Vec<OnceLock<XHistogram>>>>,
 }
 
@@ -47,7 +47,7 @@ impl HistogramXSplitStrategy {
             bins: Arc::clone(&self.bins),
             x_histograms: Some(self.x_histograms.clone().unwrap_or_else(|| {
                 Arc::new(
-                    (0..self.bins.features.len())
+                    (0..self.bins.columns.len())
                         .map(|_| OnceLock::new())
                         .collect(),
                 )
@@ -58,7 +58,7 @@ impl HistogramXSplitStrategy {
     #[allow(dead_code)]
     pub(crate) fn fit(dataset: &dyn DatasetView, max_bins: usize) -> Result<Self, String> {
         let columns = Self::binning_columns(dataset);
-        let bins = XBinnedFeatures::fit(dataset, &columns, max_bins, None)?;
+        let bins = BinnedColumns::fit(dataset, &columns, max_bins, None)?;
         Ok(Self {
             bins: Arc::new(bins),
             x_histograms: None,
@@ -72,7 +72,7 @@ impl HistogramXSplitStrategy {
         row_ids: &[u32],
     ) -> Result<Self, String> {
         let columns = Self::binning_columns(dataset);
-        let bins = XBinnedFeatures::fit(dataset, &columns, max_bins, Some(row_ids))?;
+        let bins = BinnedColumns::fit(dataset, &columns, max_bins, Some(row_ids))?;
         Ok(Self {
             bins: Arc::new(bins),
             x_histograms: None,
@@ -85,7 +85,7 @@ impl HistogramXSplitStrategy {
         row_ids: &[usize],
     ) -> Result<Self, String> {
         let columns = Self::binning_columns(dataset);
-        let bins = XBinnedFeatures::fit(dataset, &columns, max_bins, None)?.take_rows(row_ids)?;
+        let bins = BinnedColumns::fit(dataset, &columns, max_bins, None)?.take_rows(row_ids)?;
         Ok(Self {
             bins: Arc::new(bins),
             x_histograms: None,
@@ -110,7 +110,7 @@ impl HistogramXSplitStrategy {
 
 impl XSplitStrategy for HistogramXSplitStrategy {
     fn for_children(&self, kind: SplitKind) -> Option<Arc<dyn XSplitStrategy>> {
-        if self.bins.features.is_empty() {
+        if self.bins.columns.is_empty() {
             return None;
         }
         Some(Arc::new(match kind {
@@ -144,7 +144,7 @@ impl XSplitStrategy for HistogramXSplitStrategy {
         dataset_size: f64,
     ) -> Option<SplitPoint> {
         let col_name = col.name();
-        let (feature_index, feature) = self.bins.feature_with_index(col_name)?;
+        let (feature_index, feature) = self.bins.column_with_index(col_name)?;
         let sx = node.sorted.sorted_x.get(col_name)?;
         let sxy = node.sorted.sorted_xy.get(col_name)?;
         let weights_x = dataset.weights_x();
@@ -296,39 +296,39 @@ impl XSplitStrategy for HistogramXSplitStrategy {
     }
 }
 
-pub(crate) fn is_valid_candidate_boundary(left: XBinBoundary, right: XBinBoundary) -> bool {
+pub(crate) fn is_valid_candidate_boundary(left: BinBoundary, right: BinBoundary) -> bool {
     match (left, right) {
         (
-            XBinBoundary::Numeric { v_hi: left_hi, .. },
-            XBinBoundary::Numeric { v_lo: right_lo, .. },
+            BinBoundary::Numeric { v_hi: left_hi, .. },
+            BinBoundary::Numeric { v_lo: right_lo, .. },
         ) => (left_hi - right_lo).abs() >= f64::EPSILON,
-        (XBinBoundary::Integer { .. }, XBinBoundary::Integer { .. })
-        | (XBinBoundary::Quantized { .. }, XBinBoundary::Quantized { .. }) => true,
+        (BinBoundary::Integer { .. }, BinBoundary::Integer { .. })
+        | (BinBoundary::Quantized { .. }, BinBoundary::Quantized { .. }) => true,
         _ => unreachable!("histogram numeric boundary kind mismatch"),
     }
 }
 
 pub(crate) fn split_op(
-    left: XBinBoundary,
-    right: XBinBoundary,
+    left: BinBoundary,
+    right: BinBoundary,
     candidate_index: usize,
 ) -> Box<dyn SplitOp> {
     match (left, right) {
-        (XBinBoundary::Numeric { v_hi, .. }, XBinBoundary::Numeric { v_lo, .. }) => {
+        (BinBoundary::Numeric { v_hi, .. }, BinBoundary::Numeric { v_lo, .. }) => {
             Box::new(ContinuousSplitOp {
                 threshold: 0.5 * (v_hi + v_lo),
                 k_candidate: candidate_index,
                 p_xy: 0,
             })
         }
-        (XBinBoundary::Integer { v_hi, .. }, XBinBoundary::Integer { v_lo, .. }) => {
+        (BinBoundary::Integer { v_hi, .. }, BinBoundary::Integer { v_lo, .. }) => {
             Box::new(IntegerSplitOp {
                 threshold: crate::column_split::integer::integer_midpoint_cut(v_hi, v_lo),
                 k_candidate: candidate_index,
                 p_xy: 0,
             })
         }
-        (XBinBoundary::Quantized { resolution, .. }, XBinBoundary::Quantized { idx_lo, .. }) => {
+        (BinBoundary::Quantized { resolution, .. }, BinBoundary::Quantized { idx_lo, .. }) => {
             Box::new(QuantizedContinuousSplitOp {
                 threshold_idx: idx_lo,
                 resolution,
@@ -343,6 +343,7 @@ pub(crate) fn split_op(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::binning::{BinBoundary, MISSING_BIN};
     use crate::cell::Cell;
     use crate::conf::target_name;
     use crate::dataset_view::{DatasetView, LogicalDType, PolarsDatasetView};
@@ -351,7 +352,6 @@ mod tests {
     use crate::node::Node;
     use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions};
     use crate::split_searcher::{SplitSearcher, XSplitStrategy};
-    use crate::x_split::binning::{MISSING_BIN, XBinBoundary};
     use polars::prelude::*;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
@@ -646,20 +646,20 @@ mod tests {
         );
         let node = Node::root(&dataset, root_cell(&dataset));
         let strategy = HistogramXSplitStrategy::fit(&dataset, 3).unwrap();
-        let feature = strategy.bins.feature("x").unwrap();
+        let feature = strategy.bins.column("x").unwrap();
 
         assert_eq!(
             feature.boundaries(),
             &[
-                XBinBoundary::Numeric {
+                BinBoundary::Numeric {
                     v_lo: 0.0,
                     v_hi: 2.0,
                 },
-                XBinBoundary::Numeric {
+                BinBoundary::Numeric {
                     v_lo: 3.0,
                     v_hi: 5.0,
                 },
-                XBinBoundary::Numeric {
+                BinBoundary::Numeric {
                     v_lo: 6.0,
                     v_hi: 7.0,
                 },
@@ -988,7 +988,7 @@ mod tests {
             let dataset = numeric_dataset(case, true);
             let node = Node::root(&dataset, root_cell(&dataset));
             let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
-            let feature = strategy.bins.feature("x").unwrap();
+            let feature = strategy.bins.column("x").unwrap();
             assert!(
                 feature.n_bins() < MAX_BINS,
                 "{case:?} test must fit more bins than distinct X runs"
@@ -1011,7 +1011,7 @@ mod tests {
         let dataset = PolarsDatasetView::new(&df);
         let node = Node::root(&dataset, root_cell(&dataset));
         let strategy = HistogramXSplitStrategy::fit(&dataset, 4).unwrap();
-        assert_eq!(strategy.bins.feature("x").unwrap().n_bins(), 2);
+        assert_eq!(strategy.bins.column("x").unwrap().n_bins(), 2);
 
         let col = dataset.column("x").unwrap();
         let registry = DTypeRegistry::default();
@@ -1200,7 +1200,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(23);
         let node = Node::root_bootstrap(&dataset, root_cell(&dataset), 0.75, true, &mut rng);
         let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
-        let feature = strategy.bins.feature("x").unwrap();
+        let feature = strategy.bins.column("x").unwrap();
         let mut occurrence_counts = vec![0_usize; feature.n_bins()];
         for &row in &node.sorted.sorted_x["x"] {
             let bin = feature.bin_for_row(row);
@@ -1229,8 +1229,8 @@ mod tests {
 
         let strategy = HistogramXSplitStrategy::fit_for_rows(&dataset, 2, &[0, 1, 2]).unwrap();
 
-        for boundary in strategy.bins.feature("x").unwrap().boundaries() {
-            let XBinBoundary::Numeric { v_lo, v_hi } = boundary else {
+        for boundary in strategy.bins.column("x").unwrap().boundaries() {
+            let BinBoundary::Numeric { v_lo, v_hi } = boundary else {
                 panic!("continuous feature must have numeric bin boundaries");
             };
             assert!(

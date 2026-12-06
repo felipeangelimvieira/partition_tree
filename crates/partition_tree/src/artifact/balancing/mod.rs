@@ -20,10 +20,8 @@ use crate::artifact::{
 };
 use crate::{
     Cell, LogicalDType,
+    balancing::{CoordinateOrder, ReferencePartitionSummary, TargetReference, compare_atoms},
     estimators::{BalancingPartitionForest, BalancingPartitionTree},
-    mutual_information::{
-        CoordinateOrder, ReferencePartitionSummary, TargetReference, compare_atoms,
-    },
     predict::{AxisRole, AxisSpec, CompactRule, PredictionSchema, TargetReferenceSummary},
     rule::DynValue,
     split_result::SplitKind,

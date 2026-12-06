@@ -362,7 +362,7 @@ fn unsupported_extra_target_returns_predict_error_instead_of_panicking() {
     );
 }
 
-/// The MI root is unbounded, so a continuous target far outside the training
+/// The balancing tree root is unbounded, so a continuous target far outside the training
 /// range is still *in* support: it lands in the topmost Y interval, which
 /// extends to `+inf`. It therefore gets that leaf's real ratio, not the
 /// out-of-support unit fallback.

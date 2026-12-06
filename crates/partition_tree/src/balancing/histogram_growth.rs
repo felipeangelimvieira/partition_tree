@@ -1,4 +1,4 @@
-//! Histogram-backed leaf state for mutual-information growth.
+//! Histogram-backed leaf state for balancing growth.
 //!
 //! Applies when every coordinate is a binned numeric column. A leaf then keeps, per measure family, one row list and
 //! one set of per-bin histograms instead of per-column sorted lists:
@@ -29,13 +29,13 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
+use crate::binning::{BinnedColumn, MISSING_BIN};
 use crate::cell::Cell;
 use crate::column_split::clip_candidate_positions;
 use crate::dataset_view::{ColumnView, DatasetView};
 use crate::loss::{CellStats, LossFunc};
 use crate::node::Node;
 use crate::split_result::{SplitKind, SplitOp, SplitPoint, SplitRestrictions};
-use crate::x_split::binning::{BinnedFeature, MISSING_BIN};
 
 use super::exploration::{
     BalanceWinners, ExplorationCandidate, GainWinners, ascending_joint_rows, candidate_gain,
@@ -43,7 +43,7 @@ use super::exploration::{
 };
 use super::histogram::BinBoundaryOp;
 use super::scan::RoutedMasses;
-use super::{CoordinateOrder, MutualInformationHistogramCache};
+use super::{BalancingHistogramCache, CoordinateOrder};
 
 /// Histogram builds below this many (row, coordinate) visits run serially;
 /// above it they run one coordinate per rayon task.
@@ -56,28 +56,28 @@ struct Bin {
 }
 
 /// The coordinates one family histograms, each in a chunk of `stride` bins:
-/// the feature's bins followed by its null slot at index `n_bins()`.
+/// the column's bins followed by its null slot at index `n_bins()`.
 struct FamilyLayout<'a> {
-    features: Vec<&'a BinnedFeature>,
+    columns: Vec<&'a BinnedColumn>,
     stride: usize,
 }
 
 impl<'a> FamilyLayout<'a> {
-    fn new(features: Vec<&'a BinnedFeature>) -> Self {
-        let stride = features
+    fn new(columns: Vec<&'a BinnedColumn>) -> Self {
+        let stride = columns
             .iter()
-            .map(|feature| feature.n_bins() + 1)
+            .map(|column| column.n_bins() + 1)
             .max()
             .unwrap_or(1);
-        Self { features, stride }
+        Self { columns, stride }
     }
 
     fn histogram(&self, rows: &[u32], weights: &[f64]) -> Vec<Bin> {
-        let mut bins = vec![Bin::default(); self.stride * self.features.len()];
-        let fill = |(chunk, feature): (&mut [Bin], &&BinnedFeature)| {
-            let null_slot = feature.n_bins();
+        let mut bins = vec![Bin::default(); self.stride * self.columns.len()];
+        let fill = |(chunk, column): (&mut [Bin], &&BinnedColumn)| {
+            let null_slot = column.n_bins();
             for &row in rows {
-                let bin = feature.bin_for_row(row);
+                let bin = column.bin_for_row(row);
                 let slot = if bin == MISSING_BIN {
                     null_slot
                 } else {
@@ -87,13 +87,13 @@ impl<'a> FamilyLayout<'a> {
                 chunk[slot].rows += 1;
             }
         };
-        if rows.len() * self.features.len() >= PARALLEL_MIN_VISITS {
+        if rows.len() * self.columns.len() >= PARALLEL_MIN_VISITS {
             bins.par_chunks_mut(self.stride)
-                .zip(self.features.par_iter())
+                .zip(self.columns.par_iter())
                 .for_each(fill);
         } else {
             bins.chunks_mut(self.stride)
-                .zip(self.features.iter())
+                .zip(self.columns.iter())
                 .for_each(fill);
         }
         bins
@@ -124,14 +124,14 @@ impl<'a> HistogramLayout<'a> {
     /// column).
     pub(crate) fn new(
         order: &CoordinateOrder,
-        histogram_cache: &'a MutualInformationHistogramCache,
+        histogram_cache: &'a BalancingHistogramCache,
     ) -> Option<Self> {
         let mut coordinates = Vec::with_capacity(order.columns.len());
         let mut joint = Vec::new();
         let mut x = Vec::new();
         let mut y = Vec::new();
         for (name, &kind) in order.columns.iter().zip(&order.kinds) {
-            let feature = histogram_cache.feature(kind, name)?;
+            let column = histogram_cache.column(kind, name)?;
             let family = match kind {
                 SplitKind::XSplit => &mut x,
                 SplitKind::YSplit => &mut y,
@@ -140,8 +140,8 @@ impl<'a> HistogramLayout<'a> {
                 joint_chunk: joint.len(),
                 family_chunk: family.len(),
             });
-            joint.push(feature);
-            family.push(feature);
+            joint.push(column);
+            family.push(column);
         }
         Some(Self {
             coordinates,
@@ -493,13 +493,13 @@ impl HistogramGrowth<'_> {
             SplitKind::XSplit => (&self.layout.x, &leaf.x),
             SplitKind::YSplit => (&self.layout.y, &leaf.y),
         };
-        let feature = family_layout.features[coordinate.family_chunk];
+        let binned_column = family_layout.columns[coordinate.family_chunk];
         let joint = self
             .layout
             .joint
             .chunk(leaf.joint.bins(), coordinate.joint_chunk);
         let candidate = family_layout.chunk(family.bins(), coordinate.family_chunk);
-        let n_bins = feature.n_bins();
+        let n_bins = binned_column.n_bins();
 
         // A boundary between consecutive occupied candidate bins, with the
         // non-null masses at and below its lower bin.
@@ -517,8 +517,8 @@ impl HistogramGrowth<'_> {
             }
             let op = previous.and_then(|lower| {
                 BinBoundaryOp::between(
-                    feature.boundaries[lower],
-                    feature.boundaries[bin],
+                    binned_column.boundaries[lower],
+                    binned_column.boundaries[bin],
                     n_candidate_below - 1,
                 )
             });
@@ -637,9 +637,9 @@ mod tests {
 
     use super::*;
     use crate::PolarsDatasetView;
+    use crate::balancing::exploration::scan_numeric_candidates;
     use crate::dtype_plugin::DTypeRegistry;
     use crate::loss::BalancedLogLoss;
-    use crate::mutual_information::exploration::scan_numeric_candidates;
 
     /// One visited split: op text, `k_candidate`, null routing, left and
     /// right `(w_xy, w_x, w_y, volume)`, gain, imbalance.
@@ -713,7 +713,7 @@ mod tests {
     fn compare_subtree(
         label: &str,
         growth: &HistogramGrowth,
-        cache: &MutualInformationHistogramCache,
+        cache: &BalancingHistogramCache,
         node: Node,
         leaf: HistogramLeaf,
         kind: SplitKind,
@@ -921,8 +921,7 @@ mod tests {
             for (bins, max_candidates) in [(1024, None), (6, None), (1024, Some(5))] {
                 let label =
                     format!("{weights_label} bins={bins} max_candidates={max_candidates:?}");
-                let cache =
-                    MutualInformationHistogramCache::fit(dataset, Some(bins), Some(bins)).unwrap();
+                let cache = BalancingHistogramCache::fit(dataset, Some(bins), Some(bins)).unwrap();
                 let order = CoordinateOrder::interleaved(dataset);
                 let restrictions = SplitRestrictions {
                     min_samples_x: 10.0,

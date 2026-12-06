@@ -1,4 +1,4 @@
-"""Test sklearn estimator compatibility for CPTree estimators."""
+"""Sklearn interface checks for the partition tree and forest estimators."""
 
 import pytest
 import numpy as np
@@ -15,8 +15,8 @@ from partition_tree.sklearn import (
 
 # Simple estimators with minimal parameters for sklearn checks
 @pytest.fixture
-def simple_cptree_classifier():
-    """Create a simple CPTree classifier for sklearn checks."""
+def tree_classifier():
+    """Create a simple PartitionTreeClassifier for sklearn checks."""
     return PartitionTreeClassifier(
         max_depth=3,
         min_samples_split=10,
@@ -25,8 +25,8 @@ def simple_cptree_classifier():
 
 
 @pytest.fixture
-def simple_cptree_regressor():
-    """Create a simple CPTree regressor for sklearn checks."""
+def tree_regressor():
+    """Create a simple PartitionTreeRegressor for sklearn checks."""
     return PartitionTreeRegressor(
         max_depth=3,
         min_samples_split=10,
@@ -35,7 +35,7 @@ def simple_cptree_regressor():
 
 
 @pytest.fixture
-def simple_rf_classifier():
+def forest_classifier():
     """Create a simple PartitionForestClassifier for sklearn checks."""
     return PartitionForestClassifier(
         n_estimators=3,
@@ -45,7 +45,7 @@ def simple_rf_classifier():
 
 
 @pytest.fixture
-def simple_rf_regressor():
+def forest_regressor():
     """Create a simple PartitionForestRegressor for sklearn checks."""
     return PartitionForestRegressor(
         n_estimators=3,
@@ -70,9 +70,7 @@ def simple_rf_regressor():
     ]
 )
 def test_sklearn_compatible_estimator(estimator, check):
-    """Test that CPTree estimators pass sklearn's compatibility checks."""  # Skip some checks that might be problematic for tree-based models
     skip_checks = [
-        "check_parameters_default_constructible",  # CPTree requires max_depth
         "check_fit2d_predict1d",  # Tree models may not support this
         "check_methods_subset_invariance",  # May not apply to probabilistic trees
         "check_no_attributes_set_in_init",  # sklearn_tags is set in init
@@ -93,13 +91,13 @@ def test_sklearn_compatible_estimator(estimator, check):
         check_name = getattr(check.func, "__name__", str(check))
 
     if check_name in skip_checks:
-        pytest.skip(f"Skipping {check_name} for CPTree estimators")
+        pytest.skip(f"Skipping {check_name} for {type(estimator).__name__}")
 
     check(estimator)
 
 
 # Individual tests for specific sklearn requirements
-def test_cptree_classifier_basic_sklearn_interface(simple_cptree_classifier):
+def test_tree_classifier_basic_sklearn_interface(tree_classifier):
     """Test basic sklearn interface for PartitionTreeClassifier."""
     from sklearn.datasets import make_classification
 
@@ -108,40 +106,40 @@ def test_cptree_classifier_basic_sklearn_interface(simple_cptree_classifier):
     )
 
     # Test cloning
-    estimator_clone = clone(simple_cptree_classifier)
-    assert estimator_clone is not simple_cptree_classifier
-    assert estimator_clone.get_params() == simple_cptree_classifier.get_params()
+    estimator_clone = clone(tree_classifier)
+    assert estimator_clone is not tree_classifier
+    assert estimator_clone.get_params() == tree_classifier.get_params()
 
     # Test fit and predict
-    simple_cptree_classifier.fit(X, y)
-    predictions = simple_cptree_classifier.predict(X)
-    probabilities = simple_cptree_classifier.predict_proba(X)
+    tree_classifier.fit(X, y)
+    predictions = tree_classifier.predict(X)
+    probabilities = tree_classifier.predict_proba(X)
 
     assert predictions.shape == (100,)
     assert probabilities.shape == (100, 2)  # Binary classification returns both classes
-    assert hasattr(simple_cptree_classifier, "classes_")
+    assert hasattr(tree_classifier, "classes_")
 
 
-def test_cptree_regressor_basic_sklearn_interface(simple_cptree_regressor):
+def test_tree_regressor_basic_sklearn_interface(tree_regressor):
     """Test basic sklearn interface for PartitionTreeRegressor."""
     from sklearn.datasets import make_regression
 
     X, y = make_regression(n_samples=100, n_features=4, random_state=42)
 
     # Test cloning
-    estimator_clone = clone(simple_cptree_regressor)
-    assert estimator_clone is not simple_cptree_regressor
-    assert estimator_clone.get_params() == simple_cptree_regressor.get_params()
+    estimator_clone = clone(tree_regressor)
+    assert estimator_clone is not tree_regressor
+    assert estimator_clone.get_params() == tree_regressor.get_params()
 
     # Test fit and predict
-    simple_cptree_regressor.fit(X, y)
-    predictions = simple_cptree_regressor.predict(X)
+    tree_regressor.fit(X, y)
+    predictions = tree_regressor.predict(X)
 
     assert predictions.shape == (100,)  # Returns 1D numpy array
 
 
-def test_random_forest_classifier_basic_sklearn_interface(simple_rf_classifier):
-    """Test basic sklearn interface for CustomRandomForestClassifier."""
+def test_forest_classifier_basic_sklearn_interface(forest_classifier):
+    """Test basic sklearn interface for PartitionForestClassifier."""
     from sklearn.datasets import make_classification
 
     X, y = make_classification(
@@ -149,38 +147,38 @@ def test_random_forest_classifier_basic_sklearn_interface(simple_rf_classifier):
     )
 
     # Test cloning
-    estimator_clone = clone(simple_rf_classifier)
-    assert estimator_clone is not simple_rf_classifier
-    assert estimator_clone.get_params() == simple_rf_classifier.get_params()
+    estimator_clone = clone(forest_classifier)
+    assert estimator_clone is not forest_classifier
+    assert estimator_clone.get_params() == forest_classifier.get_params()
 
     # Test fit and predict
-    simple_rf_classifier.fit(X, y)
-    predictions = simple_rf_classifier.predict(X)
-    probabilities = simple_rf_classifier.predict_proba(X)
+    forest_classifier.fit(X, y)
+    predictions = forest_classifier.predict(X)
+    probabilities = forest_classifier.predict_proba(X)
 
     assert predictions.shape == (100,)
     assert probabilities.shape == (100, 2)  # Binary classification returns both classes
-    assert hasattr(simple_rf_classifier, "classes_")
-    assert hasattr(simple_rf_classifier, "partition_forest_")
+    assert hasattr(forest_classifier, "classes_")
+    assert hasattr(forest_classifier, "partition_forest_")
 
 
-def test_random_forest_regressor_basic_sklearn_interface(simple_rf_regressor):
-    """Test basic sklearn interface for CustomRandomForestRegressor."""
+def test_forest_regressor_basic_sklearn_interface(forest_regressor):
+    """Test basic sklearn interface for PartitionForestRegressor."""
     from sklearn.datasets import make_regression
 
     X, y = make_regression(n_samples=100, n_features=4, random_state=42)
 
     # Test cloning
-    estimator_clone = clone(simple_rf_regressor)
-    assert estimator_clone is not simple_rf_regressor
-    assert estimator_clone.get_params() == simple_rf_regressor.get_params()
+    estimator_clone = clone(forest_regressor)
+    assert estimator_clone is not forest_regressor
+    assert estimator_clone.get_params() == forest_regressor.get_params()
 
     # Test fit and predict
-    simple_rf_regressor.fit(X, y)
-    predictions = simple_rf_regressor.predict(X)
+    forest_regressor.fit(X, y)
+    predictions = forest_regressor.predict(X)
 
     assert predictions.shape == (100,)
-    assert hasattr(simple_rf_regressor, "partition_tree_")
+    assert hasattr(forest_regressor, "partition_tree_")
 
 
 def test_estimator_tags():

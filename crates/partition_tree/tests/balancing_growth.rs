@@ -3,23 +3,22 @@ use std::sync::Arc;
 use estimators::api::Estimator;
 use partition_tree::conf::target_name;
 use partition_tree::{
-    ContinuousInterval, DTypeRegistry, MutualInformationBuilderConfig,
-    BalancingPartitionTree, MutualInformationTreeBuilder, PolarsDatasetView, SplitKind,
-    SplitRestrictions,
+    BalancingPartitionTree, BalancingTreeBuilder, BalancingTreeBuilderConfig, ContinuousInterval,
+    DTypeRegistry, PolarsDatasetView, SplitKind, SplitRestrictions,
 };
 use polars::{df, prelude::DataFrame};
 
 fn build_xy(
     x: Vec<i64>,
     y: Vec<i64>,
-    config: MutualInformationBuilderConfig,
+    config: BalancingTreeBuilderConfig,
 ) -> partition_tree::Tree {
     let xy = DataFrame::new(vec![
         polars::prelude::Column::new("x".into(), x),
         polars::prelude::Column::new(target_name("y").into(), y),
     ])
     .unwrap();
-    MutualInformationTreeBuilder {
+    BalancingTreeBuilder {
         config,
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
@@ -32,14 +31,14 @@ fn build_xy(
 fn build_float_xy(
     x: Vec<f64>,
     y: Vec<f64>,
-    config: MutualInformationBuilderConfig,
+    config: BalancingTreeBuilderConfig,
 ) -> partition_tree::Tree {
     let xy = DataFrame::new(vec![
         polars::prelude::Column::new("x".into(), x),
         polars::prelude::Column::new(target_name("y").into(), y),
     ])
     .unwrap();
-    MutualInformationTreeBuilder {
+    BalancingTreeBuilder {
         config,
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
@@ -49,7 +48,7 @@ fn build_float_xy(
     .tree
 }
 
-fn build_categorical_xy(config: MutualInformationBuilderConfig) -> partition_tree::Tree {
+fn build_categorical_xy(config: BalancingTreeBuilderConfig) -> partition_tree::Tree {
     use polars::prelude::{DataType, FrozenCategories, NamedFrom, Series};
 
     let x_domain = FrozenCategories::new(["a", "b", "c", "d"]).unwrap();
@@ -62,7 +61,7 @@ fn build_categorical_xy(config: MutualInformationBuilderConfig) -> partition_tre
         .unwrap();
     let frame = DataFrame::new(vec![x.into(), y.into()]).unwrap();
 
-    MutualInformationTreeBuilder {
+    BalancingTreeBuilder {
         config,
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
@@ -88,7 +87,7 @@ fn build_xyz(
     x: Vec<i64>,
     z: Vec<i64>,
     y: Vec<i64>,
-    config: MutualInformationBuilderConfig,
+    config: BalancingTreeBuilderConfig,
 ) -> partition_tree::Tree {
     let xyz = DataFrame::new(vec![
         polars::prelude::Column::new("x".into(), x),
@@ -96,7 +95,7 @@ fn build_xyz(
         polars::prelude::Column::new(target_name("y").into(), y),
     ])
     .unwrap();
-    MutualInformationTreeBuilder {
+    BalancingTreeBuilder {
         config,
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
@@ -111,13 +110,13 @@ fn asymmetric_histogram_limits_control_x_and_y_thresholds_independently() {
     let tree = build_float_xy(
         (0..12).map(f64::from).collect(),
         (0..12).map(|index| ((index * 5) % 12) as f64).collect(),
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(3),
             max_exploration_rounds: 2,
             x_max_bins: Some(3),
             y_max_bins: Some(5),
             seed: Some(7),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -147,25 +146,25 @@ fn histogram_matches_exact_when_every_distinct_value_has_a_bin() {
     let exact = build_float_xy(
         x.clone(),
         y.clone(),
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             x_max_bins: None,
             y_max_bins: None,
             max_leaves: Some(6),
             max_exploration_rounds: 5,
             seed: Some(7),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
     let histogram = build_float_xy(
         x,
         y,
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(6),
             max_exploration_rounds: 5,
             x_max_bins: Some(8),
             y_max_bins: Some(8),
             seed: Some(7),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -182,22 +181,22 @@ fn continuous_histogram_matches_exact_for_a_sub_epsilon_gap() {
     let exact = build_float_xy(
         vec![left, right],
         vec![0.0; 2],
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             x_max_bins: None,
             y_max_bins: None,
             max_leaves: Some(2),
             max_exploration_rounds: 1,
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
     let histogram = build_float_xy(
         vec![left, right],
         vec![0.0; 2],
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(2),
             max_exploration_rounds: 1,
             x_max_bins: Some(2),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -215,22 +214,22 @@ fn continuous_histogram_matches_exact_when_naive_midpoint_overflows() {
     let exact = build_float_xy(
         vec![left, right],
         vec![0.0; 2],
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             x_max_bins: None,
             y_max_bins: None,
             max_leaves: Some(2),
             max_exploration_rounds: 1,
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
     let histogram = build_float_xy(
         vec![left, right],
         vec![0.0; 2],
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(2),
             max_exploration_rounds: 1,
             x_max_bins: Some(2),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -249,22 +248,22 @@ fn continuous_histogram_rejects_the_same_nonrepresentable_gap_as_exact() {
     let exact = build_float_xy(
         vec![left, right],
         vec![0.0; 2],
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             x_max_bins: None,
             y_max_bins: None,
             max_leaves: Some(2),
             max_exploration_rounds: 1,
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
     let histogram = build_float_xy(
         vec![left, right],
         vec![0.0; 2],
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(2),
             max_exploration_rounds: 1,
             x_max_bins: Some(2),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -283,23 +282,23 @@ fn default_histogram_matches_explicit_256_bins() {
     let default = build_float_xy(
         x.clone(),
         y.clone(),
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(7),
             max_exploration_rounds: 6,
             seed: Some(31),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
     let explicit_bins = build_float_xy(
         x,
         y,
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(7),
             max_exploration_rounds: 6,
             x_max_bins: Some(256),
             y_max_bins: Some(256),
             seed: Some(31),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -321,13 +320,13 @@ fn all_four_numeric_modes_are_seed_deterministic() {
             build_float_xy(
                 (0..18).map(f64::from).collect(),
                 (0..18).map(|index| ((index * 7) % 18) as f64).collect(),
-                MutualInformationBuilderConfig {
+                BalancingTreeBuilderConfig {
                     max_leaves: Some(8),
                     max_exploration_rounds: 7,
                     x_max_bins,
                     y_max_bins,
                     seed: Some(37),
-                    ..MutualInformationBuilderConfig::default()
+                    ..BalancingTreeBuilderConfig::default()
                 },
             )
         };
@@ -340,21 +339,21 @@ fn all_four_numeric_modes_are_seed_deterministic() {
 
 #[test]
 fn numeric_bin_limits_do_not_change_categorical_candidate_search() {
-    let exact = build_categorical_xy(MutualInformationBuilderConfig {
+    let exact = build_categorical_xy(BalancingTreeBuilderConfig {
         x_max_bins: None,
         y_max_bins: None,
         max_leaves: Some(6),
         max_exploration_rounds: 5,
         seed: Some(11),
-        ..MutualInformationBuilderConfig::default()
+        ..BalancingTreeBuilderConfig::default()
     });
-    let configured = build_categorical_xy(MutualInformationBuilderConfig {
+    let configured = build_categorical_xy(BalancingTreeBuilderConfig {
         max_leaves: Some(6),
         max_exploration_rounds: 5,
         x_max_bins: Some(2),
         y_max_bins: Some(2),
         seed: Some(11),
-        ..MutualInformationBuilderConfig::default()
+        ..BalancingTreeBuilderConfig::default()
     });
     assert_eq!(
         bincode::serialize(&configured).unwrap(),
@@ -363,12 +362,12 @@ fn numeric_bin_limits_do_not_change_categorical_candidate_search() {
 }
 
 #[test]
-fn default_max_leaves_none_has_no_legacy_hundred_split_ceiling() {
+fn default_growth_separates_every_distinct_pair() {
     let values = (0_i64..128).collect::<Vec<_>>();
     let tree = build_xy(
         values.clone(),
         values,
-        MutualInformationBuilderConfig::default(),
+        BalancingTreeBuilderConfig::default(),
     );
 
     assert_eq!(tree.split_history.len(), 127);
@@ -377,14 +376,14 @@ fn default_max_leaves_none_has_no_legacy_hundred_split_ceiling() {
 
 #[test]
 fn exploration_crosses_the_zero_gain_root_barrier() {
-    let config = MutualInformationBuilderConfig {
+    let config = BalancingTreeBuilderConfig {
         max_leaves: Some(4),
         max_exploration_rounds: 3,
         restrictions: SplitRestrictions {
             min_gain: 0.1,
-            ..MutualInformationBuilderConfig::default().restrictions
+            ..BalancingTreeBuilderConfig::default().restrictions
         },
-        ..MutualInformationBuilderConfig::default()
+        ..BalancingTreeBuilderConfig::default()
     };
     let tree = build_xy(vec![0, 0, 1, 1], vec![0, 1, 1, 0], config);
     let history = &tree.split_history;
@@ -412,15 +411,15 @@ fn tiny_weights_can_grow_with_zero_marginal_floors() {
         Some(vec![0.1; 4]),
         Some(vec![0.1; 4]),
     );
-    let builder = MutualInformationTreeBuilder {
-        config: MutualInformationBuilderConfig {
+    let builder = BalancingTreeBuilder {
+        config: BalancingTreeBuilderConfig {
             max_leaves: Some(2),
             restrictions: SplitRestrictions {
                 min_samples_x: 0.0,
                 min_samples_y: 0.0,
-                ..MutualInformationBuilderConfig::default().restrictions
+                ..BalancingTreeBuilderConfig::default().restrictions
             },
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
@@ -430,10 +429,7 @@ fn tiny_weights_can_grow_with_zero_marginal_floors() {
 
 #[test]
 fn min_samples_xy_rejects_splits_by_weighted_mass() {
-    // Same data, but a mass threshold above every child's 0.2 blocks the split.
-    // min_samples_xy is the *only* non-zero floor here: min_samples_x/y and
-    // min_samples_split stay at MI's zeroed defaults, so they cannot be the
-    // thing doing the rejecting.
+    // The joint mass of the whole root is 0.4, below the required 0.5 per child.
     let xy = df!(
         "x" => [0_i64, 1, 2, 3],
         target_name("y") => [0_i64, 0, 1, 1],
@@ -445,14 +441,16 @@ fn min_samples_xy_rejects_splits_by_weighted_mass() {
         Some(vec![0.1; 4]),
         Some(vec![0.1; 4]),
     );
-    let builder = MutualInformationTreeBuilder {
-        config: MutualInformationBuilderConfig {
+    let builder = BalancingTreeBuilder {
+        config: BalancingTreeBuilderConfig {
             max_leaves: Some(2),
             restrictions: SplitRestrictions {
                 min_samples_xy: 0.5,
-                ..MutualInformationBuilderConfig::default().restrictions
+                min_samples_x: 0.0,
+                min_samples_y: 0.0,
+                ..BalancingTreeBuilderConfig::default().restrictions
             },
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
@@ -462,14 +460,14 @@ fn min_samples_xy_rejects_splits_by_weighted_mass() {
 
 #[test]
 fn min_samples_split_blocks_a_parent_below_the_floor() {
-    let config = MutualInformationBuilderConfig {
+    let config = BalancingTreeBuilderConfig {
         max_leaves: Some(4),
         restrictions: SplitRestrictions {
             // Four unweighted rows give the root w_xy = 4.0.
             min_samples_split: 5.0,
-            ..MutualInformationBuilderConfig::default().restrictions
+            ..BalancingTreeBuilderConfig::default().restrictions
         },
-        ..MutualInformationBuilderConfig::default()
+        ..BalancingTreeBuilderConfig::default()
     };
     let tree = build_xy(vec![0, 0, 1, 1], vec![0, 1, 1, 0], config);
     assert_eq!(tree.split_history.len(), 0);
@@ -480,9 +478,9 @@ fn max_leaves_one_yields_a_root_only_tree() {
     let tree = build_xy(
         vec![0, 0, 1, 1],
         vec![0, 1, 1, 0],
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(1),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -492,9 +490,9 @@ fn max_leaves_one_yields_a_root_only_tree() {
 
 #[test]
 fn max_leaves_zero_is_rejected() {
-    let config = MutualInformationBuilderConfig {
+    let config = BalancingTreeBuilderConfig {
         max_leaves: Some(0),
-        ..MutualInformationBuilderConfig::default()
+        ..BalancingTreeBuilderConfig::default()
     };
 
     assert_eq!(
@@ -505,7 +503,7 @@ fn max_leaves_zero_is_rejected() {
 
 #[test]
 fn optional_histogram_limits_default_to_256_and_validate_closed_bounds() {
-    let default = MutualInformationBuilderConfig::default();
+    let default = BalancingTreeBuilderConfig::default();
     assert_eq!(default.x_max_bins, Some(256));
     assert_eq!(default.y_max_bins, Some(256));
 
@@ -517,7 +515,7 @@ fn optional_histogram_limits_default_to_256_and_validate_closed_bounds() {
         ("y_max_bins", 1_usize),
         ("y_max_bins", u16::MAX as usize + 1),
     ] {
-        let mut config = MutualInformationBuilderConfig::default();
+        let mut config = BalancingTreeBuilderConfig::default();
         match name {
             "x_max_bins" => config.x_max_bins = Some(value),
             "y_max_bins" => config.y_max_bins = Some(value),
@@ -530,10 +528,10 @@ fn optional_histogram_limits_default_to_256_and_validate_closed_bounds() {
     }
 
     for value in [2, u16::MAX as usize] {
-        let config = MutualInformationBuilderConfig {
+        let config = BalancingTreeBuilderConfig {
             x_max_bins: Some(value),
             y_max_bins: Some(value),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         };
         assert!(config.validate().is_ok());
     }
@@ -541,9 +539,9 @@ fn optional_histogram_limits_default_to_256_and_validate_closed_bounds() {
 
 #[test]
 fn max_leaves_caps_growth() {
-    let config = MutualInformationBuilderConfig {
+    let config = BalancingTreeBuilderConfig {
         max_leaves: Some(3),
-        ..MutualInformationBuilderConfig::default()
+        ..BalancingTreeBuilderConfig::default()
     };
     let tree = build_xy(vec![0, 0, 1, 1], vec![0, 1, 1, 0], config);
     // 3 leaves means 2 splits.
@@ -551,18 +549,18 @@ fn max_leaves_caps_growth() {
     assert_eq!(tree.leaves.len(), 3);
 }
 
-/// MI cells are unbounded, so there is no finite target domain volume for
+/// Balancing cells are unbounded, so there is no finite target domain volume for
 /// `min_volume_fraction` to take a fraction of. Rather than let it sit inert
 /// (`fraction * inf = inf`, and `inf < inf` never fires, so the constraint
 /// would be silently ignored), validation rejects any non-zero value.
 #[test]
-fn min_volume_fraction_is_rejected_because_mi_cells_are_unbounded() {
-    let config = MutualInformationBuilderConfig {
+fn min_volume_fraction_is_rejected_for_unbounded_cells() {
+    let config = BalancingTreeBuilderConfig {
         restrictions: SplitRestrictions {
             min_volume_fraction: 0.25,
-            ..MutualInformationBuilderConfig::default().restrictions
+            ..BalancingTreeBuilderConfig::default().restrictions
         },
-        ..MutualInformationBuilderConfig::default()
+        ..BalancingTreeBuilderConfig::default()
     };
     let error = config.validate().unwrap_err();
     assert!(
@@ -573,21 +571,21 @@ fn min_volume_fraction_is_rejected_because_mi_cells_are_unbounded() {
 
 #[test]
 fn min_volume_fraction_defaults_to_zero_and_validates() {
-    let config = MutualInformationBuilderConfig::default();
+    let config = BalancingTreeBuilderConfig::default();
     assert_eq!(config.restrictions.min_volume_fraction, 0.0);
     assert!(config.validate().is_ok());
 }
 
 #[test]
 fn positive_gain_preempts_remaining_exploration_rounds() {
-    let config = MutualInformationBuilderConfig {
+    let config = BalancingTreeBuilderConfig {
         max_leaves: Some(3),
         max_exploration_rounds: 2,
         restrictions: SplitRestrictions {
             min_gain: 0.0,
-            ..MutualInformationBuilderConfig::default().restrictions
+            ..BalancingTreeBuilderConfig::default().restrictions
         },
-        ..MutualInformationBuilderConfig::default()
+        ..BalancingTreeBuilderConfig::default()
     };
     let tree = build_xy(
         vec![0, 0, 0, 0, 0, 1, 1, 1],
@@ -611,16 +609,16 @@ fn subthreshold_gains_consume_the_global_exploration_budget() {
     let tree = build_xy(
         vec![0, 0, 0, 0, 0, 1, 1, 1],
         vec![0, 0, 0, 1, 1, 0, 1, 1],
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(4),
             max_exploration_rounds: 2,
             x_max_bins: Some(2),
             y_max_bins: Some(2),
             restrictions: SplitRestrictions {
                 min_gain: 1.0,
-                ..MutualInformationBuilderConfig::default().restrictions
+                ..BalancingTreeBuilderConfig::default().restrictions
             },
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -640,14 +638,14 @@ fn gain_equal_to_min_gain_is_exploitation() {
     let fitted = build_xy(
         x.clone(),
         y.clone(),
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(4),
             max_exploration_rounds: 2,
             restrictions: SplitRestrictions {
                 min_gain: 0.0,
-                ..MutualInformationBuilderConfig::default().restrictions
+                ..BalancingTreeBuilderConfig::default().restrictions
             },
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
     let exact_gain = fitted.split_history[2].gain;
@@ -655,14 +653,14 @@ fn gain_equal_to_min_gain_is_exploitation() {
     let thresholded = build_xy(
         x,
         y,
-        MutualInformationBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: Some(4),
             max_exploration_rounds: 2,
             restrictions: SplitRestrictions {
                 min_gain: exact_gain,
-                ..MutualInformationBuilderConfig::default().restrictions
+                ..BalancingTreeBuilderConfig::default().restrictions
             },
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
     );
 
@@ -672,7 +670,7 @@ fn gain_equal_to_min_gain_is_exploitation() {
 
 #[test]
 fn config_serializes_the_exploration_cap_as_rounds() {
-    let value = serde_json::to_value(MutualInformationBuilderConfig::default()).unwrap();
+    let value = serde_json::to_value(BalancingTreeBuilderConfig::default()).unwrap();
 
     assert_eq!(value["max_exploration_rounds"], 2);
     assert_eq!(value["x_max_bins"], 256);
@@ -686,12 +684,12 @@ fn feature_subsampling_is_seed_deterministic_under_the_unified_scheduler() {
             vec![0, 0, 1, 1],
             vec![0, 1, 0, 1],
             vec![0, 1, 1, 0],
-            MutualInformationBuilderConfig {
+            BalancingTreeBuilderConfig {
                 max_leaves: Some(2),
                 max_exploration_rounds: 1,
                 col_subsample_per_node: Some(0.5),
                 seed: Some(seed),
-                ..MutualInformationBuilderConfig::default()
+                ..BalancingTreeBuilderConfig::default()
             },
         )
     };
@@ -705,9 +703,8 @@ fn feature_subsampling_is_seed_deterministic_under_the_unified_scheduler() {
     assert_eq!(different_seed.split_history[0].col_name, "x");
 }
 
-/// The MI root is unconditionally unbounded -- there is no configuration that
-/// bounds it. The estimator ratios out the reference measure, so an infinite
-/// target volume never reaches a score.
+/// The balancing tree root is unbounded. The density ratio cancels the
+/// reference measure, so the score remains finite.
 #[test]
 fn root_is_always_unbounded_and_leaves_volume_infinite() {
     let xy = df!(
@@ -716,10 +713,10 @@ fn root_is_always_unbounded_and_leaves_volume_infinite() {
     )
     .unwrap();
     let dataset = PolarsDatasetView::new(&xy);
-    let builder = MutualInformationTreeBuilder {
-        config: MutualInformationBuilderConfig {
+    let builder = BalancingTreeBuilder {
+        config: BalancingTreeBuilderConfig {
             max_leaves: Some(2),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         },
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
@@ -732,12 +729,11 @@ fn root_is_always_unbounded_and_leaves_volume_infinite() {
     );
 }
 
-/// A loss scored against the geometric target volume would take `ln(inf)` on
-/// an unbounded MI cell, so it is rejected outright -- there is no expansion
-/// factor left to make it admissible.
+/// A loss scored against geometric target volume would take `ln(inf)` on an
+/// unbounded balancing cell.
 #[test]
 fn volume_based_loss_is_rejected() {
-    let config = MutualInformationBuilderConfig::default();
+    let config = BalancingTreeBuilderConfig::default();
     let error = config
         .validate_with_loss(&partition_tree::ConditionalLogLoss)
         .unwrap_err();
@@ -749,7 +745,7 @@ fn volume_based_loss_is_rejected() {
 
 #[test]
 fn empirical_y_measure_loss_is_accepted() {
-    let config = MutualInformationBuilderConfig::default();
+    let config = BalancingTreeBuilderConfig::default();
     assert!(
         config
             .validate_with_loss(&partition_tree::BalancedLogLoss)
@@ -805,13 +801,13 @@ fn bootstrap_normalization_keeps_zero_gain_root_out_of_exploitation() {
     let dataset = PolarsDatasetView::new(&frame);
 
     for row_subsampling_per_tree in [None, Some(1.0), Some(0.73)] {
-        let builder = MutualInformationTreeBuilder {
-            config: MutualInformationBuilderConfig {
+        let builder = BalancingTreeBuilder {
+            config: BalancingTreeBuilderConfig {
                 max_leaves: Some(8),
                 max_exploration_rounds: 0,
                 row_subsampling_per_tree,
                 seed: Some(0),
-                ..MutualInformationBuilderConfig::default()
+                ..BalancingTreeBuilderConfig::default()
             },
             loss: Box::new(partition_tree::BalancedLogLoss),
             registry: Arc::new(DTypeRegistry::default()),
@@ -829,7 +825,7 @@ fn bootstrap_normalization_keeps_zero_gain_root_out_of_exploitation() {
 
 #[test]
 fn deferred_exploration_still_bootstraps_a_zero_gain_root() {
-    // The MI root has no positive-gain split until one X and one Y split
+    // The balancing tree root has no positive-gain split until one X and one Y split
     // exist, so growth past the root is entirely exploration-driven. This
     // pins that the deferred queue still supplies those first splits.
     // The y transition is deliberately off-median (3 zeros / 5 ones, not

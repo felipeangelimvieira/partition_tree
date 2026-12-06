@@ -1,13 +1,13 @@
+pub mod balancing_forest;
+pub mod balancing_tree;
 pub mod forest;
-pub mod mutual_information_forest;
-pub mod mutual_information_tree;
 pub mod partition_state;
 pub(crate) mod target_join;
 pub mod tree;
 
+pub use balancing_forest::BalancingPartitionForest;
+pub use balancing_tree::BalancingPartitionTree;
 pub use forest::{PartitionForest, PartitionForestParams};
-pub use mutual_information_forest::BalancingPartitionForest;
-pub use mutual_information_tree::BalancingPartitionTree;
 pub use tree::{PartitionTree, PartitionTreeParams};
 pub use partition_state::{
     FeatureImportances, PartitionForestFittedState, PartitionLeaf, PartitionResearchDiagnostics,

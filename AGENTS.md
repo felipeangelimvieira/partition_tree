@@ -9,7 +9,7 @@ The shared estimator trait and errors live in `crates/estimators/src/api.rs`. Fo
 | Estimator family | Training code |
 | --- | --- |
 | Partition Tree and Forest | `tree_builder.rs`, `column_split/` |
-| Balancing Tree and Forest | `mutual_information/` |
+| Balancing Tree and Forest | `balancing/` |
 | Flow | `flow/flow_tree.rs` |
 
 Update [API documentation](partition_tree/docs/) when public behavior changes. Follow [RELEASING.md](RELEASING.md) for publishing.

@@ -1,11 +1,12 @@
 use serde::{Deserialize, Serialize};
 
+use crate::binning::default_optional_max_bins;
 use crate::loss::LossFunc;
 use crate::split_result::SplitRestrictions;
-use crate::{DatasetView, SplitKind};
+use crate::{DatasetView, SplitKind, validate_max_bins};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MutualInformationBuilderConfig {
+pub struct BalancingTreeBuilderConfig {
     /// Maximum number of leaves. `None` means that growth has no explicit
     /// leaf-count bound and stops only when no admissible split remains.
     pub max_leaves: Option<usize>,
@@ -14,11 +15,10 @@ pub struct MutualInformationBuilderConfig {
     pub max_y_splits: Option<usize>,
     /// Maximum number of fallback splits across the entire tree.
     pub max_exploration_rounds: usize,
-    /// Per-child split constraints, shared with the non-MI tree builder.
+    /// Per-child split constraints, shared with the partition tree builder.
     ///
-    /// `min_volume_fraction` must stay 0.0: MI cells are unbounded, so the
-    /// geometric target volume it measures against is infinite. See
-    /// [`Self::validate`].
+    /// Balancing cells have infinite geometric target volume, so
+    /// `min_volume_fraction` must be zero. See [`Self::validate`].
     pub restrictions: SplitRestrictions,
     pub row_subsampling_per_tree: Option<f64>,
     pub row_subsampling_per_tree_with_replacement: bool,
@@ -26,16 +26,16 @@ pub struct MutualInformationBuilderConfig {
     pub max_candidate_split_points: Option<usize>,
     /// `None` scans exact numeric X thresholds; `Some(n)` scans boundaries
     /// from at most `n` deterministic bins per numeric feature.
-    #[serde(default = "crate::x_split::default_optional_max_bins")]
+    #[serde(default = "default_optional_max_bins")]
     pub x_max_bins: Option<usize>,
     /// `None` scans exact numeric Y thresholds; `Some(n)` scans boundaries
     /// from at most `n` deterministic bins per numeric target.
-    #[serde(default = "crate::x_split::default_optional_max_bins")]
+    #[serde(default = "default_optional_max_bins")]
     pub y_max_bins: Option<usize>,
     pub seed: Option<u64>,
 }
 
-impl Default for MutualInformationBuilderConfig {
+impl Default for BalancingTreeBuilderConfig {
     fn default() -> Self {
         Self {
             max_leaves: None,
@@ -53,14 +53,14 @@ impl Default for MutualInformationBuilderConfig {
             row_subsampling_per_tree_with_replacement: true,
             col_subsample_per_node: None,
             max_candidate_split_points: None,
-            x_max_bins: crate::x_split::default_optional_max_bins(),
-            y_max_bins: crate::x_split::default_optional_max_bins(),
+            x_max_bins: default_optional_max_bins(),
+            y_max_bins: default_optional_max_bins(),
             seed: None,
         }
     }
 }
 
-impl MutualInformationBuilderConfig {
+impl BalancingTreeBuilderConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.max_leaves == Some(0) {
             return Err("max_leaves must be at least 1".to_string());
@@ -78,16 +78,9 @@ impl MutualInformationBuilderConfig {
         if !self.restrictions.min_gain.is_finite() || self.restrictions.min_gain < 0.0 {
             return Err("min_gain must be finite and non-negative".to_string());
         }
-        // MI cells are always unbounded -- the estimator ratios out the
-        // reference measure, so there is nothing for an infinite target volume
-        // to explode. That leaves `min_volume_fraction` with no finite domain
-        // volume to take a fraction of, so it is unsupported rather than
-        // merely unused.
-        // (`!= 0.0` also rejects NaN, which no comparison against a floor would.)
         if self.restrictions.min_volume_fraction != 0.0 {
             return Err(
-                "min_volume_fraction is not supported: mutual-information cells are unbounded, \
-                 so the target domain volume it measures against is infinite"
+                "min_volume_fraction must be zero because balancing cells have unbounded target volume"
                     .to_string(),
             );
         }
@@ -109,9 +102,7 @@ impl MutualInformationBuilderConfig {
             ("y_max_bins", self.y_max_bins),
         ] {
             if let Some(value) = value {
-                if !(2..=u16::MAX as usize).contains(&value) {
-                    return Err(format!("{name} must be in [2, {}], got {value}", u16::MAX));
-                }
+                validate_max_bins(name, value)?;
             }
         }
         Ok(())
@@ -119,15 +110,14 @@ impl MutualInformationBuilderConfig {
 
     /// Validate the config together with the loss it will be built with.
     ///
-    /// MI cells are unbounded, so a loss measured against the geometric target
-    /// volume would take `ln(inf)`. Only losses carrying their own empirical
-    /// Y measure are admissible.
+    /// Balancing cells are unbounded, so a loss measured against geometric
+    /// target volume would take `ln(inf)`. The loss must use an empirical Y measure.
     pub fn validate_with_loss(&self, loss: &dyn LossFunc) -> Result<(), String> {
         self.validate()?;
         if !loss.uses_empirical_y_measure() {
             return Err(
-                "this loss measures against the geometric target volume, which is infinite for \
-                 the unbounded mutual-information cells; use a loss with an empirical Y measure"
+                "unbounded balancing cells require a loss with an empirical Y measure \
+                 because their geometric target volume is infinite"
                     .to_string(),
             );
         }

@@ -99,13 +99,11 @@ def test_normalization_rejects_unknown_modes(cls):
 
 
 @pytest.mark.parametrize("cls", [BalancingPartitionTreeDensity, BalancingPartitionForestDensity])
-def test_unfitted_pickle_defaults_an_omitted_optional_normalization(cls):
-    model = cls(max_leaves=3, random_state=0)
-    # Stored unfitted configurations can contain only the supplied parameters.
-    model.__dict__.pop("normalization")
+def test_unfitted_pickle_preserves_parameters_and_refit_predictions(cls):
+    model = cls(max_leaves=3, random_state=0, normalization="none")
     restored = pickle.loads(pickle.dumps(model))
-    assert clone(restored).get_params()["normalization"] == "conditional"
+    assert restored.get_params() == model.get_params()
     X = pd.DataFrame({"x": [0., 0., 1., 1.]})
     t = pd.DataFrame({"t": [0., 0., 1., 1.]})
-    expected = cls(max_leaves=3, random_state=0).fit(X, t).predict_density(X, t)
+    expected = model.fit(X, t).predict_density(X, t)
     np.testing.assert_array_equal(restored.fit(X, t).predict_density(X, t), expected)

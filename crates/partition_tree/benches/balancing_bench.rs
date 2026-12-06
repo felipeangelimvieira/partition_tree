@@ -1,7 +1,7 @@
-//! Criterion benchmarks for mutual-information tree/forest training.
+//! Criterion benchmarks for Balancing Tree and Forest training.
 //!
 //! Run with:
-//!   cargo bench --bench mi_bench
+//!   cargo bench --bench balancing_bench
 //!
 //! Criterion writes HTML reports to `target/criterion/`.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
@@ -34,50 +34,30 @@ fn synth(n: usize, d: usize, seed: u64) -> (DataFrame, DataFrame) {
     (x, y)
 }
 
-// ---------------------------------------------------------------------------
-// Benchmarks
-// ---------------------------------------------------------------------------
-
-fn bench_mi_tree_exact(c: &mut Criterion) {
-    let mut group = c.benchmark_group("mi_tree/exact");
-    group.sample_size(10);
-
+fn bench_balancing_tree(c: &mut Criterion) {
     let (x, y) = synth(2_000, 4, 7);
-
-    group.bench_with_input(BenchmarkId::new("n2000_d4", 2_000), &2_000, |b, _| {
-        b.iter(|| {
-            let mut est = BalancingPartitionTree::with_defaults();
-            est.max_leaves = Some(64);
-            est.seed = Some(0);
-            est.fit(&x, &y, None).unwrap()
+    for (name, max_bins) in [
+        ("balancing_tree/exact", None),
+        ("balancing_tree/histogram_32", Some(32)),
+    ] {
+        let mut group = c.benchmark_group(name);
+        group.sample_size(10);
+        group.bench_function("n2000_d4", |b| {
+            b.iter(|| {
+                let mut est = BalancingPartitionTree::with_defaults();
+                est.max_leaves = Some(64);
+                est.seed = Some(0);
+                est.x_max_bins = max_bins;
+                est.y_max_bins = max_bins;
+                est.fit(&x, &y, None).unwrap()
+            });
         });
-    });
-
-    group.finish();
+        group.finish();
+    }
 }
 
-fn bench_mi_tree_histogram(c: &mut Criterion) {
-    let mut group = c.benchmark_group("mi_tree/histogram");
-    group.sample_size(10);
-
-    let (x, y) = synth(2_000, 4, 7);
-
-    group.bench_with_input(BenchmarkId::new("n2000_d4", 2_000), &2_000, |b, _| {
-        b.iter(|| {
-            let mut est = BalancingPartitionTree::with_defaults();
-            est.max_leaves = Some(64);
-            est.seed = Some(0);
-            est.x_max_bins = Some(32);
-            est.y_max_bins = Some(32);
-            est.fit(&x, &y, None).unwrap()
-        });
-    });
-
-    group.finish();
-}
-
-fn bench_mi_forest(c: &mut Criterion) {
-    let mut group = c.benchmark_group("mi_forest");
+fn bench_balancing_forest(c: &mut Criterion) {
+    let mut group = c.benchmark_group("balancing_forest");
     group.sample_size(10);
 
     let (x, y) = synth(1_000, 4, 7);
@@ -99,10 +79,5 @@ fn bench_mi_forest(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_mi_tree_exact,
-    bench_mi_tree_histogram,
-    bench_mi_forest,
-);
+criterion_group!(benches, bench_balancing_tree, bench_balancing_forest);
 criterion_main!(benches);

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use estimators::api::{Estimator, FitError, PredictError};
 
+use crate::binning::{default_max_bins, validate_max_bins};
 use crate::conf::{original_target_name, target_name};
 use crate::dataset_view::{DatasetView, LogicalDType, PolarsDatasetView};
 use crate::dtype_plugin::{ContinuousPlugin, DTypeRegistry};
@@ -46,8 +47,8 @@ use crate::split_result::SplitKind;
 use crate::split_searcher::XSplitStrategy;
 use crate::tree_builder::{TreeBuilderConfig, validate_sampling_fraction};
 pub use crate::validation::ValidationCriterion;
+use crate::x_split::XSplitBackend;
 use crate::x_split::histogram::HistogramXSplitStrategy;
-use crate::x_split::{XSplitBackend, default_x_max_bins, validate_x_max_bins};
 
 const FLOW_LAYER_SEED_STRIDE: u64 = 0x9E37_79B9_7F4A_7C15;
 const FLOW_MEMBER_SEED_STRIDE: u64 = 0xD1B5_4A32_D192_ED03;
@@ -145,7 +146,7 @@ pub struct FlowPartitionTree {
     pub max_candidate_split_points: Option<usize>,
     #[serde(default)]
     pub x_split_backend: XSplitBackend,
-    #[serde(default = "crate::x_split::default_x_max_bins")]
+    #[serde(default = "default_max_bins")]
     pub x_max_bins: usize,
     pub row_subsampling_per_tree: Option<f64>,
     pub row_subsampling_per_tree_with_replacement: bool,
@@ -202,7 +203,7 @@ impl Default for FlowPartitionTree {
             min_volume_fraction: 0.0,
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
-            x_max_bins: default_x_max_bins(),
+            x_max_bins: default_max_bins(),
             row_subsampling_per_tree: None,
             row_subsampling_per_tree_with_replacement: false,
             col_subsample_per_tree: None,
@@ -830,7 +831,7 @@ impl FlowPartitionTree {
                 self.min_samples_xy,
             )
             .map_err(FitError::InvalidInput)?;
-        validate_x_max_bins(self.x_max_bins).map_err(FitError::InvalidInput)?;
+        validate_max_bins("x_max_bins", self.x_max_bins).map_err(FitError::InvalidInput)?;
         if self.n_rounds < 1 {
             return Err(FitError::InvalidInput(format!(
                 "n_rounds must be at least 1; got {}",

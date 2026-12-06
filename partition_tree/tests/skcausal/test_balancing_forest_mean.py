@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
-from test_mutual_information_normalization import membership
+from test_balancing_normalization import membership
 
 from partition_tree.skcausal import BalancingPartitionForestDensity
 

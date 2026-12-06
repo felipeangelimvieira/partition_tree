@@ -13,7 +13,7 @@ use crate::rule::DynRule;
 
 use super::MeanVector;
 
-/// Normalization applied to mutual-information density-ratio predictions.
+/// Normalization applied to balancing density-ratio predictions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DensityRatioNormalization {
     #[default]

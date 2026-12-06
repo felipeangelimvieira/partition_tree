@@ -32,6 +32,7 @@ use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::artifact::{ArtifactOptions, LoadError, LoadOptions, ModelPersistence, SaveError};
+use crate::binning::{default_max_bins, validate_max_bins};
 use crate::conf::{TARGET_PREFIX, original_target_name, target_name};
 use crate::dataset_view::{LogicalDType, PolarsDatasetView};
 use crate::dtype_plugin::DTypeRegistry;
@@ -46,7 +47,7 @@ use crate::predict::PredictionSchema;
 use crate::split_result::SplitRestrictions;
 use crate::tree::SplitRecord;
 use crate::tree_builder::{TreeBuilder, TreeBuilderConfig};
-use crate::x_split::{XHistogramConfig, XSplitBackend, default_x_max_bins, validate_x_max_bins};
+use crate::x_split::{XHistogramConfig, XSplitBackend};
 
 /// User-selected configuration required to fit or refit a partition tree.
 #[derive(Serialize, Deserialize)]
@@ -95,7 +96,7 @@ pub struct PartitionTreeParams {
     pub x_split_backend: XSplitBackend,
     /// Bin budget per numeric feature. Used only when `x_split_backend` is
     /// [`XSplitBackend::Histogram`].
-    #[serde(default = "default_x_max_bins")]
+    #[serde(default = "default_max_bins")]
     pub x_max_bins: usize,
     // Loss function to be used
     pub loss: Option<Box<dyn LossFunc>>,
@@ -265,7 +266,7 @@ impl PartitionTree {
             col_subsample_per_node,
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
-            x_max_bins: default_x_max_bins(),
+            x_max_bins: default_max_bins(),
             loss,
             seed,
             dtype_overrides,
@@ -292,7 +293,7 @@ impl PartitionTree {
             col_subsample_per_node: None,
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
-            x_max_bins: default_x_max_bins(),
+            x_max_bins: default_max_bins(),
             loss: None,
             seed: None,
             dtype_overrides: HashMap::new(),
@@ -593,7 +594,7 @@ impl Estimator for PartitionTree {
             "col_subsample_per_node",
             self.params.col_subsample_per_node,
         )?;
-        validate_x_max_bins(self.params.x_max_bins).map_err(FitError::InvalidInput)?;
+        validate_max_bins("x_max_bins", self.params.x_max_bins).map_err(FitError::InvalidInput)?;
         if x.height() == 0 || x.height() != y.height() || y.width() == 0 {
             return Err(FitError::InvalidInput("expected aligned nonempty feature and target rows".into()));
         }
@@ -694,9 +695,9 @@ fn save_as_fit(error: SaveError) -> FitError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DEFAULT_HISTOGRAM_MAX_BINS;
     use crate::conf::target_name;
     use crate::predict::{CompactNode, CompactRule};
-    use crate::x_split::DEFAULT_X_HISTOGRAM_MAX_BINS;
     use estimators::api::Estimator;
 
     fn make_xy() -> (DataFrame, DataFrame) {
@@ -1289,11 +1290,11 @@ mod tests {
     fn x_split_backend_defaults_to_histogram_and_survives_an_unfitted_clone() {
         let model = PartitionTree::with_defaults();
         assert_eq!(model.params().x_split_backend, XSplitBackend::Histogram);
-        assert_eq!(model.params().x_max_bins, DEFAULT_X_HISTOGRAM_MAX_BINS);
+        assert_eq!(model.params().x_max_bins, DEFAULT_HISTOGRAM_MAX_BINS);
 
         let cloned = model.clone();
         assert_eq!(cloned.params().x_split_backend, XSplitBackend::Histogram);
-        assert_eq!(cloned.params().x_max_bins, DEFAULT_X_HISTOGRAM_MAX_BINS);
+        assert_eq!(cloned.params().x_max_bins, DEFAULT_HISTOGRAM_MAX_BINS);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use crate::{
         wire::{LoadBudget, WireVec},
     },
     estimators::{PartitionForestFittedState, PartitionForestParams},
-    x_split::validate_x_max_bins,
+    validate_max_bins,
 };
 
 const PAYLOAD_VERSION: u32 = 0;
@@ -62,7 +62,7 @@ impl PartitionForestParamsV0 {
             params.col_subsample_per_node,
         )
         .map_err(SaveError::not_representable)?;
-        validate_x_max_bins(params.x_max_bins).map_err(SaveError::not_representable)?;
+        validate_max_bins("x_max_bins", params.x_max_bins).map_err(SaveError::not_representable)?;
         if params.max_candidate_split_points == Some(0) {
             return Err(SaveError::not_representable(
                 "max_candidate_split_points must be positive when present",
@@ -118,7 +118,7 @@ impl PartitionForestParamsV0 {
         )
         .map_err(|reason| invalid_artifact("params", reason))?;
         let x_max_bins = checked_usize(self.x_max_bins, "params.x_max_bins")?;
-        validate_x_max_bins(x_max_bins)
+        validate_max_bins("x_max_bins", x_max_bins)
             .map_err(|reason| invalid_artifact("params.x_max_bins", reason))?;
         let max_candidate_split_points = self
             .max_candidate_split_points

@@ -1,4 +1,4 @@
-"""skpro compatibility tests for CPTreeRegressorSkpro."""
+"""Skpro interface checks for the partition tree and forest regressors."""
 
 import numpy as np
 import pandas as pd
@@ -13,7 +13,7 @@ from partition_tree.skpro import PartitionForestRegressor, PartitionTreeRegresso
 from partition_tree.skpro.distribution import IntervalDistribution
 
 
-def test_cptree_skpro_predict_proba_matches_mean():
+def test_tree_predict_proba_matches_mean():
     X, y = make_regression(n_samples=30, n_features=3, noise=0.1, random_state=0)
     est = PartitionTreeRegressor(max_depth=2, max_leaves=20, min_samples_split=2)
 
@@ -31,7 +31,7 @@ def test_cptree_skpro_predict_proba_matches_mean():
     )
 
 
-def test_cptree_skpro_check_estimator():
+def test_tree_check_estimator():
     estimator = PartitionTreeRegressor(
         max_depth=2, max_leaves=20, min_samples_split=2
     )
@@ -39,7 +39,7 @@ def test_cptree_skpro_check_estimator():
     check_estimator(estimator)
 
 
-def test_cptree_skpro_crps_runs():
+def test_tree_crps_runs():
     """CRPS evaluation should run on predicted piecewise distributions."""
 
     X, y = make_regression(n_samples=120, n_features=4, noise=0.2, random_state=42)
@@ -170,7 +170,7 @@ def test_interval_boundary_open_closed():
     )
 
 
-def test_cptree_skpro_passes_dtype_overrides_to_backend():
+def test_tree_passes_dtype_overrides_to_backend():
     X = pd.DataFrame(
         {
             "x1": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
@@ -201,7 +201,7 @@ def test_cptree_skpro_passes_dtype_overrides_to_backend():
     np.testing.assert_allclose(preds_integer, preds_quantized)
 
 
-def test_cptree_skpro_auto_dtype_override_detects_quantized_resolution():
+def test_tree_auto_dtype_override_detects_quantized_resolution():
     X = pd.DataFrame(
         {
             "x1": [0.0, 0.25, 0.5, 0.75, 1.0, 1.25],
@@ -223,7 +223,7 @@ def test_cptree_skpro_auto_dtype_override_detects_quantized_resolution():
     assert root_partitions["x1"]["resolution"] == pytest.approx(0.25)
 
 
-def test_cpforest_skpro_auto_dtype_override_detects_quantized_resolution():
+def test_forest_auto_dtype_override_detects_quantized_resolution():
     X = pd.DataFrame(
         {
             "x1": [0.0, 0.5, 1.0, 1.5, 2.0, 2.5],

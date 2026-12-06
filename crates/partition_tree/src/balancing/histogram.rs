@@ -1,21 +1,19 @@
 use std::sync::Arc;
 
+use crate::binning::{BinBoundary, BinnedColumn, BinnedColumns, BinningColumn, MISSING_BIN};
 use crate::column_split::{clip_candidate_positions, continuous::interpolate_strictly_between};
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
 use crate::split_result::{
     ContinuousSplitOp, IntegerSplitOp, QuantizedContinuousSplitOp, SplitKind, SplitOp,
 };
-use crate::x_split::binning::{
-    BinnedFeature, BinningColumn, MISSING_BIN, XBinBoundary, XBinnedFeatures,
-};
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct MutualInformationHistogramCache {
-    x: Option<Arc<XBinnedFeatures>>,
-    y: Option<Arc<XBinnedFeatures>>,
+pub(crate) struct BalancingHistogramCache {
+    x: Option<Arc<BinnedColumns>>,
+    y: Option<Arc<BinnedColumns>>,
 }
 
-impl MutualInformationHistogramCache {
+impl BalancingHistogramCache {
     pub(crate) fn fit(
         dataset: &dyn DatasetView,
         x_max_bins: Option<usize>,
@@ -24,13 +22,13 @@ impl MutualInformationHistogramCache {
         let x = x_max_bins
             .map(|max_bins| {
                 let columns = ordered_columns(dataset.feature_columns());
-                XBinnedFeatures::fit(dataset, &columns, max_bins, None).map(Arc::new)
+                BinnedColumns::fit(dataset, &columns, max_bins, None).map(Arc::new)
             })
             .transpose()?;
         let y = y_max_bins
             .map(|max_bins| {
                 let columns = ordered_columns(dataset.target_columns());
-                XBinnedFeatures::fit(dataset, &columns, max_bins, None).map(Arc::new)
+                BinnedColumns::fit(dataset, &columns, max_bins, None).map(Arc::new)
             })
             .transpose()?;
         Ok(Self { x, y })
@@ -50,13 +48,13 @@ impl MutualInformationHistogramCache {
         let store = self
             .store(kind)
             .expect("numeric_ops requires histogram mode for this split kind");
-        let feature = store
-            .feature(column.name())
+        let binned_column = store
+            .column(column.name())
             .expect("configured numeric histogram column must be cached");
 
-        let mut occurrences = vec![0_usize; feature.n_bins()];
+        let mut occurrences = vec![0_usize; binned_column.n_bins()];
         for &row in rows {
-            let bin = feature.bin_for_row(row);
+            let bin = binned_column.bin_for_row(row);
             if bin != MISSING_BIN {
                 occurrences[bin as usize] += 1;
             }
@@ -76,8 +74,8 @@ impl MutualInformationHistogramCache {
             .windows(2)
             .filter_map(|pair| {
                 BinBoundaryOp::between(
-                    feature.boundaries[pair[0]],
-                    feature.boundaries[pair[1]],
+                    binned_column.boundaries[pair[0]],
+                    binned_column.boundaries[pair[1]],
                     prefix[pair[0] + 1] - 1,
                 )
                 .map(BinBoundaryOp::boxed)
@@ -95,11 +93,11 @@ impl MutualInformationHistogramCache {
     }
 
     /// The fitted bins of one numeric coordinate, if this cache bins it.
-    pub(crate) fn feature(&self, kind: SplitKind, name: &str) -> Option<&BinnedFeature> {
-        self.store(kind)?.feature(name)
+    pub(crate) fn column(&self, kind: SplitKind, name: &str) -> Option<&BinnedColumn> {
+        self.store(kind)?.column(name)
     }
 
-    fn store(&self, kind: SplitKind) -> Option<&XBinnedFeatures> {
+    fn store(&self, kind: SplitKind) -> Option<&BinnedColumns> {
         match kind {
             SplitKind::XSplit => self.x.as_deref(),
             SplitKind::YSplit => self.y.as_deref(),
@@ -120,12 +118,12 @@ impl BinBoundaryOp {
     /// The op routing every value of bin `left` and below to the left child,
     /// or `None` when no representable threshold separates the two bins.
     pub(crate) fn between(
-        left: XBinBoundary,
-        right: XBinBoundary,
+        left: BinBoundary,
+        right: BinBoundary,
         candidate_index: usize,
     ) -> Option<Self> {
         match (left, right) {
-            (XBinBoundary::Numeric { v_hi, .. }, XBinBoundary::Numeric { v_lo, .. }) => {
+            (BinBoundary::Numeric { v_hi, .. }, BinBoundary::Numeric { v_lo, .. }) => {
                 let threshold = interpolate_strictly_between(v_hi, v_lo, 0.5)?;
                 Some(Self::Continuous(ContinuousSplitOp {
                     threshold,
@@ -133,23 +131,22 @@ impl BinBoundaryOp {
                     p_xy: 0,
                 }))
             }
-            (XBinBoundary::Integer { v_hi, .. }, XBinBoundary::Integer { v_lo, .. }) => {
+            (BinBoundary::Integer { v_hi, .. }, BinBoundary::Integer { v_lo, .. }) => {
                 Some(Self::Integer(IntegerSplitOp {
                     threshold: crate::column_split::integer::integer_midpoint_cut(v_hi, v_lo),
                     k_candidate: candidate_index,
                     p_xy: 0,
                 }))
             }
-            (
-                XBinBoundary::Quantized { resolution, .. },
-                XBinBoundary::Quantized { idx_lo, .. },
-            ) => Some(Self::Quantized(QuantizedContinuousSplitOp {
-                threshold_idx: idx_lo,
-                resolution,
-                k_candidate: candidate_index,
-                p_xy: 0,
-            })),
-            _ => unreachable!("MI histogram numeric boundary kind mismatch"),
+            (BinBoundary::Quantized { resolution, .. }, BinBoundary::Quantized { idx_lo, .. }) => {
+                Some(Self::Quantized(QuantizedContinuousSplitOp {
+                    threshold_idx: idx_lo,
+                    resolution,
+                    k_candidate: candidate_index,
+                    p_xy: 0,
+                }))
+            }
+            _ => unreachable!("balancing histogram numeric boundary kind mismatch"),
         }
     }
 
@@ -200,11 +197,11 @@ mod tests {
         )
         .unwrap();
         let dataset = PolarsDatasetView::new(&frame);
-        let x_only = MutualInformationHistogramCache::fit(&dataset, Some(4), None).unwrap();
+        let x_only = BalancingHistogramCache::fit(&dataset, Some(4), None).unwrap();
         assert!(x_only.uses_histogram(SplitKind::XSplit));
         assert!(!x_only.uses_histogram(SplitKind::YSplit));
 
-        let y_only = MutualInformationHistogramCache::fit(&dataset, None, Some(3)).unwrap();
+        let y_only = BalancingHistogramCache::fit(&dataset, None, Some(3)).unwrap();
         assert!(!y_only.uses_histogram(SplitKind::XSplit));
         assert!(y_only.uses_histogram(SplitKind::YSplit));
     }
@@ -217,7 +214,7 @@ mod tests {
         )
         .unwrap();
         let dataset = PolarsDatasetView::new(&frame);
-        let cache = MutualInformationHistogramCache::fit(&dataset, Some(4), Some(3)).unwrap();
+        let cache = BalancingHistogramCache::fit(&dataset, Some(4), Some(3)).unwrap();
         let x = dataset.column("x").unwrap();
 
         let all = cache.numeric_ops(x, SplitKind::XSplit, dataset.sorted_indices("x"), None);
@@ -248,7 +245,7 @@ mod tests {
         )
         .unwrap();
         let dataset = PolarsDatasetView::new(&frame);
-        let cache = MutualInformationHistogramCache::fit(&dataset, Some(3), None).unwrap();
+        let cache = BalancingHistogramCache::fit(&dataset, Some(3), None).unwrap();
         let column = dataset.column("x").unwrap();
 
         let ops = cache.numeric_ops(
@@ -275,8 +272,7 @@ mod tests {
         )
         .unwrap();
         let integer_dataset = PolarsDatasetView::new(&integer_frame);
-        let integer_cache =
-            MutualInformationHistogramCache::fit(&integer_dataset, None, Some(8)).unwrap();
+        let integer_cache = BalancingHistogramCache::fit(&integer_dataset, None, Some(8)).unwrap();
         let integer_ops = integer_cache.numeric_ops(
             integer_dataset.column(target_name("y").as_str()).unwrap(),
             SplitKind::YSplit,
@@ -298,7 +294,7 @@ mod tests {
         let quantized_dataset =
             PolarsDatasetView::try_with_dtype_overrides(&quantized_frame, &overrides).unwrap();
         let quantized_cache =
-            MutualInformationHistogramCache::fit(&quantized_dataset, None, Some(8)).unwrap();
+            BalancingHistogramCache::fit(&quantized_dataset, None, Some(8)).unwrap();
         let quantized_ops = quantized_cache.numeric_ops(
             quantized_dataset.column(target_name("y").as_str()).unwrap(),
             SplitKind::YSplit,

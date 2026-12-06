@@ -59,6 +59,8 @@
 // ── Core modules ────────────────────────────────────────────────────────────
 
 pub mod artifact;
+pub mod balancing;
+mod binning;
 pub mod learning_rate;
 pub mod cell;
 pub mod column_split;
@@ -69,7 +71,6 @@ pub mod estimators;
 pub mod flow;
 pub mod interaction;
 pub mod loss;
-pub mod mutual_information;
 pub mod node;
 pub mod outcome_base;
 pub mod parallelism;
@@ -92,12 +93,13 @@ pub use loss::{
     MeanIntegratedSquaredError, SplitObjective,
 };
 
-pub use mutual_information::{
-    BuiltMutualInformationTree, CoordinateOrder, MutualInformationBuilderConfig,
-    MutualInformationTreeBuilder, ReferencePartitionSummary,
+pub use balancing::{
+    BalancingTreeBuilder, BalancingTreeBuilderConfig, BuiltBalancingTree, CoordinateOrder,
+    ReferencePartitionSummary,
 };
 
-pub use x_split::{DEFAULT_X_HISTOGRAM_MAX_BINS, XHistogramConfig, XSplitBackend};
+pub use binning::{DEFAULT_HISTOGRAM_MAX_BINS, validate_max_bins};
+pub use x_split::{XHistogramConfig, XSplitBackend};
 
 /// Multi-dimensional partition constraint.
 pub use cell::Cell;
@@ -154,10 +156,8 @@ pub use estimators::{
     PartitionTree, PartitionTreeFittedState, PartitionTreeParams, ResearchDiagnosticsError,
 };
 
-/// Mutual-information tree and forest estimators (implement `estimators::api::Estimator`).
-pub use estimators::{
-    BalancingPartitionForest, BalancingPartitionTree,
-};
+/// Balancing tree and forest estimators (implement `estimators::api::Estimator`).
+pub use estimators::{BalancingPartitionForest, BalancingPartitionTree};
 
 /// Forest estimator (implements `estimators::api::Estimator`).
 pub use estimators::{PartitionForest, PartitionForestFittedState, PartitionForestParams};

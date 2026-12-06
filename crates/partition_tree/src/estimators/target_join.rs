@@ -69,11 +69,8 @@ pub(crate) fn align_target_columns(
 
 /// Reject targets whose logical dtype differs from the fitted tree's.
 ///
-/// `DynRule::contains` returns `false` for a `DynValue` of the wrong variant,
-/// so a mismatched dtype makes *every* target rule fail and every row walks the
-/// same branch at every target split — silently reproducing the routing defect
-/// `apply_xy` exists to avoid. The mutual-information estimators already guard
-/// this via `validate_target_schema`; this is the same check for the others.
+/// `DynRule::contains` returns `false` for a `DynValue` of the wrong variant.
+/// A mismatched dtype would send every row down the same branch at a target split.
 pub(crate) fn validate_target_dtypes(
     dataset: &dyn DatasetView,
     target_schema: &[(String, LogicalDType)],

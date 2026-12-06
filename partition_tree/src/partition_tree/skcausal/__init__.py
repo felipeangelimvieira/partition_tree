@@ -5,7 +5,7 @@ from .conditional import (
     PartitionForestDensity,
     PartitionTreeDensity,
 )
-from partition_tree.skcausal.mutual_information import (
+from .balancing import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
 )

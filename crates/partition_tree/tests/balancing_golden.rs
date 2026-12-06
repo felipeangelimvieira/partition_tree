@@ -1,11 +1,11 @@
-//! Golden-fixture gate for mutual-information tree/forest growth.
+//! Golden-fixture gate for balancing tree/forest growth.
 //!
 //! Structure (split order, split columns, split kinds, child wiring, split
-//! parameters, leaf set) must match `tests/data/mi_golden.json` EXACTLY.
+//! parameters, leaf set) must match `tests/data/balancing_golden.json` EXACTLY.
 //! Numbers (gains, node masses, empirical MI) must match to 1e-12 relative.
 //!
-//! Regenerate with `UPDATE_MI_GOLDEN=1 cargo test -p partition_tree --test
-//! mutual_information_golden`. Do not regenerate to make a failure go away:
+//! Regenerate with `UPDATE_BALANCING_GOLDEN=1 cargo test -p partition_tree --test
+//! balancing_golden`. Do not regenerate to make a failure go away:
 //! a structural diff means growth changed.
 
 use std::collections::BTreeMap;
@@ -185,17 +185,18 @@ fn assert_matches(name: &str, actual: &Snapshot, expected: &Snapshot) {
 }
 
 fn golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/mi_golden.json")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/balancing_golden.json")
 }
 
 fn load_golden() -> BTreeMap<String, Snapshot> {
-    let raw = fs::read_to_string(golden_path())
-        .expect("tests/data/mi_golden.json missing -- run with UPDATE_MI_GOLDEN=1 once");
-    serde_json::from_str(&raw).expect("tests/data/mi_golden.json is not valid JSON")
+    let raw = fs::read_to_string(golden_path()).expect(
+        "tests/data/balancing_golden.json missing -- run with UPDATE_BALANCING_GOLDEN=1 once",
+    );
+    serde_json::from_str(&raw).expect("tests/data/balancing_golden.json is not valid JSON")
 }
 
 fn finish(actual: BTreeMap<String, Snapshot>, prefix: &str) {
-    if std::env::var("UPDATE_MI_GOLDEN").is_ok() {
+    if std::env::var("UPDATE_BALANCING_GOLDEN").is_ok() {
         let mut merged = fs::read_to_string(golden_path())
             .ok()
             .and_then(|raw| serde_json::from_str::<BTreeMap<String, Snapshot>>(&raw).ok())
@@ -358,7 +359,7 @@ fn fit_tree(
 const MIN_GAIN_FIXTURE_MAX_LEAVES: usize = 96;
 
 #[test]
-fn mi_tree_fixtures_match_golden() {
+fn balancing_tree_fixtures_match_golden() {
     let mut actual: BTreeMap<String, Snapshot> = BTreeMap::new();
 
     let (x, y) = continuous_frames(400, 4, 1);
@@ -488,7 +489,7 @@ fn mi_tree_fixtures_match_golden() {
 }
 
 #[test]
-fn mi_forest_fixtures_match_golden() {
+fn balancing_forest_fixtures_match_golden() {
     let mut actual: BTreeMap<String, Snapshot> = BTreeMap::new();
     let (x, y) = continuous_frames(300, 3, 5);
 

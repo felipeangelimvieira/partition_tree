@@ -10,10 +10,10 @@ mod distribution;
 pub(crate) use distribution::{EmpiricalDistributions, fitted_reference};
 mod scan;
 
-pub use builder::{BuiltMutualInformationTree, MutualInformationTreeBuilder};
-pub(crate) use categorical_cache::MutualInformationCategoricalCache;
-pub use config::{CoordinateOrder, MutualInformationBuilderConfig};
-pub(crate) use histogram::MutualInformationHistogramCache;
+pub use builder::{BalancingTreeBuilder, BuiltBalancingTree};
+pub(crate) use categorical_cache::BalancingCategoricalCache;
+pub use config::{BalancingTreeBuilderConfig, CoordinateOrder};
+pub(crate) use histogram::BalancingHistogramCache;
 pub(crate) use paired_prediction::{
     ForestMean, PairRatioContribution, PairRatioEnsemble, member_pair_contribution, tree_leaf_density_ratios,
 };

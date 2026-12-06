@@ -375,7 +375,7 @@ pub(crate) fn intersect(
         Ok((!r.values.is_empty() || r.accept_none).then(|| Box::new(r) as Box<dyn DynRule>))
     } else {
         Err(PredictError::InvalidInput(
-            "incompatible target rules in MI ensemble".into(),
+            "incompatible target rules in balancing ensemble".into(),
         ))
     }
 }
@@ -388,7 +388,7 @@ mod tests {
     use polars::prelude::*;
 
     use super::*;
-    use crate::mutual_information::{MutualInformationBuilderConfig, MutualInformationTreeBuilder};
+    use crate::balancing::{BalancingTreeBuilder, BalancingTreeBuilderConfig};
     use crate::{BalancedLogLoss, DTypeRegistry, PolarsDatasetView};
 
     /// Every node's summary equals the Y-weighted aggregate of the full
@@ -406,8 +406,8 @@ mod tests {
             df!("x" => x, target_name("y").as_str() => y, target_name("k").as_str() => k).unwrap();
         let weights_y: Vec<f64> = (0..n).map(|i| 0.5 + (i % 5) as f64 * 0.25).collect();
         let dataset = PolarsDatasetView::with_weights(&frame, None, None, Some(weights_y.clone()));
-        let tree = MutualInformationTreeBuilder {
-            config: MutualInformationBuilderConfig {
+        let tree = BalancingTreeBuilder {
+            config: BalancingTreeBuilderConfig {
                 max_leaves: Some(24),
                 seed: Some(3),
                 ..Default::default()

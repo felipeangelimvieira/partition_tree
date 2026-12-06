@@ -7,7 +7,7 @@ import pytest
 from sklearn.base import clone
 
 from partition_tree.skcausal import BalancingPartitionForestDensity
-from test_mutual_information_normalization import membership
+from test_balancing_normalization import membership
 
 
 @pytest.mark.parametrize("mean", ["arithmetic", "geometric", "harmonic"])

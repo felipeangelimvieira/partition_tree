@@ -4,13 +4,31 @@ use std::sync::Arc;
 
 use crate::dataset_view::{ColumnView, DatasetView};
 use crate::rules::QuantizedContinuousInterval;
-use crate::x_split::validate_x_max_bins;
+
+/// Default number of histogram bins per ordered column.
+pub const DEFAULT_HISTOGRAM_MAX_BINS: usize = 256;
+
+pub(crate) const fn default_max_bins() -> usize {
+    DEFAULT_HISTOGRAM_MAX_BINS
+}
+
+pub(crate) const fn default_optional_max_bins() -> Option<usize> {
+    Some(DEFAULT_HISTOGRAM_MAX_BINS)
+}
+
+/// Check that the bin limit fits the storage range, reserving one bin for missing values.
+pub fn validate_max_bins(name: &str, value: usize) -> Result<(), String> {
+    if !(2..=u16::MAX as usize).contains(&value) {
+        return Err(format!("{name} must be in [2, {}], got {value}", u16::MAX));
+    }
+    Ok(())
+}
 
 pub(crate) const MISSING_BIN: u16 = u16::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
-pub(crate) enum BinnedFeatureKind {
+pub(crate) enum BinnedColumnKind {
     Continuous,
     Integer,
     Quantized { resolution: f64 },
@@ -20,21 +38,21 @@ pub(crate) enum BinnedFeatureKind {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BinningColumn {
     pub(crate) name: String,
-    pub(crate) kind: BinnedFeatureKind,
+    pub(crate) kind: BinnedColumnKind,
 }
 
 impl BinningColumn {
     pub(crate) fn continuous(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            kind: BinnedFeatureKind::Continuous,
+            kind: BinnedColumnKind::Continuous,
         }
     }
 
     pub(crate) fn integer(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            kind: BinnedFeatureKind::Integer,
+            kind: BinnedColumnKind::Integer,
         }
     }
 
@@ -42,20 +60,20 @@ impl BinningColumn {
     pub(crate) fn quantized(name: impl Into<String>, resolution: f64) -> Self {
         Self {
             name: name.into(),
-            kind: BinnedFeatureKind::Quantized { resolution },
+            kind: BinnedColumnKind::Quantized { resolution },
         }
     }
 
     pub(crate) fn categorical(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            kind: BinnedFeatureKind::Categorical,
+            kind: BinnedColumnKind::Categorical,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum XBinBoundary {
+pub(crate) enum BinBoundary {
     Numeric {
         v_lo: f64,
         v_hi: f64,
@@ -75,21 +93,21 @@ pub(crate) enum XBinBoundary {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct BinnedFeature {
+pub(crate) struct BinnedColumn {
     pub(crate) name: String,
-    pub(crate) kind: BinnedFeatureKind,
+    pub(crate) kind: BinnedColumnKind,
     bins: Vec<u16>,
-    pub(crate) boundaries: Vec<XBinBoundary>,
+    pub(crate) boundaries: Vec<BinBoundary>,
     pub(crate) cat_labels: Option<Arc<Vec<String>>>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct XBinnedFeatures {
-    pub(crate) features: Vec<BinnedFeature>,
+pub(crate) struct BinnedColumns {
+    pub(crate) columns: Vec<BinnedColumn>,
     by_name: HashMap<String, usize>,
 }
 
-impl BinnedFeature {
+impl BinnedColumn {
     pub(crate) fn n_bins(&self) -> usize {
         self.boundaries.len()
     }
@@ -99,7 +117,7 @@ impl BinnedFeature {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn boundaries(&self) -> &[XBinBoundary] {
+    pub(crate) fn boundaries(&self) -> &[BinBoundary] {
         &self.boundaries
     }
 
@@ -109,7 +127,7 @@ impl BinnedFeature {
             .map(|&row| {
                 self.bins.get(row).copied().ok_or_else(|| {
                     format!(
-                        "histogram X row id {row} is out of bounds for fitted feature '{}' with {} rows",
+                        "histogram row {row} is out of bounds for fitted column '{}' with {} rows",
                         self.name,
                         self.bins.len()
                     )
@@ -126,35 +144,35 @@ impl BinnedFeature {
     }
 }
 
-impl XBinnedFeatures {
-    pub(crate) fn feature(&self, name: &str) -> Option<&BinnedFeature> {
-        self.feature_with_index(name).map(|(_, feature)| feature)
+impl BinnedColumns {
+    pub(crate) fn column(&self, name: &str) -> Option<&BinnedColumn> {
+        self.column_with_index(name).map(|(_, column)| column)
     }
 
-    pub(crate) fn feature_with_index(&self, name: &str) -> Option<(usize, &BinnedFeature)> {
+    pub(crate) fn column_with_index(&self, name: &str) -> Option<(usize, &BinnedColumn)> {
         self.by_name
             .get(name)
             .copied()
-            .map(|idx| (idx, &self.features[idx]))
+            .map(|idx| (idx, &self.columns[idx]))
     }
 
     pub(crate) fn fit(
         dataset: &dyn DatasetView,
-        columns: &[BinningColumn],
+        column_specs: &[BinningColumn],
         max_bins: usize,
         row_ids: Option<&[u32]>,
     ) -> Result<Self, String> {
-        validate_x_max_bins(max_bins)?;
+        validate_max_bins("max_bins", max_bins)?;
         let row_mask = row_ids
             .map(|rows| row_membership_mask(rows, dataset.n_rows()))
             .transpose()?;
-        let mut features = Vec::with_capacity(columns.len());
-        for meta in columns {
+        let mut columns = Vec::with_capacity(column_specs.len());
+        for meta in column_specs {
             let col = dataset
                 .column(&meta.name)
-                .ok_or_else(|| format!("X feature column '{}' not found", meta.name))?;
+                .ok_or_else(|| format!("column '{}' not found", meta.name))?;
             let sorted = sorted_rows_for_fit(dataset, &meta.name, row_mask.as_deref());
-            features.push(bin_column(
+            columns.push(bin_column(
                 dataset.n_rows(),
                 meta,
                 col,
@@ -162,22 +180,22 @@ impl XBinnedFeatures {
                 max_bins,
             )?);
         }
-        let by_name = features
+        let by_name = columns
             .iter()
             .enumerate()
-            .map(|(idx, feature)| (feature.name.clone(), idx))
+            .map(|(idx, column)| (column.name.clone(), idx))
             .collect();
-        Ok(Self { features, by_name })
+        Ok(Self { columns, by_name })
     }
 
     pub(crate) fn take_rows(&self, row_ids: &[usize]) -> Result<Self, String> {
-        let features = self
-            .features
+        let columns = self
+            .columns
             .iter()
-            .map(|feature| feature.take_rows(row_ids))
+            .map(|column| column.take_rows(row_ids))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            features,
+            columns,
             by_name: self.by_name.clone(),
         })
     }
@@ -196,7 +214,7 @@ fn row_membership_mask(row_ids: &[u32], n_rows: usize) -> Result<Vec<bool>, Stri
         let idx = row as usize;
         if idx >= n_rows {
             return Err(format!(
-                "histogram X row id {row} is out of bounds for dataset with {n_rows} rows"
+                "histogram row {row} is out of bounds for dataset with {n_rows} rows"
             ));
         }
         mask[idx] = true;
@@ -228,9 +246,9 @@ fn bin_column(
     col: &dyn ColumnView,
     sorted_rows: &[u32],
     max_bins: usize,
-) -> Result<BinnedFeature, String> {
+) -> Result<BinnedColumn, String> {
     match meta.kind {
-        BinnedFeatureKind::Continuous => bin_ordered_feature(
+        BinnedColumnKind::Continuous => bin_ordered_column(
             meta.name.clone(),
             meta.kind,
             col,
@@ -238,9 +256,9 @@ fn bin_column(
             n_rows,
             max_bins,
             |col, row| Ok(col.get_f64(row)),
-            |v_lo, v_hi| XBinBoundary::Numeric { v_lo, v_hi },
+            |v_lo, v_hi| BinBoundary::Numeric { v_lo, v_hi },
         ),
-        BinnedFeatureKind::Integer => bin_ordered_feature(
+        BinnedColumnKind::Integer => bin_ordered_column(
             meta.name.clone(),
             meta.kind,
             col,
@@ -248,9 +266,9 @@ fn bin_column(
             n_rows,
             max_bins,
             |col, row| Ok(col.get_i64(row)),
-            |v_lo, v_hi| XBinBoundary::Integer { v_lo, v_hi },
+            |v_lo, v_hi| BinBoundary::Integer { v_lo, v_hi },
         ),
-        BinnedFeatureKind::Quantized { resolution } => bin_ordered_feature(
+        BinnedColumnKind::Quantized { resolution } => bin_ordered_column(
             meta.name.clone(),
             meta.kind,
             col,
@@ -262,33 +280,33 @@ fn bin_column(
                     .map(|value| QuantizedContinuousInterval::quantize_value(value, resolution))
                     .transpose()
             },
-            |idx_lo, idx_hi| XBinBoundary::Quantized {
+            |idx_lo, idx_hi| BinBoundary::Quantized {
                 idx_lo,
                 idx_hi,
                 resolution,
             },
         ),
-        BinnedFeatureKind::Categorical => {
-            bin_categorical_feature(meta.name.clone(), meta.kind, col, sorted_rows, n_rows)
+        BinnedColumnKind::Categorical => {
+            bin_categorical_column(meta.name.clone(), meta.kind, col, sorted_rows, n_rows)
         }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn bin_ordered_feature<T, GetValue, MakeBoundary>(
+fn bin_ordered_column<T, GetValue, MakeBoundary>(
     name: String,
-    kind: BinnedFeatureKind,
+    kind: BinnedColumnKind,
     col: &dyn ColumnView,
     sorted_rows: &[u32],
     n_rows: usize,
     max_bins: usize,
     get_value: GetValue,
     make_boundary: MakeBoundary,
-) -> Result<BinnedFeature, String>
+) -> Result<BinnedColumn, String>
 where
     T: Copy + PartialEq,
     GetValue: Fn(&dyn ColumnView, usize) -> Result<Option<T>, String>,
-    MakeBoundary: Fn(T, T) -> XBinBoundary,
+    MakeBoundary: Fn(T, T) -> BinBoundary,
 {
     let mut bins = vec![MISSING_BIN; n_rows];
     let mut values: Vec<(u32, T)> = Vec::new();
@@ -311,7 +329,7 @@ where
         );
     }
 
-    Ok(BinnedFeature {
+    Ok(BinnedColumn {
         name,
         kind,
         bins,
@@ -340,11 +358,11 @@ fn assign_ordered_bins<T, MakeBoundary>(
     values: &[(u32, T)],
     runs: &[ValueRun<T>],
     max_bins: usize,
-    boundaries: &mut Vec<XBinBoundary>,
+    boundaries: &mut Vec<BinBoundary>,
     make_boundary: MakeBoundary,
 ) where
     T: Copy,
-    MakeBoundary: Fn(T, T) -> XBinBoundary,
+    MakeBoundary: Fn(T, T) -> BinBoundary,
 {
     if runs.len() <= max_bins {
         for run_idx in 0..runs.len() {
@@ -412,11 +430,11 @@ fn push_ordered_bin<T, MakeBoundary>(
     runs: &[ValueRun<T>],
     start_run: usize,
     end_run: usize,
-    boundaries: &mut Vec<XBinBoundary>,
+    boundaries: &mut Vec<BinBoundary>,
     make_boundary: &MakeBoundary,
 ) where
     T: Copy,
-    MakeBoundary: Fn(T, T) -> XBinBoundary,
+    MakeBoundary: Fn(T, T) -> BinBoundary,
 {
     let bin = boundaries.len() as u16;
     boundaries.push(make_boundary(
@@ -430,13 +448,13 @@ fn push_ordered_bin<T, MakeBoundary>(
     }
 }
 
-fn bin_categorical_feature(
+fn bin_categorical_column(
     name: String,
-    kind: BinnedFeatureKind,
+    kind: BinnedColumnKind,
     col: &dyn ColumnView,
     sorted_rows: &[u32],
     n_rows: usize,
-) -> Result<BinnedFeature, String> {
+) -> Result<BinnedColumn, String> {
     let mut bins = vec![MISSING_BIN; n_rows];
     let mut boundaries = Vec::new();
     let mut by_code: HashMap<usize, u16> = HashMap::new();
@@ -450,11 +468,11 @@ fn bin_categorical_feature(
             None => {
                 if boundaries.len() >= u16::MAX as usize {
                     return Err(format!(
-                        "categorical X feature '{name}' has more observed categorical bins than the u16::MAX storage limit"
+                        "categorical column '{name}' has more observed categorical bins than the u16::MAX storage limit"
                     ));
                 }
                 let bin = boundaries.len() as u16;
-                boundaries.push(XBinBoundary::Categorical { code });
+                boundaries.push(BinBoundary::Categorical { code });
                 by_code.insert(code, bin);
                 bin
             }
@@ -462,7 +480,7 @@ fn bin_categorical_feature(
         bins[row as usize] = bin;
     }
 
-    Ok(BinnedFeature {
+    Ok(BinnedColumn {
         name,
         kind,
         bins,
@@ -479,14 +497,22 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn named_feature_lookup_returns_stable_index() {
+    fn max_bins_validation_has_closed_storage_bounds() {
+        assert!(validate_max_bins("max_bins", 2).is_ok());
+        assert!(validate_max_bins("max_bins", u16::MAX as usize).is_ok());
+        assert!(validate_max_bins("max_bins", 1).is_err());
+        assert!(validate_max_bins("max_bins", u16::MAX as usize + 1).is_err());
+    }
+
+    #[test]
+    fn named_column_lookup_returns_stable_index() {
         let df = df![
             "first" => &[1.0, 2.0],
             "second" => &[3.0, 4.0],
         ]
         .unwrap();
         let view = PolarsDatasetView::new(&df);
-        let bins = XBinnedFeatures::fit(
+        let bins = BinnedColumns::fit(
             &view,
             &[
                 BinningColumn::continuous("first"),
@@ -497,11 +523,11 @@ mod tests {
         )
         .unwrap();
 
-        let (index, feature) = bins.feature_with_index("second").unwrap();
+        let (index, column) = bins.column_with_index("second").unwrap();
 
         assert_eq!(index, 1);
-        assert_eq!(feature.name, "second");
-        assert!(bins.feature_with_index("missing").is_none());
+        assert_eq!(column.name, "second");
+        assert!(bins.column_with_index("missing").is_none());
     }
 
     #[test]
@@ -509,8 +535,8 @@ mod tests {
         let df = df!["x" => &[Some(1.0), Some(1.0), Some(2.0), Some(3.0), None]].unwrap();
         let view = PolarsDatasetView::new(&df);
         let columns = [BinningColumn::continuous("x")];
-        let bins = XBinnedFeatures::fit(&view, &columns, 8, None).unwrap();
-        let x = bins.feature("x").unwrap();
+        let bins = BinnedColumns::fit(&view, &columns, 8, None).unwrap();
+        let x = bins.column("x").unwrap();
 
         assert_eq!(x.n_bins(), 3);
         assert_eq!(x.bin_for_row(0), x.bin_for_row(1));
@@ -522,8 +548,8 @@ mod tests {
     fn approximate_bins_never_split_equal_runs() {
         let values = vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0];
         let view = PolarsDatasetView::new(&df!["x" => values].unwrap());
-        let bins = XBinnedFeatures::fit(&view, &[BinningColumn::continuous("x")], 2, None).unwrap();
-        let x = bins.feature("x").unwrap();
+        let bins = BinnedColumns::fit(&view, &[BinningColumn::continuous("x")], 2, None).unwrap();
+        let x = bins.column("x").unwrap();
 
         assert_eq!(x.n_bins(), 2);
         for pair in [[0, 1], [2, 3], [4, 5], [6, 7]] {
@@ -534,14 +560,14 @@ mod tests {
     #[test]
     fn fit_rows_excludes_validation_only_extreme() {
         let view = PolarsDatasetView::new(&df!["x" => &[0.0, 1.0, 2.0, 1_000.0]].unwrap());
-        let bins = XBinnedFeatures::fit(
+        let bins = BinnedColumns::fit(
             &view,
             &[BinningColumn::continuous("x")],
             8,
             Some(&[0, 1, 2]),
         )
         .unwrap();
-        let x = bins.feature("x").unwrap();
+        let x = bins.column("x").unwrap();
 
         assert_eq!(x.bin_for_row(3), MISSING_BIN);
         assert_eq!(x.n_bins(), 3);
@@ -557,11 +583,11 @@ mod tests {
         );
         let view = PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap();
         let bins =
-            XBinnedFeatures::fit(&view, &[BinningColumn::quantized("x", 0.5)], 8, None).unwrap();
+            BinnedColumns::fit(&view, &[BinningColumn::quantized("x", 0.5)], 8, None).unwrap();
 
         assert!(matches!(
-            bins.feature("x").unwrap().boundaries()[1],
-            XBinBoundary::Quantized {
+            bins.column("x").unwrap().boundaries()[1],
+            BinBoundary::Quantized {
                 idx_lo: 1,
                 idx_hi: 1,
                 resolution: 0.5

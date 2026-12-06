@@ -59,7 +59,7 @@ pub struct SplitSearcher {
 pub(crate) enum SplitTiePolicy {
     #[default]
     Ordinary,
-    MutualInformation,
+    Balancing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,8 +323,8 @@ impl SplitSearcher {
         );
 
         // Return the split with the highest gain.
-        if tie_policy == SplitTiePolicy::MutualInformation {
-            Self::choose_mutual_information_candidate(candidates, node, dataset)
+        if tie_policy == SplitTiePolicy::Balancing {
+            Self::choose_balancing_candidate(candidates, node, dataset)
         } else {
             Self::choose_candidate(candidates)
         }
@@ -399,7 +399,7 @@ impl SplitSearcher {
                         );
                     }
                 }
-                if tie_policy == SplitTiePolicy::MutualInformation
+                if tie_policy == SplitTiePolicy::Balancing
                     && col.logical_dtype().kind() == LogicalDTypeKind::Categorical
                 {
                     return CategoricalColumnSplitSearcher.search_with_tie_key(
@@ -431,12 +431,12 @@ impl SplitSearcher {
             .collect()
     }
 
-    fn choose_mutual_information_candidate(
+    fn choose_balancing_candidate(
         candidates: Vec<SplitPoint>,
         node: &Node,
         dataset: &dyn DatasetView,
     ) -> Option<SplitPoint> {
-        let coordinate_order = crate::mutual_information::CoordinateOrder::interleaved(dataset);
+        let coordinate_order = crate::balancing::CoordinateOrder::interleaved(dataset);
         let column_positions: std::collections::HashMap<&str, usize> = coordinate_order
             .columns
             .into_iter()

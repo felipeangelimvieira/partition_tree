@@ -17,22 +17,21 @@ use crate::split_searcher::SplitKinds;
 use crate::tree::{FittedNode, SplitRecord, Tree};
 
 use super::exploration::{
-    ExplorationCandidate, MutualInformationCandidate, ascending_joint_rows, best_exploration_split,
+    ExplorationCandidate, GainCandidate, ascending_joint_rows, best_exploration_split,
     best_gain_candidate, coordinate_candidates,
 };
 use super::histogram_growth::{HistogramGrowth, HistogramLayout, HistogramLeaf};
 use super::{
-    CoordinateOrder, MutualInformationBuilderConfig,
-    MutualInformationCategoricalCache, MutualInformationHistogramCache,
+    BalancingCategoricalCache, BalancingHistogramCache, BalancingTreeBuilderConfig, CoordinateOrder,
 };
 
-pub struct BuiltMutualInformationTree {
+pub struct BuiltBalancingTree {
     pub tree: Tree,
     pub coordinate_order: CoordinateOrder,
 }
 
-pub struct MutualInformationTreeBuilder {
-    pub config: MutualInformationBuilderConfig,
+pub struct BalancingTreeBuilder {
+    pub config: BalancingTreeBuilderConfig,
     pub loss: Box<dyn LossFunc>,
     pub registry: Arc<DTypeRegistry>,
 }
@@ -88,24 +87,21 @@ impl LeafState {
     }
 }
 
-impl MutualInformationTreeBuilder {
-    pub fn build(&self, dataset: &dyn DatasetView) -> Result<BuiltMutualInformationTree, String> {
+impl BalancingTreeBuilder {
+    pub fn build(&self, dataset: &dyn DatasetView) -> Result<BuiltBalancingTree, String> {
         self.config.validate_with_loss(self.loss.as_ref())?;
-        let histogram_cache = MutualInformationHistogramCache::fit(
-            dataset,
-            self.config.x_max_bins,
-            self.config.y_max_bins,
-        )?;
-        let categorical_cache = MutualInformationCategoricalCache::fit(dataset);
+        let histogram_cache =
+            BalancingHistogramCache::fit(dataset, self.config.x_max_bins, self.config.y_max_bins)?;
+        let categorical_cache = BalancingCategoricalCache::fit(dataset);
         self.build_impl(dataset, &histogram_cache, &categorical_cache, true)
     }
 
     pub(crate) fn build_with_caches(
         &self,
         dataset: &dyn DatasetView,
-        histogram_cache: &MutualInformationHistogramCache,
-        categorical_cache: &MutualInformationCategoricalCache,
-    ) -> Result<BuiltMutualInformationTree, String> {
+        histogram_cache: &BalancingHistogramCache,
+        categorical_cache: &BalancingCategoricalCache,
+    ) -> Result<BuiltBalancingTree, String> {
         self.config.validate_with_loss(self.loss.as_ref())?;
         self.build_impl(dataset, histogram_cache, categorical_cache, true)
     }
@@ -115,22 +111,18 @@ impl MutualInformationTreeBuilder {
     fn build_impl(
         &self,
         dataset: &dyn DatasetView,
-        histogram_cache: &MutualInformationHistogramCache,
-        categorical_cache: &MutualInformationCategoricalCache,
+        histogram_cache: &BalancingHistogramCache,
+        categorical_cache: &BalancingCategoricalCache,
         histogram_growth: bool,
-    ) -> Result<BuiltMutualInformationTree, String> {
+    ) -> Result<BuiltBalancingTree, String> {
         if dataset.n_rows() == 0 {
-            return Err("mutual-information growth requires at least one row".to_string());
+            return Err("balancing growth requires at least one row".to_string());
         }
         if dataset.feature_columns().is_empty() {
-            return Err(
-                "mutual-information growth requires at least one feature column".to_string(),
-            );
+            return Err("balancing growth requires at least one feature column".to_string());
         }
         if dataset.target_columns().is_empty() {
-            return Err(
-                "mutual-information growth requires at least one target column".to_string(),
-            );
+            return Err("balancing growth requires at least one target column".to_string());
         }
         for (name, weights) in [
             ("XY", dataset.weights_xy()),
@@ -291,7 +283,7 @@ impl MutualInformationTreeBuilder {
                         .iter()
                         .position(|name| name == eligible_coordinate)
                         .expect("eligible coordinate must belong to stored order");
-                    break Some(MutualInformationCandidate {
+                    break Some(GainCandidate {
                         node_index: pending.node_index,
                         coordinate_position: global_position,
                         split: found.split,
@@ -345,7 +337,7 @@ impl MutualInformationTreeBuilder {
             .enumerate()
             .filter_map(|(index, node)| node.is_leaf.then_some(index))
             .collect();
-        Ok(BuiltMutualInformationTree {
+        Ok(BuiltBalancingTree {
             tree: Tree {
                 nodes,
                 leaves,
@@ -362,8 +354,8 @@ impl MutualInformationTreeBuilder {
         dataset: &dyn DatasetView,
         pending: &PendingExploration,
         kinds: SplitKinds,
-        histogram_cache: &MutualInformationHistogramCache,
-        categorical_cache: &MutualInformationCategoricalCache,
+        histogram_cache: &BalancingHistogramCache,
+        categorical_cache: &BalancingCategoricalCache,
         normalization_mass: f64,
     ) -> Option<ExplorationCandidate> {
         let ascending_rows = ascending_joint_rows(node);
@@ -431,7 +423,7 @@ impl MutualInformationTreeBuilder {
             let plugin = self.registry.get(column.logical_dtype()).ok_or_else(|| {
                 format!("no dtype plugin registered for column '{}'", column.name())
             })?;
-            // The MI root is always unbounded. The estimator ratios out the
+            // The balancing tree root is always unbounded. The estimator ratios out the
             // reference measure, so an infinite target volume never enters a
             // score -- there is no measure to explode, and hence no need for
             // an expansion factor to tame one.
@@ -521,10 +513,10 @@ impl MutualInformationTreeBuilder {
         dataset: &dyn DatasetView,
         normalization_mass: f64,
         order: &CoordinateOrder,
-        histogram_cache: &MutualInformationHistogramCache,
-        categorical_cache: &MutualInformationCategoricalCache,
+        histogram_cache: &BalancingHistogramCache,
+        categorical_cache: &BalancingCategoricalCache,
         rng: &mut StdRng,
-        gain_queue: &mut BinaryHeap<MutualInformationCandidate>,
+        gain_queue: &mut BinaryHeap<GainCandidate>,
         kinds: SplitKinds,
         exploration_queue: &mut VecDeque<PendingExploration>,
     ) {
@@ -605,8 +597,8 @@ impl MutualInformationTreeBuilder {
         eligible_position: usize,
         eligible_order: &CoordinateOrder,
         normalization_mass: f64,
-        histogram_cache: &MutualInformationHistogramCache,
-        categorical_cache: &MutualInformationCategoricalCache,
+        histogram_cache: &BalancingHistogramCache,
+        categorical_cache: &BalancingCategoricalCache,
     ) -> Vec<ExplorationCandidate> {
         // The two `Option` levels are distinct signals: `Some(_)` means the
         // fast path handled this coordinate and its answer is final (even
@@ -652,7 +644,7 @@ impl MutualInformationTreeBuilder {
         eligible_order: &CoordinateOrder,
         kinds: SplitKinds,
         coordinate_candidates: impl Fn(usize) -> Vec<ExplorationCandidate> + Sync,
-    ) -> [Option<MutualInformationCandidate>; 2] {
+    ) -> [Option<GainCandidate>; 2] {
         let best = |kinds: SplitKinds| {
             (0..eligible_order.columns.len())
                 .into_par_iter()
@@ -663,22 +655,19 @@ impl MutualInformationTreeBuilder {
                     // Keep the first winner within a coordinate; across coordinates Ord is total.
                     coordinate_candidates(eligible_position)
                         .into_iter()
-                        .map(|candidate| MutualInformationCandidate {
+                        .map(|candidate| GainCandidate {
                             node_index,
                             coordinate_position: global_position,
                             split: candidate.split,
                             canonical_children: candidate.canonical_children,
                         })
-                        .fold(
-                            None,
-                            |best: Option<MutualInformationCandidate>, candidate| {
-                                if best.as_ref().is_none_or(|current| candidate > *current) {
-                                    Some(candidate)
-                                } else {
-                                    best
-                                }
-                            },
-                        )
+                        .fold(None, |best: Option<GainCandidate>, candidate| {
+                            if best.as_ref().is_none_or(|current| candidate > *current) {
+                                Some(candidate)
+                            } else {
+                                best
+                            }
+                        })
                 })
                 .max()
         };
@@ -762,10 +751,10 @@ mod tests {
     }
 
     fn builder(
-        config: MutualInformationBuilderConfig,
+        config: BalancingTreeBuilderConfig,
         loss: Box<dyn LossFunc>,
-    ) -> MutualInformationTreeBuilder {
-        MutualInformationTreeBuilder {
+    ) -> BalancingTreeBuilder {
+        BalancingTreeBuilder {
             config,
             loss,
             registry: Arc::new(DTypeRegistry::default()),
@@ -773,7 +762,7 @@ mod tests {
     }
 
     fn build(
-        builder: &MutualInformationTreeBuilder,
+        builder: &BalancingTreeBuilder,
         dataset: &dyn DatasetView,
         histogram_growth: bool,
     ) -> Tree {
@@ -781,13 +770,13 @@ mod tests {
             .config
             .validate_with_loss(builder.loss.as_ref())
             .unwrap();
-        let histogram_cache = MutualInformationHistogramCache::fit(
+        let histogram_cache = BalancingHistogramCache::fit(
             dataset,
             builder.config.x_max_bins,
             builder.config.y_max_bins,
         )
         .unwrap();
-        let categorical_cache = MutualInformationCategoricalCache::fit(dataset);
+        let categorical_cache = BalancingCategoricalCache::fit(dataset);
         if histogram_growth {
             assert!(
                 HistogramLayout::new(&CoordinateOrder::interleaved(dataset), &histogram_cache)
@@ -928,9 +917,9 @@ mod tests {
         false
     }
 
-    fn configs(n: usize) -> Vec<(&'static str, MutualInformationBuilderConfig)> {
+    fn configs(n: usize) -> Vec<(&'static str, BalancingTreeBuilderConfig)> {
         let floor = (0.8 * (n as f64).sqrt()).round();
-        let benchmark = MutualInformationBuilderConfig {
+        let benchmark = BalancingTreeBuilderConfig {
             max_leaves: Some(10_000),
             max_exploration_rounds: 2,
             restrictions: SplitRestrictions {
@@ -946,13 +935,13 @@ mod tests {
             x_max_bins: Some(1024),
             y_max_bins: Some(1024),
             seed: Some(3),
-            ..MutualInformationBuilderConfig::default()
+            ..BalancingTreeBuilderConfig::default()
         };
         vec![
             ("benchmark", benchmark.clone()),
             (
                 "coarse bins, sampled features, no bootstrap",
-                MutualInformationBuilderConfig {
+                BalancingTreeBuilderConfig {
                     x_max_bins: Some(7),
                     y_max_bins: Some(5),
                     col_subsample_per_node: Some(0.5),
@@ -962,11 +951,11 @@ mod tests {
             ),
             (
                 "clipped candidates, depth cap, unfloored",
-                MutualInformationBuilderConfig {
+                BalancingTreeBuilderConfig {
                     max_candidate_split_points: Some(4),
                     restrictions: SplitRestrictions {
                         max_depth: 5,
-                        ..MutualInformationBuilderConfig::default().restrictions
+                        ..BalancingTreeBuilderConfig::default().restrictions
                     },
                     seed: Some(11),
                     ..benchmark.clone()
@@ -974,7 +963,7 @@ mod tests {
             ),
             (
                 "exploration under a high gain floor",
-                MutualInformationBuilderConfig {
+                BalancingTreeBuilderConfig {
                     max_leaves: Some(12),
                     restrictions: SplitRestrictions {
                         min_gain: 1.0,
@@ -1079,11 +1068,9 @@ mod tests {
         let frame = frame(50, 1, true);
         let dataset = PolarsDatasetView::new(&frame);
         let order = CoordinateOrder::interleaved(&dataset);
-        let binned =
-            MutualInformationHistogramCache::fit(&dataset, Some(1024), Some(1024)).unwrap();
+        let binned = BalancingHistogramCache::fit(&dataset, Some(1024), Some(1024)).unwrap();
         assert!(HistogramLayout::new(&order, &binned).is_some());
-        let exact_target =
-            MutualInformationHistogramCache::fit(&dataset, Some(1024), None).unwrap();
+        let exact_target = BalancingHistogramCache::fit(&dataset, Some(1024), None).unwrap();
         assert!(HistogramLayout::new(&order, &exact_target).is_none());
     }
 }

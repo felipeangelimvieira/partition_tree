@@ -72,7 +72,7 @@ until PyArrow provides a Windows ARM64 wheel for the runtime environment.
 
 `partition_tree` 0.1.0, `pyo3_partition_tree` 0.1.0 and the Python
 `partition_tree` 0.1.0 package form the release set. The core dependency
-`estimators` 0.0.2 is already published. The seven model kinds support
+`estimators` 0.0.2 is already published. All model kinds support
 standalone native files and Python adapter pickles.
 
 The stable model-kind IDs are Tree 0, Forest 1, Balancing Tree 2,

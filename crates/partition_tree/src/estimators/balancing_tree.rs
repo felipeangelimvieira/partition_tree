@@ -5,16 +5,15 @@ use estimators::api::{Estimator, FitError, PredictError};
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::balancing::{
+    BalancingTreeBuilder, BalancingTreeBuilderConfig, CoordinateOrder, EmpiricalDistributions,
+    ReferencePartitionSummary, TargetReference, fitted_reference, tree_leaf_density_ratios,
+};
 use crate::conf::{TARGET_PREFIX, target_name};
 use crate::dataset_view::{DatasetView, LogicalDType, PolarsDatasetView};
 use crate::dtype_plugin::DTypeRegistry;
 use crate::estimators::target_join::{align_target_columns, join_targets};
 use crate::loss::{BalancedLogLoss, LossFunc};
-use crate::mutual_information::{
-    CoordinateOrder, EmpiricalDistributions, MutualInformationBuilderConfig,
-    MutualInformationTreeBuilder, ReferencePartitionSummary, TargetReference, fitted_reference,
-    tree_leaf_density_ratios,
-};
 use crate::predict::{
     DensityRatioCell, DensityRatioNormalization, MeanVector, PiecewiseDensityRatioDistribution,
 };
@@ -24,7 +23,7 @@ use crate::serde::schema as schema_serde;
 use crate::split_result::SplitRestrictions;
 use crate::tree::{LeafInfo, Tree};
 
-/// Serializable mutual-information partition-tree estimator.
+/// Serializable balancing partition-tree estimator.
 #[derive(Serialize, Deserialize)]
 pub struct BalancingPartitionTree {
     pub max_leaves: Option<usize>,
@@ -39,9 +38,9 @@ pub struct BalancingPartitionTree {
     pub row_subsampling_per_tree_with_replacement: bool,
     pub col_subsample_per_node: Option<f64>,
     pub max_candidate_split_points: Option<usize>,
-    #[serde(default = "crate::x_split::default_optional_max_bins")]
+    #[serde(default = "crate::binning::default_optional_max_bins")]
     pub x_max_bins: Option<usize>,
-    #[serde(default = "crate::x_split::default_optional_max_bins")]
+    #[serde(default = "crate::binning::default_optional_max_bins")]
     pub y_max_bins: Option<usize>,
     /// "conditional" normalizes each member for every X; "none" keeps raw leaf ratios.
     pub normalization: String,
@@ -64,7 +63,7 @@ pub struct BalancingPartitionTree {
 
 impl BalancingPartitionTree {
     pub fn with_defaults() -> Self {
-        let config = MutualInformationBuilderConfig::default();
+        let config = BalancingTreeBuilderConfig::default();
         Self {
             n_jobs: Default::default(),
             max_leaves: config.max_leaves,
@@ -98,8 +97,8 @@ impl BalancingPartitionTree {
         }
     }
 
-    pub(crate) fn build_config(&self) -> MutualInformationBuilderConfig {
-        MutualInformationBuilderConfig {
+    pub(crate) fn build_config(&self) -> BalancingTreeBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: self.max_leaves,
             max_x_splits: self.max_x_splits,
             max_y_splits: self.max_y_splits,
@@ -111,7 +110,7 @@ impl BalancingPartitionTree {
                 min_gain: self.min_gain,
                 max_depth: self.max_depth,
                 min_samples_split: self.min_samples_split,
-                // MI cells are unbounded; see MutualInformationBuilderConfig.
+                // Balancing cells are unbounded; see BalancingTreeBuilderConfig.
                 min_volume_fraction: 0.0,
             },
             row_subsampling_per_tree: self.row_subsampling_per_tree,
@@ -719,7 +718,7 @@ fn evaluate_tree_pair_ratios(
     let target_checks = tree.target_checks(&target_columns);
     (0..feature_dataset.n_rows())
         .map(|row_idx| {
-            let contribution = crate::mutual_information::member_pair_contribution(
+            let contribution = crate::balancing::member_pair_contribution(
                 tree,
                 reference,
                 &routes,
@@ -780,7 +779,7 @@ impl Estimator for BalancingPartitionTree {
             FitError::InvalidInput(format!("Failed to build training data: {error}"))
         })?;
         let cat_labels = dataset.category_labels();
-        let built = MutualInformationTreeBuilder {
+        let built = BalancingTreeBuilder {
             config: self.build_config(),
             loss,
             registry: Arc::new(DTypeRegistry::default()),

@@ -429,10 +429,8 @@ fn root_only_tree_returns_the_root_for_both_entrypoints() {
 /// When the frame carries no target column at all, `columns()` and
 /// `feature_columns()` coincide, so the two entrypoints must agree exactly.
 ///
-/// This is not hypothetical: it is the shape of every mutual-information
-/// dataset, whose builder adds no target placeholder. `predict_proba` there
-/// routes through `predict_leaves_x`, and this pins the equivalence that makes
-/// that correct rather than incidental.
+/// Balancing estimators pass a feature-only frame to `predict_leaves_x`
+/// when computing conditional distributions.
 #[test]
 fn both_entrypoints_agree_when_the_frame_has_no_target_column() {
     let (fitted, x, _) = fit_tree_with_y_splits();

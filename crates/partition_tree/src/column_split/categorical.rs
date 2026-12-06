@@ -141,7 +141,7 @@ impl CategoricalColumnSplitSearcher {
         }
 
         // 1) Sort by r_c ascending. Ordinary callers retain category-code
-        // ordering; MI callers may request stable first-occurrence ordering.
+        // ordering; balancing trees may request stable first-occurrence ordering.
         cats.sort_by(|a, b| {
             a.3.partial_cmp(&b.3)
                 .unwrap_or(std::cmp::Ordering::Equal)

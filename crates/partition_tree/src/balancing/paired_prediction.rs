@@ -1,5 +1,5 @@
+use crate::balancing::ReferencePartitionSummary;
 use crate::dataset_view::ColumnView;
-use crate::mutual_information::ReferencePartitionSummary;
 use crate::predict::{DensityRatioNormalization, TargetReferenceSummary};
 use crate::rule::DynRule;
 use crate::tree::{SplitRoute, Tree};

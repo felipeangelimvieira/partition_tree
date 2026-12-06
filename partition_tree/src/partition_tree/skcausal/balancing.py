@@ -1,4 +1,4 @@
-"""Stabilized treatment-density estimators backed by mutual-information trees."""
+"""Stabilized treatment-density estimators backed by balancing trees and forests."""
 
 import sys
 from partition_tree import TARGET_PREFIX
@@ -60,8 +60,8 @@ def _pandas_density_input(frame):
     return frame
 
 
-class _MutualInformationDensityMixin:
-    """Shared input preparation and PyO3 delegation for MI densities."""
+class _BalancingDensityMixin:
+    """Shared input preparation and prediction for the balancing estimators."""
 
     def _check_backend_fitted(self):
         if not hasattr(self, "estimator_"):
@@ -137,9 +137,9 @@ class _MutualInformationDensityMixin:
 
 
 class BalancingPartitionTreeDensity(
-    PartitionArtifactMixin, _MutualInformationDensityMixin, BaseDensityEstimator
+    PartitionArtifactMixin, _BalancingDensityMixin, BaseDensityEstimator
 ):
-    """Stabilized density ratio estimated with one mutual-information tree.
+    """Stabilized density ratio estimated with one balancing partition tree.
 
     ``loss="density_ratio_mise"`` fits the forward treatment density ratio
     by least squares. ``loss="inverse_weight_mise"`` fits inverse cell weights
@@ -173,8 +173,6 @@ class BalancingPartitionTreeDensity(
     _artifact_backend = "estimator_"
 
     _tags = _DENSITY_TAGS
-    # Persisted unfitted estimator metadata may omit this optional parameter.
-    normalization = "conditional"
 
     def __init__(
         self,
@@ -258,9 +256,9 @@ class BalancingPartitionTreeDensity(
 
 
 class BalancingPartitionForestDensity(
-    PartitionArtifactMixin, _MutualInformationDensityMixin, BaseDensityEstimator
+    PartitionArtifactMixin, _BalancingDensityMixin, BaseDensityEstimator
 ):
-    """Stabilized density ratio estimated by a mutual-information forest.
+    """Stabilized density ratio estimated by a balancing partition forest.
 
     ``mean`` selects the pointwise mean of member density ratios:
     ``"arithmetic"`` (default), ``"geometric"``, or ``"harmonic"``. It applies
@@ -308,12 +306,6 @@ class BalancingPartitionForestDensity(
     _artifact_backend = "estimator_"
 
     _tags = _DENSITY_TAGS
-    # Persisted estimator metadata may omit these optional parameters.
-    normalization = "conditional"
-    mean = "arithmetic"
-    max_x_splits = "sqrt2"
-    max_y_splits = "sqrt4"
-    n_jobs = None
 
     def __init__(
         self,
@@ -400,7 +392,3 @@ class BalancingPartitionForestDensity(
     @classmethod
     def get_test_params(cls, parameter_set="default"):
         return [{"n_estimators": 3, "max_leaves": 4, "random_state": 0}]
-
-
-# Persisted skcausal forests resolve their wrapper in this module.
-MutualInformationPartitionForestDensity = BalancingPartitionForestDensity

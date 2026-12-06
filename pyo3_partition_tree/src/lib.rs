@@ -359,28 +359,12 @@ fn parse_learning_rate(py: Python<'_>, obj: PyObject) -> PyResult<LearningRateSc
     Ok(schedule)
 }
 
-fn parse_x_max_bins(value: i64) -> PyResult<usize> {
-    if value < 0 {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "x_max_bins must be in [2, {}]; got {value}",
-            u16::MAX
-        )));
-    }
-    let value = value as usize;
-    partition_tree::x_split::validate_x_max_bins(value)
-        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+fn parse_max_bins(name: &str, value: i64) -> PyResult<usize> {
+    let value = usize::try_from(value).map_err(|_| {
+        PyValueError::new_err(format!("{name} must be in [2, {}], got {value}", u16::MAX))
+    })?;
+    partition_tree::validate_max_bins(name, value).map_err(PyValueError::new_err)?;
     Ok(value)
-}
-
-fn parse_optional_mi_max_bins(name: &str, value: Option<i64>) -> PyResult<Option<usize>> {
-    match value {
-        None => Ok(None),
-        Some(value) if (2..=u16::MAX as i64).contains(&value) => Ok(Some(value as usize)),
-        Some(value) => Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "{name} must be in [2, {}], got {value}",
-            u16::MAX
-        ))),
-    }
 }
 
 fn parse_x_split_backend(value: &str) -> PyResult<partition_tree::x_split::XSplitBackend> {
@@ -804,7 +788,7 @@ impl PyPartitionTree {
         n_jobs: Option<i64>,
     ) -> PyResult<Self> {
         let x_split_backend = parse_x_split_backend(&x_split_backend)?;
-        let x_max_bins = parse_x_max_bins(x_max_bins)?;
+        let x_max_bins = parse_max_bins("x_max_bins", x_max_bins)?;
         let loss_obj = parse_loss(loss)?;
         let dtype_overrides = parse_dtype_overrides(py, dtype_overrides)?;
 
@@ -1179,7 +1163,7 @@ impl PyPartitionForest {
         n_jobs: Option<i64>,
     ) -> PyResult<Self> {
         let x_split_backend = parse_x_split_backend(&x_split_backend)?;
-        let x_max_bins = parse_x_max_bins(x_max_bins)?;
+        let x_max_bins = parse_max_bins("x_max_bins", x_max_bins)?;
         let loss_obj = parse_loss(loss)?;
         let dtype_overrides = parse_dtype_overrides(py, dtype_overrides)?;
 
@@ -1336,9 +1320,6 @@ impl PyPartitionForest {
     /// Representable quantized targets use physically scaled intervals;
     /// incoherent physical bounds raise ``ValueError`` before offsets are
     /// returned.
-    ///
-    /// This is the fast path replacing ``predict_trees_proba`` +
-    /// Python ``IntervalDistribution.from_mixture``.
     pub fn predict_proba_merged_segments(
         &self,
         x: PyDataFrame,
@@ -1678,8 +1659,12 @@ impl PyBalancingPartitionTree {
         inner.loss = loss_obj;
         inner.seed = seed;
         inner.dtype_overrides = parse_dtype_overrides(py, dtype_overrides)?;
-        inner.x_max_bins = parse_optional_mi_max_bins("x_max_bins", x_max_bins)?;
-        inner.y_max_bins = parse_optional_mi_max_bins("y_max_bins", y_max_bins)?;
+        inner.x_max_bins = x_max_bins
+            .map(|value| parse_max_bins("x_max_bins", value))
+            .transpose()?;
+        inner.y_max_bins = y_max_bins
+            .map(|value| parse_max_bins("y_max_bins", value))
+            .transpose()?;
         inner
             .build_config_for_validation()
             .map_err(PyValueError::new_err)?;
@@ -1932,8 +1917,12 @@ impl PyBalancingPartitionForest {
         inner.loss = loss_obj;
         inner.seed = seed;
         inner.dtype_overrides = parse_dtype_overrides(py, dtype_overrides)?;
-        inner.x_max_bins = parse_optional_mi_max_bins("x_max_bins", x_max_bins)?;
-        inner.y_max_bins = parse_optional_mi_max_bins("y_max_bins", y_max_bins)?;
+        inner.x_max_bins = x_max_bins
+            .map(|value| parse_max_bins("x_max_bins", value))
+            .transpose()?;
+        inner.y_max_bins = y_max_bins
+            .map(|value| parse_max_bins("y_max_bins", value))
+            .transpose()?;
         inner
             .build_config_for_validation()
             .map_err(PyValueError::new_err)?;
@@ -2101,7 +2090,7 @@ enum PiecewiseDistributionInner {
     Quantized(QuantizedRunDistribution),
 }
 
-#[pyclass]
+#[pyclass(module = "pyo3_partition_tree")]
 pub struct PyPiecewiseDistribution {
     inner: PiecewiseDistributionInner,
 }
@@ -2723,7 +2712,7 @@ impl PyFlowPartitionTree {
         let validation_criterion =
             partition_tree::validation::ValidationCriterion::parse(&validation_criterion)
                 .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        let x_max_bins = parse_x_max_bins(x_max_bins)?;
+        let x_max_bins = parse_max_bins("x_max_bins", x_max_bins)?;
         if n_members < 1 {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "n_members must be at least 1",

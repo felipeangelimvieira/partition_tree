@@ -637,7 +637,7 @@ mod tests {
 
     #[test]
     fn histogram_ops_index_the_same_boundaries_the_scan_does() {
-        use crate::mutual_information::MutualInformationHistogramCache;
+        use crate::balancing::BalancingHistogramCache;
 
         // Null rows (MISSING_BIN) interleaved with repeated values, so the
         // bin occurrence prefix and the non-null row index can diverge if
@@ -666,7 +666,7 @@ mod tests {
         );
         let node = root(&dataset);
         let column = dataset.column("x").unwrap();
-        let cache = MutualInformationHistogramCache::fit(&dataset, Some(8), None).unwrap();
+        let cache = BalancingHistogramCache::fit(&dataset, Some(8), None).unwrap();
         let rows = &node.sorted.sorted_x["x"];
         let ops = cache.numeric_ops(column, SplitKind::XSplit, rows, None);
         assert!(

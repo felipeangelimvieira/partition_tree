@@ -148,7 +148,7 @@ def test_forest_exposes_member_predictions_diagnostics_and_pickle_state():
     "cls",
     [PyBalancingPartitionTree, PyBalancingPartitionForest],
 )
-def test_mi_histogram_limits_validate_at_construction(cls, name, value):
+def test_histogram_limits_validate_at_construction(cls, name, value):
     kwargs = {name: value}
     if cls is PyBalancingPartitionForest:
         kwargs["n_estimators"] = 1
@@ -165,7 +165,7 @@ def test_mi_histogram_limits_validate_at_construction(cls, name, value):
         {"x_max_bins": 3, "y_max_bins": 4},
     ],
 )
-def test_mi_tree_accepts_independent_x_y_histogram_limits(limits):
+def test_tree_accepts_independent_x_y_histogram_limits(limits):
     X = pl.DataFrame({"x": [float(index) for index in range(12)]})
     t = pl.DataFrame({"t": [float((index * 5) % 12) for index in range(12)]})
     model = PyBalancingPartitionTree(
@@ -190,7 +190,7 @@ def test_mi_tree_accepts_independent_x_y_histogram_limits(limits):
         ),
     ],
 )
-def test_mi_histogram_limits_control_x_y_thresholds_independently(
+def test_histogram_limits_control_x_y_thresholds_independently(
     cls, extra, forest
 ):
     X, t = asymmetric_numeric_frames()
@@ -234,10 +234,7 @@ def test_zero_member_forest_raises_value_error_at_construction():
         PyBalancingPartitionForest(n_estimators=0)
 
 
-def test_mi_tree_accepts_full_parameter_set():
-    """Every PartitionTree knob must be constructible on the MI tree."""
-    from pyo3_partition_tree import PyBalancingPartitionTree
-
+def test_tree_accepts_full_parameter_set():
     PyBalancingPartitionTree(
         max_leaves=4,
         min_samples_xy=1.0,
@@ -249,14 +246,7 @@ def test_mi_tree_accepts_full_parameter_set():
     )
 
 
-def test_mi_tree_rejects_volume_based_loss():
-    """MI cells are unbounded, so a loss scored against the geometric target
-    volume would take ln(inf). It must be rejected at construction rather than
-    silently producing infinite scores.
-    """
-    import pytest
-    from pyo3_partition_tree import PyBalancingPartitionTree
-
+def test_tree_rejects_volume_based_loss():
     with pytest.raises(ValueError, match="empirical Y measure"):
         PyBalancingPartitionTree(
             max_leaves=4, loss="conditional_log_loss", seed=0

@@ -107,7 +107,7 @@ pub trait SplitOp: Send + Sync + fmt::Debug + fmt::Display {
     ///
     /// # Implementors
     ///
-    /// **Any op evaluated through the mutual-information `CoordinateScan`
+    /// **Any op evaluated through the balancing `CoordinateScan`
     /// MUST override this.** The scan uses the returned index to seek the prefix
     /// masses for the split, so the default `0` is not a neutral value: it
     /// silently names the *first* candidate boundary. An op that forgets the

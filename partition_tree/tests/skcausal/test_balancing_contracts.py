@@ -74,7 +74,6 @@ def test_unseen_categorical_treatment_has_unit_ratio():
 
 
 def test_density_estimators_accept_full_parameter_set():
-    """Every PartitionTree knob must be settable on the MI density estimators."""
     params = dict(
         max_leaves=4,
         min_samples_xy=1.0,

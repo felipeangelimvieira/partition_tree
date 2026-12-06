@@ -11,10 +11,7 @@ use crate::split_result::{
     SplitOp, SplitPoint, SplitRestrictions,
 };
 
-use super::{
-    CoordinateOrder, CoordinateScan, MutualInformationCategoricalCache,
-    MutualInformationHistogramCache,
-};
+use super::{BalancingCategoricalCache, BalancingHistogramCache, CoordinateOrder, CoordinateScan};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ExplorationCandidate {
@@ -25,28 +22,28 @@ pub(crate) struct ExplorationCandidate {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct MutualInformationCandidate {
+pub(crate) struct GainCandidate {
     pub node_index: usize,
     pub coordinate_position: usize,
     pub split: SplitPoint,
     pub canonical_children: (Vec<u32>, Vec<u32>),
 }
 
-impl PartialEq for MutualInformationCandidate {
+impl PartialEq for GainCandidate {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other) == Ordering::Equal
     }
 }
 
-impl Eq for MutualInformationCandidate {}
+impl Eq for GainCandidate {}
 
-impl PartialOrd for MutualInformationCandidate {
+impl PartialOrd for GainCandidate {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for MutualInformationCandidate {
+impl Ord for GainCandidate {
     fn cmp(&self, other: &Self) -> Ordering {
         self.split
             .gain
@@ -77,7 +74,7 @@ pub(crate) fn ascending_joint_rows(node: &Node) -> Vec<u32> {
 ///
 /// Both sides arrive sorted because [`routed_joint_rows`] walks the node's
 /// rows in ascending row-index order. The debug assertions pin that
-/// precondition: violating it silently changes MI's tie-break.
+/// precondition: violating it silently changes the balancing tie-break.
 pub(crate) fn canonical_bipartition(left: Vec<u32>, right: Vec<u32>) -> (Vec<u32>, Vec<u32>) {
     debug_assert!(left.is_sorted(), "left side must arrive row-index sorted");
     debug_assert!(right.is_sorted(), "right side must arrive row-index sorted");
@@ -167,7 +164,7 @@ fn split_stats(
     )
 }
 
-const MI_GAIN_ZERO_ULPS: f64 = 64.0;
+const GAIN_ZERO_ULPS: f64 = 64.0;
 
 fn canonicalize_near_zero_gain(
     gain: f64,
@@ -189,7 +186,7 @@ fn canonicalize_near_zero_gain(
     if !loss_scale.is_finite() {
         return gain;
     }
-    let tolerance = MI_GAIN_ZERO_ULPS * f64::EPSILON * loss_scale.max(1.0);
+    let tolerance = GAIN_ZERO_ULPS * f64::EPSILON * loss_scale.max(1.0);
     if gain.abs() <= tolerance { 0.0 } else { gain }
 }
 
@@ -416,8 +413,8 @@ pub(crate) fn coordinate_candidates(
     order: &CoordinateOrder,
     restrictions: &SplitRestrictions,
     max_candidate_split_points: Option<usize>,
-    histogram_cache: &MutualInformationHistogramCache,
-    categorical_cache: &MutualInformationCategoricalCache,
+    histogram_cache: &BalancingHistogramCache,
+    categorical_cache: &BalancingCategoricalCache,
     categorical_by_score: bool,
     normalization_mass: f64,
     loss: &dyn LossFunc,
@@ -471,16 +468,6 @@ pub(crate) fn coordinate_candidates(
                 normalization_mass,
                 loss,
             ) {
-                // Redundant with `candidate()` above, which already returns
-                // `None` (skipping this loop iteration entirely) whenever
-                // either routed side is empty -- so `canonical_children` here
-                // can never actually be empty. Kept as defense-in-depth in
-                // case that invariant is ever weakened. It plays no role in
-                // letting normalized/fractional sample weights grow a tree;
-                // that is because MI's four mass floors
-                // (`min_samples_xy`/`min_samples_x`/`min_samples_y`/
-                // `min_samples_split`) default to `0.0` on
-                // `MutualInformationBuilderConfig::default()`.
                 if canonical_children.0.is_empty() || canonical_children.1.is_empty() {
                     continue;
                 }
@@ -639,7 +626,7 @@ pub(super) fn scan_numeric_candidates(
     kind: SplitKind,
     restrictions: &SplitRestrictions,
     max_candidate_split_points: Option<usize>,
-    histogram_cache: &MutualInformationHistogramCache,
+    histogram_cache: &BalancingHistogramCache,
     normalization_mass: f64,
     loss: &dyn LossFunc,
     mut visit: impl FnMut(&dyn SplitOp, bool, CellStats, CellStats, f64, usize),
@@ -677,7 +664,7 @@ pub(super) fn scan_numeric_candidates(
         .then(|| child_volumes(ops[0].as_ref(), true));
 
     // `ops` is in ascending threshold order (`numeric_ops` and
-    // `MutualInformationHistogramCache::numeric_ops` both emit ascending
+    // `BalancingHistogramCache::numeric_ops` both emit ascending
     // boundaries, and `clip_candidate_positions` preserves order), which is
     // what lets the scan cursor move only forward. The nesting is ops-outer /
     // `none_to_left`-inner precisely so that `advance_to`/`with_boundary` are
@@ -823,7 +810,7 @@ pub(crate) fn best_gain_candidate(
     order: &CoordinateOrder,
     restrictions: &SplitRestrictions,
     max_candidate_split_points: Option<usize>,
-    histogram_cache: &MutualInformationHistogramCache,
+    histogram_cache: &BalancingHistogramCache,
     normalization_mass: f64,
     loss: &dyn LossFunc,
 ) -> Option<Option<ExplorationCandidate>> {
@@ -877,7 +864,7 @@ fn most_balanced_numeric_candidate(
     coordinate_position: usize,
     restrictions: &SplitRestrictions,
     max_candidate_split_points: Option<usize>,
-    histogram_cache: &MutualInformationHistogramCache,
+    histogram_cache: &BalancingHistogramCache,
     normalization_mass: f64,
     loss: &dyn LossFunc,
 ) -> Option<Option<ExplorationCandidate>> {
@@ -922,8 +909,8 @@ pub(crate) fn best_exploration_split(
     kinds: crate::split_searcher::SplitKinds,
     restrictions: &SplitRestrictions,
     max_candidate_split_points: Option<usize>,
-    histogram_cache: &MutualInformationHistogramCache,
-    categorical_cache: &MutualInformationCategoricalCache,
+    histogram_cache: &BalancingHistogramCache,
+    categorical_cache: &BalancingCategoricalCache,
     normalization_mass: f64,
     loss: &dyn LossFunc,
 ) -> Option<ExplorationCandidate> {
@@ -988,15 +975,15 @@ mod tests {
     use polars::prelude::*;
 
     use super::*;
+    use crate::balancing::{BalancingHistogramCache, CoordinateScan};
     use crate::loss::{BalancedLogLoss, ConditionalLogLoss};
-    use crate::mutual_information::{CoordinateScan, MutualInformationHistogramCache};
     use crate::{Cell, DTypeRegistry, PolarsDatasetView};
 
     /// Reference winner for one coordinate, computed from
     /// [`coordinate_candidates`] exactly the way `best_gain_split` reduces
     /// over it within a single coordinate.
     ///
-    /// Inside one coordinate of one node, `Ord for MutualInformationCandidate`
+    /// Inside one coordinate of one node, `Ord for GainCandidate`
     /// degenerates to "higher gain wins, then smaller `canonical_children`
     /// wins", and `best_gain_split` keeps the *first* entry on an exact tie
     /// (it replaces only on strict `>`). `coordinate_candidates` yields its
@@ -1227,10 +1214,10 @@ mod tests {
             ("floored", floored),
         ];
         let histograms = [
-            ("exact", MutualInformationHistogramCache::default()),
+            ("exact", BalancingHistogramCache::default()),
             (
                 "histogram",
-                MutualInformationHistogramCache::fit(&dataset, Some(4), Some(4)).unwrap(),
+                BalancingHistogramCache::fit(&dataset, Some(4), Some(4)).unwrap(),
             ),
         ];
 
@@ -1269,7 +1256,7 @@ mod tests {
                             restriction,
                             None,
                             histogram_cache,
-                            &MutualInformationCategoricalCache::default(),
+                            &BalancingCategoricalCache::default(),
                             false,
                             root.w_xy,
                             &ConditionalLogLoss,
@@ -1301,10 +1288,10 @@ mod tests {
             ("conditional", Box::new(ConditionalLogLoss)),
         ];
         let histograms = [
-            ("exact", MutualInformationHistogramCache::default()),
+            ("exact", BalancingHistogramCache::default()),
             (
                 "histogram",
-                MutualInformationHistogramCache::fit(&dataset, Some(4), Some(4)).unwrap(),
+                BalancingHistogramCache::fit(&dataset, Some(4), Some(4)).unwrap(),
             ),
         ];
 
@@ -1341,7 +1328,7 @@ mod tests {
                             &restrictions,
                             None,
                             histogram_cache,
-                            &MutualInformationCategoricalCache::default(),
+                            &BalancingCategoricalCache::default(),
                             true,
                             root.w_xy,
                             loss.as_ref(),
@@ -1393,8 +1380,8 @@ mod tests {
             &order,
             &SplitRestrictions::default(),
             None,
-            &MutualInformationHistogramCache::default(),
-            &MutualInformationCategoricalCache::default(),
+            &BalancingHistogramCache::default(),
+            &BalancingCategoricalCache::default(),
             true,
             root.w_xy,
             &ConditionalLogLoss,
@@ -1443,7 +1430,7 @@ mod tests {
             &order,
             &SplitRestrictions::default(),
             None,
-            &MutualInformationHistogramCache::default(),
+            &BalancingHistogramCache::default(),
             root.w_xy,
             &ConditionalLogLoss,
         )
@@ -1514,7 +1501,7 @@ mod tests {
         }
         let node = Node::root(&dataset, cell);
         let order = CoordinateOrder::interleaved(&dataset);
-        let categorical_cache = MutualInformationCategoricalCache::fit(&dataset);
+        let categorical_cache = BalancingCategoricalCache::fit(&dataset);
         let candidates = coordinate_candidates(
             &node,
             &dataset,
@@ -1523,7 +1510,7 @@ mod tests {
             &order,
             &SplitRestrictions::default(),
             None,
-            &MutualInformationHistogramCache::default(),
+            &BalancingHistogramCache::default(),
             &categorical_cache,
             false,
             node.w_xy,
@@ -1542,7 +1529,7 @@ mod tests {
     fn histogram_candidates_keep_exact_weighted_stats_and_both_missing_routes() {
         use std::collections::HashSet;
 
-        use crate::MutualInformationBuilderConfig;
+        use crate::BalancingTreeBuilderConfig;
 
         let frame = df!(
             "x" => [None, Some(0.0_f64), Some(1.0), Some(2.0), Some(3.0)],
@@ -1568,9 +1555,8 @@ mod tests {
         }
         let node = Node::root(&dataset, cell);
         let order = CoordinateOrder::interleaved(&dataset);
-        let histogram_cache =
-            MutualInformationHistogramCache::fit(&dataset, Some(3), None).unwrap();
-        let restrictions = MutualInformationBuilderConfig::default().restrictions;
+        let histogram_cache = BalancingHistogramCache::fit(&dataset, Some(3), None).unwrap();
+        let restrictions = BalancingTreeBuilderConfig::default().restrictions;
         let candidates = coordinate_candidates(
             &node,
             &dataset,
@@ -1580,7 +1566,7 @@ mod tests {
             &restrictions,
             None,
             &histogram_cache,
-            &MutualInformationCategoricalCache::default(),
+            &BalancingCategoricalCache::default(),
             true,
             node.w_xy,
             &BalancedLogLoss,
@@ -1593,8 +1579,8 @@ mod tests {
             &order,
             &restrictions,
             None,
-            &MutualInformationHistogramCache::default(),
-            &MutualInformationCategoricalCache::default(),
+            &BalancingHistogramCache::default(),
+            &BalancingCategoricalCache::default(),
             true,
             node.w_xy,
             &BalancedLogLoss,

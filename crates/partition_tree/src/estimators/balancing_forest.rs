@@ -1,4 +1,4 @@
-//! Bagged mutual-information partition trees sharing one empirical target reference.
+//! Bagged balancing partition trees sharing one empirical target reference.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -11,18 +11,17 @@ use polars::prelude::*;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::balancing::{
+    BalancingCategoricalCache, BalancingHistogramCache, BalancingTreeBuilder,
+    BalancingTreeBuilderConfig, CoordinateOrder, EmpiricalDistributions, ForestMean,
+    PairRatioContribution, PairRatioEnsemble, ReferencePartitionSummary, TargetReference,
+    TargetRules, fitted_reference, intersect, member_pair_contribution, tree_leaf_density_ratios,
+};
 use crate::conf::{TARGET_PREFIX, target_name};
 use crate::dataset_view::{DatasetView, LogicalDType, PolarsDatasetView};
 use crate::dtype_plugin::DTypeRegistry;
 use crate::estimators::target_join::{align_target_columns, join_targets};
 use crate::loss::{BalancedLogLoss, LossFunc};
-use crate::mutual_information::{
-    CoordinateOrder, EmpiricalDistributions, ForestMean, MutualInformationBuilderConfig,
-    MutualInformationCategoricalCache, MutualInformationHistogramCache,
-    MutualInformationTreeBuilder, PairRatioContribution, PairRatioEnsemble,
-    ReferencePartitionSummary, TargetReference, TargetRules, fitted_reference, intersect,
-    member_pair_contribution, tree_leaf_density_ratios,
-};
 use crate::predict::{
     DensityRatioCell, DensityRatioNormalization, MeanVector, PiecewiseDensityRatioDistribution,
 };
@@ -47,7 +46,7 @@ fn forest_pair_evaluator_calls() -> usize {
     FOREST_PAIR_EVALUATOR_CALLS.with(Cell::get)
 }
 
-/// Serializable bagged ensemble of mutual-information partition trees.
+/// Serializable bagged ensemble of balancing partition trees.
 #[derive(Serialize, Deserialize)]
 pub struct BalancingPartitionForest {
     pub n_estimators: usize,
@@ -63,9 +62,9 @@ pub struct BalancingPartitionForest {
     pub row_subsampling_per_tree_with_replacement: bool,
     pub col_subsample_per_node: Option<f64>,
     pub max_candidate_split_points: Option<usize>,
-    #[serde(default = "crate::x_split::default_optional_max_bins")]
+    #[serde(default = "crate::binning::default_optional_max_bins")]
     pub x_max_bins: Option<usize>,
-    #[serde(default = "crate::x_split::default_optional_max_bins")]
+    #[serde(default = "crate::binning::default_optional_max_bins")]
     pub y_max_bins: Option<usize>,
     /// "conditional" normalizes members per X; "xy" normalizes final weights on training pairs.
     pub normalization: String,
@@ -91,7 +90,7 @@ pub struct BalancingPartitionForest {
 
 impl BalancingPartitionForest {
     pub fn with_defaults() -> Self {
-        let config = MutualInformationBuilderConfig::default();
+        let config = BalancingTreeBuilderConfig::default();
         Self {
             n_jobs: Default::default(),
             n_estimators: 100,
@@ -128,8 +127,8 @@ impl BalancingPartitionForest {
         }
     }
 
-    fn build_config(&self) -> MutualInformationBuilderConfig {
-        MutualInformationBuilderConfig {
+    fn build_config(&self) -> BalancingTreeBuilderConfig {
+        BalancingTreeBuilderConfig {
             max_leaves: self.max_leaves,
             max_x_splits: self.max_x_splits,
             max_y_splits: self.max_y_splits,
@@ -141,7 +140,7 @@ impl BalancingPartitionForest {
                 min_gain: self.min_gain,
                 max_depth: self.max_depth,
                 min_samples_split: self.min_samples_split,
-                // MI cells are unbounded; see MutualInformationBuilderConfig.
+                // Balancing cells are unbounded; see BalancingTreeBuilderConfig.
                 min_volume_fraction: 0.0,
             },
             row_subsampling_per_tree: self.row_subsampling_per_tree,
@@ -191,12 +190,12 @@ impl BalancingPartitionForest {
         };
         if trees.is_empty() {
             return Err(PredictError::InvalidInput(
-                "fitted mutual-information forest has no trees".to_string(),
+                "fitted balancing forest has no trees".to_string(),
             ));
         }
         if references.len() != trees.len() || coordinate_orders.len() != trees.len() {
             return Err(PredictError::InvalidInput(format!(
-                "fitted mutual-information forest has {} trees, {} references, and {} coordinate orders",
+                "fitted balancing forest has {} trees, {} references, and {} coordinate orders",
                 trees.len(),
                 references.len(),
                 coordinate_orders.len()
@@ -950,12 +949,12 @@ fn validate_forest_pair_inputs(
 ) -> Result<(), PredictError> {
     if trees.is_empty() {
         return Err(PredictError::InvalidInput(
-            "fitted mutual-information forest has no trees".to_string(),
+            "fitted balancing forest has no trees".to_string(),
         ));
     }
     if trees.len() != references.len() {
         return Err(PredictError::InvalidInput(format!(
-            "fitted mutual-information forest has {} trees and {} references",
+            "fitted balancing forest has {} trees and {} references",
             trees.len(),
             references.len()
         )));
@@ -1133,9 +1132,9 @@ impl Estimator for BalancingPartitionForest {
         let registry = Arc::new(DTypeRegistry::default());
         let base_seed = self.seed.unwrap_or(42);
         let histogram_cache =
-            MutualInformationHistogramCache::fit(&dataset, self.x_max_bins, self.y_max_bins)
+            BalancingHistogramCache::fit(&dataset, self.x_max_bins, self.y_max_bins)
                 .map_err(FitError::InvalidInput)?;
-        let categorical_cache = MutualInformationCategoricalCache::fit(&dataset);
+        let categorical_cache = BalancingCategoricalCache::fit(&dataset);
 
         let built_members: Vec<(Tree, ReferencePartitionSummary, CoordinateOrder)> =
             (0..self.n_estimators)
@@ -1149,7 +1148,7 @@ impl Estimator for BalancingPartitionForest {
                     })?;
                     let mut config = config_template.clone();
                     config.seed = Some(seed);
-                    let built = MutualInformationTreeBuilder {
+                    let built = BalancingTreeBuilder {
                         config,
                         loss: loss.clone_box(),
                         registry: Arc::clone(&registry),
