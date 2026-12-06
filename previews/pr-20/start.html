@@ -295,7 +295,7 @@ window.Quarto = {
 <section id="fit-predict-and-inspect" class="level2">
 <h2 class="anchored" data-anchor-id="fit-predict-and-inspect">Fit, predict, and inspect</h2>
 <p>Run this complete example to generate deliveries, reserve a test set, and estimate each route’s deadline risk. Both routes average 2.5 days, but regional delivery times vary more.</p>
-<div id="2858ccd4" class="cell" data-execution_count="1">
+<div id="e2c65241" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">numpy</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">np</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">sklearn.model_selection</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">train_test_split</span></span>
@@ -328,7 +328,7 @@ Name: days, dtype: float64</code></pre>
 <section id="check-a-forecast-before-exploring-the-plots" class="level2">
 <h2 class="anchored" data-anchor-id="check-a-forecast-before-exploring-the-plots">Check a forecast before exploring the plots</h2>
 <p>Use the held-out deliveries to compare each route’s average forecast with its observed late rate. This check runs without plotting dependencies.</p>
-<div id="15ef26ac" class="cell" data-execution_count="2">
+<div id="7afc8b61" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">predicted</span> <span class="pt-o">=</span> <span class="pt-mi">1</span> <span class="pt-o">-</span> <span class="pt-n">tree</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">cdf</span><span class="pt-p">(</span><span class="pt-mf">3.0</span><span class="pt-p">)[</span><span class="pt-s2">"days"</span><span class="pt-p">]</span></span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">check</span> <span class="pt-o">=</span> <span class="pt-n">X_test</span><span class="pt-o">.</span><span class="pt-nf">assign</span><span class="pt-p">(</span><span class="pt-n">predicted</span><span class="pt-o">=</span><span class="pt-n">predicted</span><span class="pt-p">,</span> <span class="pt-n">late</span><span class="pt-o">=</span><span class="pt-n">y_test</span><span class="pt-p">[</span><span class="pt-s2">"days"</span><span class="pt-p">]</span> <span class="pt-o">&gt;</span> <span class="pt-mi">3</span><span class="pt-p">)</span></span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">rates</span> <span class="pt-o">=</span> <span class="pt-n">check</span><span class="pt-o">.</span><span class="pt-nf">groupby</span><span class="pt-p">(</span><span class="pt-s2">"regional"</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">agg</span><span class="pt-p">(</span></span>
@@ -375,7 +375,7 @@ Name: days, dtype: float64</code></pre>
 <h2 class="anchored" data-anchor-id="look-at-the-training-deliveries">Look at the training deliveries</h2>
 <p>The plots below use Matplotlib. Install it to run the illustrated walkthrough:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python</span> <span class="at">-m</span> pip install matplotlib</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<div id="50930b84" class="cell" data-execution_count="3">
+<div id="83882c9a" class="cell" data-execution_count="3">
 <details class="code-fold">
 <summary>Draw the training distributions</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">matplotlib.pyplot</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">plt</span></span>
@@ -418,7 +418,7 @@ Name: days, dtype: float64</code></pre>
 </section>
 <section id="estimate-each-orders-deadline-risk" class="level2">
 <h2 class="anchored" data-anchor-id="estimate-each-orders-deadline-risk">Estimate each order’s deadline risk</h2>
-<div id="e7de1be7" class="cell" data-execution_count="4">
+<div id="a34c0a71" class="cell" data-execution_count="4">
 <details class="code-fold">
 <summary>Display each order’s forecast</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">fig</span><span class="pt-p">,</span> <span class="pt-n">ax</span> <span class="pt-o">=</span> <span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-nf">subplots</span><span class="pt-p">(</span><span class="pt-n">figsize</span><span class="pt-o">=</span><span class="pt-p">(</span><span class="pt-mi">7</span><span class="pt-p">,</span> <span class="pt-mf">1.7</span><span class="pt-p">),</span> <span class="pt-n">layout</span><span class="pt-o">=</span><span class="pt-s2">"constrained"</span><span class="pt-p">)</span></span>
@@ -442,7 +442,7 @@ Name: days, dtype: float64</code></pre>
 <section id="check-against-deliveries-the-model-did-not-see" class="level2">
 <h2 class="anchored" data-anchor-id="check-against-deliveries-the-model-did-not-see">Check against deliveries the model did not see</h2>
 <p>Plot the forecast and observed late rates calculated above on the same probability scale.</p>
-<div id="1d0b0b0a" class="cell" data-execution_count="5">
+<div id="ca767d76" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>Plot forecast and observed rates by route</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">fig</span><span class="pt-p">,</span> <span class="pt-n">ax</span> <span class="pt-o">=</span> <span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-nf">subplots</span><span class="pt-p">(</span><span class="pt-n">figsize</span><span class="pt-o">=</span><span class="pt-p">(</span><span class="pt-mi">7</span><span class="pt-p">,</span> <span class="pt-mf">2.45</span><span class="pt-p">),</span> <span class="pt-n">layout</span><span class="pt-o">=</span><span class="pt-s2">"constrained"</span><span class="pt-p">)</span></span>
