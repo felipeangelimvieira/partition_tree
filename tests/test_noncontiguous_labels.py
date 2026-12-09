@@ -10,7 +10,7 @@ import numpy as np
 from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 
-from partition_tree.estimators.partition_tree import (
+from partition_tree.sklearn import (
     PartitionTreeClassifier,
     PartitionForestClassifier,
 )
@@ -203,7 +203,7 @@ class TestProbaColumnAlignment:
         )
         y = np.array([3] * n + [7] * n + [11] * n)
 
-        clf = PartitionTreeClassifier(max_depth=5, min_samples_xy=1.0, random_state=42)
+        clf = PartitionTreeClassifier(max_depth=5, min_samples_xy=1.0, max_y_splits=None, random_state=42)
         clf.fit(X, y)
 
         # classes_ should be sorted

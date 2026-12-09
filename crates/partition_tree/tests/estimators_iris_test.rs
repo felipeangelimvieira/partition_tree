@@ -12,10 +12,14 @@
 //! confirms the model learned meaningful structure rather than predicting a
 //! constant for every row.
 
+use arrow_array::Array;
+use estimators::PTFrame;
+
+use arrow_array::{ArrayRef, Float64Array, StringArray};
 use estimators::api::Estimator;
 use partition_tree::estimators::{PartitionForest, PartitionTree};
-use polars::prelude::*;
 use serde::Deserialize;
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Iris data loading
@@ -31,70 +35,56 @@ struct IrisRow {
 }
 
 fn load_iris() -> Vec<IrisRow> {
-    let url = "https://raw.githubusercontent.com/mwaskom/seaborn-data/master/iris.csv";
-    let body = reqwest::blocking::get(url)
-        .expect("failed to fetch iris dataset — check network access")
-        .text()
-        .expect("failed to read iris response body");
-
-    let mut rdr = csv::Reader::from_reader(body.as_bytes());
+    // Fisher's Iris measurements, distributed in mwaskom/seaborn-data (iris.csv).
+    let mut rdr = csv::Reader::from_reader(&include_bytes!("data/iris.csv")[..]);
     rdr.deserialize::<IrisRow>()
         .map(|r| r.expect("failed to parse iris row"))
         .collect()
 }
 
 // ---------------------------------------------------------------------------
-// DataFrame builders
+// PTFrame builders
 // ---------------------------------------------------------------------------
 
 /// Regression: predict `petal_length` from the other three numeric features.
-fn regression_frames(rows: &[IrisRow]) -> (DataFrame, DataFrame) {
+fn regression_frames(rows: &[IrisRow]) -> (PTFrame, PTFrame) {
     let sl: Vec<f64> = rows.iter().map(|r| r.sepal_length).collect();
     let sw: Vec<f64> = rows.iter().map(|r| r.sepal_width).collect();
     let pw: Vec<f64> = rows.iter().map(|r| r.petal_width).collect();
     let pl: Vec<f64> = rows.iter().map(|r| r.petal_length).collect();
 
-    let x = DataFrame::new(vec![
-        Column::new("sepal_length".into(), sl),
-        Column::new("sepal_width".into(), sw),
-        Column::new("petal_width".into(), pw),
+    let x = PTFrame::from_columns([
+        ("sepal_length", Arc::new(Float64Array::from(sl)) as ArrayRef),
+        ("sepal_width", Arc::new(Float64Array::from(sw)) as ArrayRef),
+        ("petal_width", Arc::new(Float64Array::from(pw)) as ArrayRef),
     ])
     .unwrap();
 
-    let y = DataFrame::new(vec![Column::new("petal_length".into(), pl)]).unwrap();
+    let y = PTFrame::from_columns([("petal_length", Arc::new(Float64Array::from(pl)) as ArrayRef)])
+        .unwrap();
 
     (x, y)
 }
 
 /// Classification: predict `species` from all four numeric features.
 ///
-/// Species are encoded as a fixed-category `Enum` Polars dtype so the
-/// partition tree's categorical plugin handles them correctly.
-fn classification_frames(rows: &[IrisRow]) -> (DataFrame, DataFrame) {
+fn classification_frames(rows: &[IrisRow]) -> (PTFrame, PTFrame) {
     let sl: Vec<f64> = rows.iter().map(|r| r.sepal_length).collect();
     let sw: Vec<f64> = rows.iter().map(|r| r.sepal_width).collect();
     let pl: Vec<f64> = rows.iter().map(|r| r.petal_length).collect();
     let pw: Vec<f64> = rows.iter().map(|r| r.petal_width).collect();
     let sp: Vec<&str> = rows.iter().map(|r| r.species.as_str()).collect();
 
-    let x = DataFrame::new(vec![
-        Column::new("sepal_length".into(), sl),
-        Column::new("sepal_width".into(), sw),
-        Column::new("petal_length".into(), pl),
-        Column::new("petal_width".into(), pw),
+    let x = PTFrame::from_columns([
+        ("sepal_length", Arc::new(Float64Array::from(sl)) as ArrayRef),
+        ("sepal_width", Arc::new(Float64Array::from(sw)) as ArrayRef),
+        ("petal_length", Arc::new(Float64Array::from(pl)) as ArrayRef),
+        ("petal_width", Arc::new(Float64Array::from(pw)) as ArrayRef),
     ])
     .unwrap();
 
-    // Cast the string series to an Enum (fixed-category) type so that
-    // `PolarsColumnView` recognises it as `LogicalDType::Categorical`.
-    let sp_utf8 = Series::new("species".into(), sp);
-    let cats = FrozenCategories::new(["setosa", "versicolor", "virginica"]).unwrap();
-    let sp_cat: Series = sp_utf8
-        .cast(&DataType::from_frozen_categories(cats))
-        .expect("failed to cast species to Enum");
-
-    let y = DataFrame::new(vec![sp_cat.into()]).unwrap();
-
+    let y =
+        PTFrame::from_columns([("species", Arc::new(StringArray::from(sp)) as ArrayRef)]).unwrap();
     (x, y)
 }
 
@@ -103,17 +93,23 @@ fn classification_frames(rows: &[IrisRow]) -> (DataFrame, DataFrame) {
 // ---------------------------------------------------------------------------
 
 /// Returns `true` when a `Float64` column contains at least two distinct values.
-fn f64_varies(col: &Column) -> bool {
-    let ca = col.f64().expect("expected Float64 column");
-    let first = ca.get(0).unwrap_or(f64::NAN);
-    (1..ca.len()).any(|i| ca.get(i).map_or(false, |v| (v - first).abs() > 1e-10))
+fn f64_varies(col: &ArrayRef) -> bool {
+    let ca = col
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .expect("expected Float64 column");
+    let first = ca.value(0);
+    (1..ca.len()).any(|i| (ca.value(i) - first).abs() > 1e-10)
 }
 
 /// Returns `true` when a `String` column contains at least two distinct values.
-fn str_varies(col: &Column) -> bool {
-    let ca = col.str().expect("expected String column");
-    let first = ca.get(0).unwrap_or("").to_string();
-    (1..ca.len()).any(|i| ca.get(i).map_or(false, |v| v != first.as_str()))
+fn str_varies(col: &ArrayRef) -> bool {
+    let ca = col
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .expect("expected String column");
+    let first = ca.value(0).to_string();
+    (1..ca.len()).any(|i| ca.value(i) != first.as_str())
 }
 
 // ---------------------------------------------------------------------------
@@ -121,12 +117,15 @@ fn str_varies(col: &Column) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Mean squared error between a predicted `Float64` column and ground-truth values.
-fn regression_mse(pred_col: &Column, true_vals: &[f64]) -> f64 {
-    let ca = pred_col.f64().expect("expected Float64 column");
+fn regression_mse(pred_col: &ArrayRef, true_vals: &[f64]) -> f64 {
+    let ca = pred_col
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .expect("expected Float64 column");
     let n = true_vals.len() as f64;
     (0..true_vals.len())
         .map(|i| {
-            let p = ca.get(i).unwrap_or(f64::NAN);
+            let p = ca.value(i);
             (p - true_vals[i]).powi(2)
         })
         .sum::<f64>()
@@ -155,10 +154,13 @@ fn species_to_cat_label(species: &str) -> &'static str {
 }
 
 /// Fraction of predictions matching the supplied true labels.
-fn classification_accuracy(pred_col: &Column, true_labels: &[&str]) -> f64 {
-    let ca = pred_col.str().expect("expected String column");
+fn classification_accuracy(pred_col: &ArrayRef, true_labels: &[&str]) -> f64 {
+    let ca = pred_col
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .expect("expected String column");
     let correct = (0..true_labels.len())
-        .filter(|&i| ca.get(i).map_or(false, |v| v == true_labels[i]))
+        .filter(|&i| ca.value(i) == true_labels[i])
         .count();
     correct as f64 / true_labels.len() as f64
 }
@@ -186,7 +188,8 @@ mod tree_tests {
         );
 
         let col = preds
-            .column("petal_length")
+            .batch()
+            .column_by_name("petal_length")
             .expect("missing column 'petal_length' in predictions");
 
         assert!(
@@ -211,7 +214,8 @@ mod tree_tests {
         );
 
         let col = preds
-            .column("species")
+            .batch()
+            .column_by_name("species")
             .expect("missing column 'species' in predictions");
 
         assert!(
@@ -231,7 +235,8 @@ mod tree_tests {
         let preds = fitted.predict(&x).expect("PartitionTree predict failed");
 
         let col = preds
-            .column("petal_length")
+            .batch()
+            .column_by_name("petal_length")
             .expect("missing column 'petal_length' in predictions");
 
         let model_mse = regression_mse(col, &true_vals);
@@ -257,7 +262,8 @@ mod tree_tests {
         let preds = fitted.predict(&x).expect("PartitionTree predict failed");
 
         let col = preds
-            .column("species")
+            .batch()
+            .column_by_name("species")
             .expect("missing column 'species' in predictions");
 
         let accuracy = classification_accuracy(col, &true_labels);
@@ -290,9 +296,9 @@ mod forest_tests {
             /* min_volume */ 0.0,
             /* max_depth */ usize::MAX,
             /* min_samples_split */ 2.0,
-            /* max_samples */ None,
-            /* replace */ true,
-            /* max_features */ None,
+            /* row_subsampling_per_tree */ None,
+            /* row_subsampling_per_tree_with_replacement */ true,
+            /* col_subsample_per_node */ None,
             /* loss */ None,
             /* seed */ Some(42),
             /* dtype_overrides */ std::collections::HashMap::new(),
@@ -315,7 +321,8 @@ mod forest_tests {
         );
 
         let col = preds
-            .column("petal_length")
+            .batch()
+            .column_by_name("petal_length")
             .expect("missing column 'petal_length' in predictions");
 
         assert!(
@@ -340,7 +347,8 @@ mod forest_tests {
         );
 
         let col = preds
-            .column("species")
+            .batch()
+            .column_by_name("species")
             .expect("missing column 'species' in predictions");
 
         assert!(
@@ -360,7 +368,8 @@ mod forest_tests {
         let preds = fitted.predict(&x).expect("PartitionForest predict failed");
 
         let col = preds
-            .column("petal_length")
+            .batch()
+            .column_by_name("petal_length")
             .expect("missing column 'petal_length' in predictions");
 
         let model_mse = regression_mse(col, &true_vals);
@@ -388,7 +397,8 @@ mod forest_tests {
         let preds = fitted.predict(&x).expect("PartitionForest predict failed");
 
         let col = preds
-            .column("species")
+            .batch()
+            .column_by_name("species")
             .expect("missing column 'species' in predictions");
 
         let accuracy = classification_accuracy(col, &true_labels);

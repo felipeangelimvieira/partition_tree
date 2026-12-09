@@ -6,5 +6,13 @@ members = [
 ]
 resolver = "3"
 
+[profile.dev]
+# macOS "unpacked" debuginfo leaves every incremental build's .rcgu.o in deps/ forever
+split-debuginfo = "packed"
+
 [profile.release]
 debug = true
+
+# Keep release debug symbols for workspace crates.
+[profile.release.package."*"]
+debug = false

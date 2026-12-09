@@ -6,12 +6,21 @@ import pytest
 from sklearn.datasets import make_regression
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import train_test_split
-from partition_tree.estimators import (
-    Domain,
-    PartitionForestRegressor,
-    PartitionTreeRegressor,
-)
+from partition_tree import Domain
+from partition_tree.sklearn import PartitionForestRegressor, PartitionTreeRegressor
 from partition_tree.utils import _infer_quantized_resolution
+
+
+def test_regressor_fits_and_predicts_with_bounded_targets():
+    features, target = make_regression(
+        n_samples=2_000, noise=10, n_features=2, n_informative=1, random_state=20
+    )
+    X = pd.DataFrame(features, columns=["feature_0", "feature_1"])
+    y = pd.DataFrame({"target": 0.01 + 0.98 * (target - target.min()) / np.ptp(target)})
+    model = PartitionTreeRegressor(max_depth=10, min_samples_xy=1.0).fit(X, y)
+    predictions = model.predict(X)
+    assert predictions.shape == (len(X),)
+    assert np.isfinite(predictions).all()
 
 
 def test_partition_tree_regressor():

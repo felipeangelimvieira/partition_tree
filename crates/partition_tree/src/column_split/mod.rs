@@ -18,6 +18,9 @@ pub mod continuous;
 pub mod integer;
 pub mod quantized_continuous;
 
+#[cfg(test)]
+mod volume_tests;
+
 pub use categorical::CategoricalColumnSplitSearcher;
 pub use continuous::ContinuousColumnSplitSearcher;
 pub use integer::IntegerColumnSplitSearcher;
@@ -74,31 +77,35 @@ pub trait ColumnSplitSearcher: Send + Sync {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Separate non-null indices from null indices, returning
-/// `(non_null_indices, total_null_weight)`.
-pub(crate) fn split_nulls(
-    sorted: &[u32],
+/// Presorted rows put nulls last. Borrow the valid prefix and sum the missing mass.
+pub(crate) fn split_nulls<'a>(
+    sorted: &'a [u32],
     col: &dyn ColumnView,
     weights: &[f64],
-) -> (Vec<u32>, f64) {
-    let mut some = Vec::with_capacity(sorted.len());
-    let mut null_weight = 0.0;
-    for &idx in sorted {
-        if col.is_null(idx as usize) {
-            null_weight += weights[idx as usize];
-        } else {
-            some.push(idx);
-        }
+) -> (&'a [u32], f64) {
+    if sorted.last().is_none_or(|&row| !col.is_null(row as usize)) {
+        return (sorted, 0.0);
     }
-    (some, null_weight)
+    let boundary = sorted.partition_point(|&row| !col.is_null(row as usize));
+    let (valid, missing) = sorted.split_at(boundary);
+    (
+        valid,
+        missing.iter().map(|&row| weights[row as usize]).sum(),
+    )
 }
 
-/// Cumulative (prefix) sum of a slice. Returns a `Vec` of the same length.
-pub(crate) fn cumsum(values: &[f64]) -> Vec<f64> {
-    let mut result = Vec::with_capacity(values.len());
+/// Cumulative sums in iterator order, with one output per input weight.
+pub(crate) fn cumsum<I>(values: I) -> Vec<f64>
+where
+    I: IntoIterator,
+    I::Item: std::borrow::Borrow<f64>,
+{
+    use std::borrow::Borrow;
+    let values = values.into_iter();
+    let mut result = Vec::with_capacity(values.size_hint().0);
     let mut acc = 0.0;
-    for &v in values {
-        acc += v;
+    for value in values {
+        acc += *value.borrow();
         result.push(acc);
     }
     result
@@ -140,6 +147,26 @@ pub(crate) fn clip_candidate_positions(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prefix_sums_accept_weight_iterators_in_input_order() {
+        let weights = [1e16_f64, 1.0, -1e16, 1.0 / 3.0, 1e-300, -0.0, 7.0];
+        let rows = [0_usize, 1, 1, 2, 3, 4, 5, 6];
+        let mut sum = 0.0;
+        let expected: Vec<u64> = rows
+            .iter()
+            .map(|&row| {
+                sum += weights[row];
+                sum.to_bits()
+            })
+            .collect();
+        let actual = super::cumsum(rows.iter().map(|&row| weights[row]));
+        assert_eq!(
+            actual.into_iter().map(f64::to_bits).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(super::cumsum(std::iter::empty::<f64>()).is_empty());
+    }
+
     use super::*;
 
     #[test]

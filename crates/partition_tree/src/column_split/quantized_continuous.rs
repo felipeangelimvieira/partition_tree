@@ -7,9 +7,7 @@ use crate::cell::Cell;
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
 use crate::loss::{CellStats, LossFunc};
 use crate::node::Node;
-use crate::split_result::{
-    QuantizedContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions,
-};
+use crate::split_result::{QuantizedContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions};
 
 /// Presorted-scan split search for quantized-continuous columns.
 #[derive(Debug, Clone)]
@@ -95,14 +93,20 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
             return None;
         }
 
-        let candidate_weights: Vec<f64> = match split_kind {
-            SplitKind::XSplit => candidates.iter().map(|&i| weights_x[i as usize]).collect(),
-            SplitKind::YSplit => candidates.iter().map(|&i| weights_y[i as usize]).collect(),
+        let candidate_weights = match split_kind {
+            SplitKind::XSplit => weights_x,
+            SplitKind::YSplit => weights_y,
         };
-        let prefix_candidate = cumsum(&candidate_weights);
+        let prefix_candidate = cumsum(candidates.iter().map(|&i| candidate_weights[i as usize]));
+        let prefix_wxy = cumsum(sxy_some.iter().map(|&i| weights_xy[i as usize]));
 
-        let sxy_weights: Vec<f64> = sxy_some.iter().map(|&i| weights_xy[i as usize]).collect();
-        let prefix_wxy = cumsum(&sxy_weights);
+        let domain_volume = cell.target_continuous_domain_volume();
+        let fixed_target_volumes = cell
+            .split_keeps_target_cell(col_name)
+            .then_some((vol_parent, vol_parent));
+        let fixed_continuous_volumes = cell
+            .split_keeps_target_cell(col_name)
+            .then(|| cell.target_continuous_volume().map(|v| (v, v)));
 
         let mut best: Option<SplitPoint> = None;
         let mut best_gain = f64::NEG_INFINITY;
@@ -160,8 +164,9 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
                     k_candidate: k,
                     p_xy,
                 };
-                let (vol_left, vol_right) =
-                    cell.child_target_volumes(col_name, &quantized_op, none_to_left);
+                let (vol_left, vol_right) = fixed_target_volumes.unwrap_or_else(|| {
+                    cell.child_target_volumes(col_name, &quantized_op, none_to_left)
+                });
 
                 let left_stats = CellStats::new(w_xy_left, w_x_left, w_y_left, vol_left);
                 let right_stats = CellStats::new(w_xy_right, w_x_right, w_y_right, vol_right);
@@ -170,8 +175,10 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
                     &left_stats,
                     &right_stats,
                     node.depth,
-                    cell.target_continuous_domain_volume(),
-                    cell.child_target_continuous_volumes(col_name, &quantized_op, none_to_left),
+                    domain_volume,
+                    fixed_continuous_volumes.unwrap_or_else(|| {
+                        cell.child_target_continuous_volumes(col_name, &quantized_op, none_to_left)
+                    }),
                 ) {
                     continue;
                 }
@@ -205,33 +212,47 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset_view::{LogicalDType, PolarsDatasetView};
+    use crate::conf::target_name;
+    use crate::dataset_view::{LogicalDType, NativeDataset};
     use crate::loss::ConditionalLogLoss;
     use crate::rule::DynRule;
     use crate::rules::QuantizedContinuousInterval;
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
+    use std::sync::Arc;
 
-    fn make_test_dataset() -> PolarsDatasetView {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[0.0_f64, 0.5, 1.0, 1.5, 2.0]),
-            Column::new("target__y1".into(), &[10.0_f64, 10.5, 20.0, 20.5, 21.0]),
+    fn make_test_dataset() -> NativeDataset {
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![0.0_f64, 0.5, 1.0, 1.5, 2.0])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![10.0_f64, 10.5, 20.0, 20.5, 21.0])) as ArrayRef,
+            ),
         ])
         .unwrap();
 
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(
-            "target__y1".to_string(),
+            target_name("y1"),
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
 
-        PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap()
+        NativeDataset::presorted(&df, &overrides).unwrap()
     }
 
     fn make_root_node(dataset: &dyn DatasetView) -> Node {
         let cell = Cell::new().with_rule(
-            "target__y1",
-            Box::new(QuantizedContinuousInterval::new(20, 42, 0.5, Some((20, 42)), true))
-                as Box<dyn DynRule>,
+            target_name("y1").as_str(),
+            Box::new(QuantizedContinuousInterval::new(
+                20,
+                42,
+                0.5,
+                Some((20, 42)),
+                true,
+            )) as Box<dyn DynRule>,
         );
         Node::root(dataset, cell)
     }
@@ -240,7 +261,7 @@ mod tests {
     fn quantized_continuous_split_finds_valid_split() {
         let dataset = make_test_dataset();
         let node = make_root_node(&dataset);
-        let col = dataset.column("target__y1").unwrap();
+        let col = dataset.column(target_name("y1").as_str()).unwrap();
         let loss = ConditionalLogLoss;
         let restrictions = SplitRestrictions::default();
 

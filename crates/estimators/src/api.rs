@@ -1,6 +1,4 @@
-use polars::prelude::*;
-use std::any::Any;
-use std::collections::HashMap;
+use crate::PTFrame;
 
 #[derive(Debug)]
 pub enum FitError {
@@ -40,31 +38,10 @@ impl FitError {
 pub trait Estimator: Sized {
     fn fit(
         &mut self,
-        X: &DataFrame,
-        y: &DataFrame,
-        sample_weights: Option<&Float64Chunked>,
-    ) -> Result<Self, FitError> {
-        self._fit_impl(&X, &y, sample_weights)
-    }
+        x: &PTFrame,
+        y: &PTFrame,
+        sample_weights: Option<&[f64]>,
+    ) -> Result<Self, FitError>;
 
-    fn _fit_impl(
-        &mut self,
-        X: &DataFrame,
-        y: &DataFrame,
-        sample_weights: Option<&Float64Chunked>,
-    ) -> Result<Self, FitError> {
-        // Default implementation can be overridden by specific estimators
-        Err(FitError::InvalidInput(
-            "Default fit implementation not provided".to_string(),
-        ))
-    }
-
-    fn predict(&self, X: &DataFrame) -> Result<DataFrame, PredictError> {
-        self._predict_impl(&X)
-    }
-
-    fn _predict_impl(&self, X: &DataFrame) -> Result<DataFrame, PredictError> {
-        // Default implementation can be overridden by specific estimators
-        Err(PredictError::NotFitted)
-    }
+    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError>;
 }

@@ -17,7 +17,7 @@
 //! ## Architecture
 //!
 //! ```text
-//!   DatasetView (Polars impl)
+//!   DatasetView (native columns)
 //!        │
 //!        ▼
 //!   TreeBuilder ──► SplitSearcher ──► DTypeRegistry
@@ -36,11 +36,11 @@
 //! use std::sync::Arc;
 //! use partition_tree::{
 //!     TreeBuilder, TreeBuilderConfig, SplitRestrictions,
-//!     ConditionalLogLoss, DTypeRegistry, PolarsDatasetView,
+//!     ConditionalLogLoss, DTypeRegistry, NativeDataset,
 //! };
 //!
-//! // 1. Wrap your Polars DataFrame
-//! let dataset = PolarsDatasetView::new(&df);
+//! // 1. Prepare the training columns
+//! let dataset = NativeDataset::training(&x, &y, None, &Default::default())?;
 //!
 //! // 2. Configure and build
 //! let config = TreeBuilderConfig {
@@ -58,14 +58,22 @@
 
 // ── Core modules ────────────────────────────────────────────────────────────
 
+pub mod artifact;
+pub mod balancing;
+mod binning;
 pub mod cell;
 pub mod column_split;
 pub mod conf;
 pub mod dataset_view;
 pub mod dtype_plugin;
 pub mod estimators;
+pub mod flow;
+pub mod interaction;
+pub mod learning_rate;
 pub mod loss;
 pub mod node;
+pub mod outcome_base;
+pub mod parallelism;
 pub mod predict;
 pub mod rule;
 pub mod rules;
@@ -74,19 +82,31 @@ pub mod split_result;
 pub mod split_searcher;
 pub mod tree;
 pub mod tree_builder;
+pub mod validation;
+pub mod x_split;
 
 // ── Re-exports for convenience ──────────────────────────────────────────────
 
 /// Loss function trait and built-in implementations.
 pub use loss::{
-    BalancedLogLoss, CellStats, ConditionalLogLoss, LossFunc, MeanIntegratedSquaredError,
+    BalancedLogLoss, CellStats, ConditionalLogLoss, DensityRatioSquaredError,
+    InverseWeightSquaredError, LossFunc, MeanIntegratedSquaredError, SplitObjective,
 };
+
+pub use balancing::{
+    BalancingTreeBuilder, BalancingTreeBuilderConfig, BuiltBalancingTree, CoordinateOrder,
+    ReferencePartitionSummary,
+};
+
+pub use binning::{DEFAULT_HISTOGRAM_MAX_BINS, validate_max_bins};
+pub use x_split::{XHistogramConfig, XSplitBackend};
 
 /// Multi-dimensional partition constraint.
 pub use cell::Cell;
 
 /// Rule types and dtype-erased rule trait.
 pub use rule::{DynRule, DynValue};
+pub use rules::ContinuousInterval;
 
 /// Split result types, restrictions, and priority-queue entry.
 pub use split_result::{
@@ -94,10 +114,10 @@ pub use split_result::{
     QuantizedContinuousSplitOp, SplitKind, SplitOp, SplitPoint, SplitRestrictions,
 };
 
-/// Dataset abstraction and Polars-backed implementation.
+/// Dataset abstraction and native columnar implementation.
 pub use dataset_view::{
-    ColumnView, DatasetView, LogicalDType, LogicalDTypeKind, PolarsColumnView,
-    PolarsDatasetView, QuantizedContinuousSpec,
+    ColumnView, DatasetView, LogicalDType, LogicalDTypeKind, NativeColumn, NativeDataset,
+    QuantizedContinuousSpec,
 };
 
 /// Construction-time tree node.
@@ -125,10 +145,24 @@ pub use tree_builder::{TreeBuilder, TreeBuilderConfig};
 pub use tree::{FittedNode, LeafInfo, SplitRecord, Tree};
 
 /// Prediction types: conditioned cells, piecewise distributions, and mean vectors.
-pub use predict::{ConditionedCell, MeanVector, PiecewiseConstantDistribution};
+pub use predict::ConditionalDistributions;
+pub use predict::{
+    ConditionedCell, DensityRatioCell, MeanVector, PiecewiseConstantDistribution,
+    PiecewiseDensityRatioDistribution, TargetReferenceSummary,
+};
 
 /// Estimator wrapper (implements `estimators::api::Estimator`).
-pub use estimators::PartitionTree;
+pub use estimators::{
+    PartitionTree, PartitionTreeFittedState, PartitionTreeParams, ResearchDiagnosticsError,
+};
+
+/// Balancing tree and forest estimators (implement `estimators::api::Estimator`).
+pub use estimators::{BalancingPartitionForest, BalancingPartitionTree};
 
 /// Forest estimator (implements `estimators::api::Estimator`).
-pub use estimators::PartitionForest;
+pub use estimators::{PartitionForest, PartitionForestFittedState, PartitionForestParams};
+
+/// Stacked-flow estimator and its base-CDF configuration.
+/// Members retain fitting order: an exhaustive anchor followed by random-pair
+/// members. Fitted diagnostics use the same member-major order.
+pub use flow::{BaseCdf, BaseCdfKind, FlowPartitionTree};

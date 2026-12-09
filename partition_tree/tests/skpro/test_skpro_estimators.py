@@ -53,7 +53,7 @@ def regression_data_dataframe(regression_data):
 
 
 class TestPartitionTreeEndToEnd:
-    """Verify the PartitionTreeRegressorSkpro works end-to-end."""
+    """Verify the PartitionTreeRegressor works end-to-end."""
 
     def test_fit_predict_numpy(self, regression_data):
         """Fit on numpy arrays and produce point predictions."""
@@ -143,7 +143,7 @@ class TestPartitionTreeEndToEnd:
 
 
 class TestPartitionForestEndToEnd:
-    """Verify the PartitionForestRegressorSkpro works end-to-end."""
+    """Verify the PartitionForestRegressor works end-to-end."""
 
     def test_fit_predict_numpy(self, regression_data):
         X_train, X_test, y_train, _ = regression_data
@@ -200,7 +200,7 @@ class TestBetterThanRandom:
     """
 
     def test_tree_beats_mean_baseline(self, regression_data):
-        """PartitionTreeRegressorSkpro MSE should be lower than predicting the mean."""
+        """PartitionTreeRegressor MSE should be lower than predicting the mean."""
         X_train, X_test, y_train, y_test = regression_data
 
         model = PartitionTreeRegressor(max_leaves=20, max_depth=5)
@@ -217,7 +217,7 @@ class TestBetterThanRandom:
         )
 
     def test_forest_beats_mean_baseline(self, regression_data):
-        """PartitionForestRegressorSkpro MSE should be lower than predicting the mean."""
+        """PartitionForestRegressor MSE should be lower than predicting the mean."""
         X_train, X_test, y_train, y_test = regression_data
 
         model = PartitionForestRegressor(n_estimators=10, max_leaves=20, max_depth=5)

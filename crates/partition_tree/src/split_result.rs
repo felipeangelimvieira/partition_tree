@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::dataset_view::ColumnView;
 use crate::loss::CellStats;
 use crate::rule::DynRule;
+use crate::rules::ContinuousInterval;
 
 /// Whether a split refines the feature space (X) or the target space (Y).
 ///
@@ -97,6 +98,28 @@ pub trait SplitOp: Send + Sync + fmt::Debug + fmt::Display {
 
     /// Clone into a new `Box`.
     fn clone_box(&self) -> Box<dyn SplitOp>;
+
+    /// Position of this op's boundary in the presorted candidate-family row
+    /// order (i.e. rows `0..=candidate_boundary()` go left).
+    ///
+    /// Default `0`; numeric ops that carry a `k_candidate` field override
+    /// this to return it. `CategoricalSplitOp` has no linear boundary and
+    /// keeps the default -- nothing reads it for that op.
+    ///
+    /// # Implementors
+    ///
+    /// **Any op evaluated through the balancing `CoordinateScan`
+    /// MUST override this.** The scan uses the returned index to seek the prefix
+    /// masses for the split, so the default `0` is not a neutral value: it
+    /// silently names the *first* candidate boundary. An op that forgets the
+    /// override therefore gets a well-formed but wrong `(left, right)` mass
+    /// pair -- plausible numbers, no panic, no assertion, and a wrong gain
+    /// for every candidate it produces. Only ops that never reach the scan
+    /// (currently just `CategoricalSplitOp`, which has no linear boundary)
+    /// may keep the default.
+    fn candidate_boundary(&self) -> usize {
+        0
+    }
 }
 
 impl Clone for Box<dyn SplitOp> {
@@ -120,6 +143,20 @@ pub struct ContinuousSplitOp {
     pub p_xy: usize,
 }
 
+impl ContinuousSplitOp {
+    fn intervals(
+        &self,
+        rule: &dyn DynRule,
+        none_to_left: bool,
+    ) -> (ContinuousInterval, ContinuousInterval) {
+        let parent = rule
+            .as_any()
+            .downcast_ref::<ContinuousInterval>()
+            .expect("ContinuousSplitOp requires a ContinuousInterval rule");
+        crate::rules::Rule::split(parent, self.threshold, Some(none_to_left))
+    }
+}
+
 impl SplitOp for ContinuousSplitOp {
     fn go_left(&self, col: &dyn ColumnView, row_idx: usize, none_to_left: bool) -> bool {
         match col.get_f64(row_idx) {
@@ -133,21 +170,24 @@ impl SplitOp for ContinuousSplitOp {
         parent_rule: &dyn DynRule,
         none_to_left: bool,
     ) -> (Box<dyn DynRule>, Box<dyn DynRule>) {
-        let ci = parent_rule
-            .as_any()
-            .downcast_ref::<crate::rules::ContinuousInterval>()
-            .expect("ContinuousSplitOp requires a ContinuousInterval rule");
-
-        let (left, right) = <crate::rules::ContinuousInterval as crate::rules::Rule<f64>>::split(
-            ci,
-            self.threshold,
-            Some(none_to_left),
-        );
+        let (left, right) = self.intervals(parent_rule, none_to_left);
         (Box::new(left), Box::new(right))
+    }
+
+    fn child_volumes(&self, parent_rule: &dyn DynRule, none_to_left: bool) -> (f64, f64) {
+        let (left, right) = self.intervals(parent_rule, none_to_left);
+        (
+            crate::rules::Rule::volume(&left),
+            crate::rules::Rule::volume(&right),
+        )
     }
 
     fn clone_box(&self) -> Box<dyn SplitOp> {
         Box::new(self.clone())
+    }
+
+    fn candidate_boundary(&self) -> usize {
+        self.k_candidate
     }
 }
 
@@ -248,6 +288,10 @@ impl SplitOp for IntegerSplitOp {
     fn clone_box(&self) -> Box<dyn SplitOp> {
         Box::new(self.clone())
     }
+
+    fn candidate_boundary(&self) -> usize {
+        self.k_candidate
+    }
 }
 
 impl fmt::Display for IntegerSplitOp {
@@ -312,6 +356,10 @@ impl SplitOp for QuantizedContinuousSplitOp {
 
     fn clone_box(&self) -> Box<dyn SplitOp> {
         Box::new(self.clone())
+    }
+
+    fn candidate_boundary(&self) -> usize {
+        self.k_candidate
     }
 }
 
@@ -378,20 +426,26 @@ impl fmt::Display for SplitPoint {
 ///
 /// | Field               | Default         |
 /// |---------------------|-----------------|
-/// | `min_samples_xy`    | 1.0             |
+/// | `min_samples_xy`    | 0.0             |
 /// | `min_samples_x`     | 1.0             |
 /// | `min_samples_y`     | 1.0             |
 /// | `min_gain`              | 0.0             |
 /// | `min_volume_fraction`   | 0.0             |
 /// | `max_depth`             | `usize::MAX`    |
 /// | `min_samples_split`     | 2.0             |
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SplitRestrictions {
     /// Minimum w_xy in each child.
     pub min_samples_xy: f64,
     /// Minimum w_x in each child.
     pub min_samples_x: f64,
     /// Minimum w_y in each child.
+    ///
+    /// `w_y` is always the **empirical** target-marginal sample weight
+    /// (`Σ weights_y`), never the geometric target measure — use
+    /// [`min_volume_fraction`](Self::min_volume_fraction) to constrain
+    /// target volume. In particular, on a categorical target this counts
+    /// samples, not categories.
     pub min_samples_y: f64,
     /// Minimum information gain.
     pub min_gain: f64,
@@ -410,7 +464,7 @@ pub struct SplitRestrictions {
 impl Default for SplitRestrictions {
     fn default() -> Self {
         Self {
-            min_samples_xy: 1.0,
+            min_samples_xy: 0.0,
             min_samples_x: 1.0,
             min_samples_y: 1.0,
             min_gain: 0.0,

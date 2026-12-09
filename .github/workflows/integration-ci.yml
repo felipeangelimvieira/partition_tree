@@ -3,33 +3,8 @@ name: Integration CI
 on:
   push:
     branches: [main]
-    paths:
-      - .github/workflows/integration-ci.yml
-      - Cargo.toml
-      - Cargo.lock
-      - crates/**
-      - pyo3_partition_tree/src/**
-      - pyo3_partition_tree/tests/**
-      - pyo3_partition_tree/Cargo.toml
-      - pyo3_partition_tree/pyproject.toml
-      - partition_tree/src/**
-      - partition_tree/tests/**
-      - partition_tree/pyproject.toml
-      - tests/**
   pull_request:
-    paths:
-      - .github/workflows/integration-ci.yml
-      - Cargo.toml
-      - Cargo.lock
-      - crates/**
-      - pyo3_partition_tree/src/**
-      - pyo3_partition_tree/tests/**
-      - pyo3_partition_tree/Cargo.toml
-      - pyo3_partition_tree/pyproject.toml
-      - partition_tree/src/**
-      - partition_tree/tests/**
-      - partition_tree/pyproject.toml
-      - tests/**
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -45,18 +20,18 @@ jobs:
     name: Detect changed test surfaces
     runs-on: ubuntu-latest
     outputs:
-      crates: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.crates }}
-      pyo3: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.pyo3 }}
-      python: ${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.python }}
+      crates: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') && 'true' || steps.filter.outputs.crates }}
+      pyo3: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') && 'true' || steps.filter.outputs.pyo3 }}
+      python: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group') && 'true' || steps.filter.outputs.python }}
     steps:
       - name: Check out repository
-        if: ${{ github.event_name != 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'merge_group' }}
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Detect changed files
-        if: ${{ github.event_name != 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'merge_group' }}
         id: filter
         uses: dorny/paths-filter@v3
         with:
@@ -87,13 +62,27 @@ jobs:
               - 'partition_tree/src/**'
               - 'partition_tree/tests/**'
               - 'partition_tree/pyproject.toml'
+              - 'partition_tree/uv.lock'
+              - 'partition_tree/README.md'
+              - 'partition_tree/LICENSE'
+              - 'scripts/smoke_python_extras.py'
               - 'tests/**'
 
-      - name: Show selected suites
-        run: |
-          echo "crates=${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.crates }}"
-          echo "pyo3=${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.pyo3 }}"
-          echo "python=${{ github.event_name == 'workflow_dispatch' && 'true' || steps.filter.outputs.python }}"
+  lint-workflows:
+    name: Lint GitHub Actions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      # actionlint 1.7.11 predates GitHub's concurrency queue option.
+      - run: |
+          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.11 -color \
+            -ignore 'unexpected key "queue" for "concurrency" section'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install packaging semver
+          python -m unittest discover -s scripts/tests
 
   test-crates:
     name: Crate Tests
@@ -123,8 +112,8 @@ jobs:
 
       - name: Run crate tests
         run: |
-          cargo test --release -p estimators
-          cargo test --release -p partition_tree
+          cargo test --locked --release -p estimators
+          cargo test --locked --release -p partition_tree
 
   test-pyo3:
     name: PyO3 Tests (Python ${{ matrix.python-version }})
@@ -166,16 +155,13 @@ jobs:
 
       - name: Build pyo3_partition_tree wheel from source
         working-directory: pyo3_partition_tree
-        run: maturin build --release --out dist
+        run: maturin build --locked --release --out dist
 
       - name: Install pyo3_partition_tree wheel
         run: pip install pyo3_partition_tree/dist/*.whl
 
-      - name: Install partition_tree from source
-        run: pip install -e partition_tree/
-
       - name: Install test dependencies
-        run: pip install pytest scikit-learn
+        run: pip install pytest scikit-learn polars pandas ml_dtypes
 
       - name: Run pyo3 tests
         run: pytest pyo3_partition_tree/tests/ -v
@@ -220,13 +206,49 @@ jobs:
 
       - name: Build pyo3_partition_tree wheel from source
         working-directory: pyo3_partition_tree
-        run: maturin build --release --out dist
+        run: maturin build --locked --release --out dist
 
       - name: Install pyo3_partition_tree wheel
         run: pip install pyo3_partition_tree/dist/*.whl
 
-      - name: Install partition_tree from source
-        run: pip install -e partition_tree/
+      - name: Install uv
+        if: matrix.python-version == '3.12'
+        uses: astral-sh/setup-uv@v7
+
+      - name: Verify Python lockfile
+        if: matrix.python-version == '3.12'
+        working-directory: partition_tree
+        run: uv lock --check
+
+      - name: Install Python build frontend
+        run: python -m pip install build
+
+      - name: Build Python sdist and wheel
+        working-directory: partition_tree
+        run: python -m build --outdir dist
+
+      - name: Smoke test isolated installs
+        if: matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          wheels=(partition_tree/dist/*.whl)
+          for extra in base sklearn skpro skcausal all; do
+            python -m venv "$RUNNER_TEMP/partition-tree-$extra"
+            venv_python="$RUNNER_TEMP/partition-tree-$extra/bin/python"
+            requirement="${wheels[0]}"
+            if [[ "$extra" != base ]]; then
+              requirement="${requirement}[$extra]"
+            fi
+            "$venv_python" -m pip install pyo3_partition_tree/dist/*.whl "$requirement"
+            "$venv_python" -m pip check
+            "$venv_python" scripts/smoke_python_extras.py "$extra"
+          done
+
+      - name: Install candidate Python wheel with all adapters
+        shell: bash
+        run: |
+          wheels=(partition_tree/dist/*.whl)
+          python -m pip install "${wheels[0]}[all]"
 
       - name: Install test dependencies
         run: pip install pytest scikit-learn
@@ -236,3 +258,35 @@ jobs:
 
       - name: Run root tests
         run: pytest tests/ -v
+
+  required:
+    name: Integration CI required
+    if: always()
+    needs: [changes, lint-workflows, test-crates, test-pyo3, test-python]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify selected checks passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.lint-workflows.result }}
+          CRATES: ${{ needs.test-crates.result }}
+          PYO3: ${{ needs.test-pyo3.result }}
+          PYTHON: ${{ needs.test-python.result }}
+          RUN_CRATES: ${{ needs.changes.outputs.crates }}
+          RUN_PYO3: ${{ needs.changes.outputs.pyo3 }}
+          RUN_PYTHON: ${{ needs.changes.outputs.python }}
+        shell: bash
+        run: |
+          printf 'Changes: %s\nWorkflow lint: %s\nCrates: %s (%s)\nPyO3: %s (%s)\nPython: %s (%s)\n' \
+            "$CHANGES" "$LINT" "$CRATES" "$RUN_CRATES" "$PYO3" "$RUN_PYO3" "$PYTHON" "$RUN_PYTHON"
+          [[ "$CHANGES" == success && "$LINT" == success ]] || exit 1
+          check_suite() {
+            if [[ "$1" == true ]]; then
+              [[ "$2" == success ]]
+            else
+              [[ "$1" == false && "$2" == skipped ]]
+            fi
+          }
+          check_suite "$RUN_CRATES" "$CRATES" || exit 1
+          check_suite "$RUN_PYO3" "$PYO3" || exit 1
+          check_suite "$RUN_PYTHON" "$PYTHON" || exit 1

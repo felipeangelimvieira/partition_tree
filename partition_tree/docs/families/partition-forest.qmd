@@ -1,0 +1,34 @@
+---
+title: "Partition Forest"
+---
+
+A Partition Forest fits ordinary [Partition Trees](partition-tree.qmd) on
+root-level row samples and averages their conditional laws with equal weights.
+Each tree uses conditional log loss for split selection by default.
+Class probabilities and means average across members. Compute a quantile from
+the mixture CDF after combining the member distributions.
+
+Use the forest when a single fitted partition varies too much across samples.
+Multiple members cost more to fit and predict with. The skcausal adapter
+evaluates the fitted conditional law at a scalar treatment or a joint treatment
+tuple.
+
+### Tuning
+
+- `n_estimators` sets the number of trees. Depth, leaf, and X/Y split limits
+  govern each member separately.
+- `row_subsampling_per_tree` sets the root sample size.
+  `row_subsampling_per_tree_with_replacement` controls whether rows can repeat.
+  `col_subsample_per_node` gives each node a subset of the features. Sampling can
+  diversify members.
+- `random_state` sets the sampling seed. Member training and split search
+  share the Rayon pool configured by `n_jobs`.
+
+### Python adapters
+
+- [`sklearn.PartitionForestClassifier`](../api.qmd#sklearn-partitionforestclassifier) · [Classification](../tutorials/classification.qmd)
+- [`sklearn.PartitionForestRegressor`](../api.qmd#sklearn-partitionforestregressor) · [Regression](../tutorials/regression.qmd)
+- [`skpro.PartitionForestRegressor`](../api.qmd#skpro-partitionforestregressor) · [Probabilistic regression](../tutorials/probabilistic_regression.qmd)
+- [`skcausal.PartitionForestDensity`](../api.qmd#skcausal-partitionforestdensity) · [Treatment](../tutorials/treatment.qmd)
+
+[Estimator Guide](../estimators.qmd).

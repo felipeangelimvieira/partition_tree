@@ -5,70 +5,58 @@
 //! and 10 classes (digits 0–9). Both estimators are trained and evaluated
 //! on the same data. Accuracy must match known reference values.
 
+use arrow_array::{ArrayRef, Float64Array, Int64Array};
+use estimators::PTFrame;
 use estimators::api::Estimator;
 use partition_tree::estimators::{PartitionForest, PartitionTree};
-use polars::prelude::*;
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Data loading
 // ---------------------------------------------------------------------------
 
 /// Load X and y DataFrames from the CSV files in tests/data/.
-fn load_digits() -> (DataFrame, DataFrame) {
+fn load_digits() -> (PTFrame, PTFrame) {
     let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data");
 
-    // ── X ──────────────────────────────────────────────────────────────
-    let x_path = base.join("X.csv");
-    let x_full = CsvReadOptions::default()
-        .with_has_header(true)
-        .try_into_reader_with_file_path(Some(x_path))
-        .expect("failed to create X reader")
-        .finish()
-        .expect("failed to read X.csv");
-
-    // Drop the unnamed row-index column (first column, header is empty string)
-    let first_col = x_full.get_column_names()[0].to_string();
-    let x = x_full
-        .drop(&first_col)
-        .expect("failed to drop index column");
-
-    // ── y ──────────────────────────────────────────────────────────────
-    let y_path = base.join("y.csv");
-    let y_full = CsvReadOptions::default()
-        .with_has_header(true)
-        .try_into_reader_with_file_path(Some(y_path))
-        .expect("failed to create y reader")
-        .finish()
-        .expect("failed to read y.csv");
-
-    // Drop the unnamed row-index column
-    let first_col = y_full.get_column_names()[0].to_string();
-    let y = y_full
-        .drop(&first_col)
-        .expect("failed to drop index column");
-
-    (x, y)
+    let read = |file: &str| {
+        let mut reader = csv::Reader::from_path(base.join(file)).unwrap();
+        let names = reader
+            .headers()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut columns = vec![Vec::<f64>::new(); names.len()];
+        for row in reader.records() {
+            for (column, field) in columns.iter_mut().zip(row.unwrap().iter().skip(1)) {
+                column.push(field.parse().unwrap());
+            }
+        }
+        PTFrame::from_columns(names.into_iter().zip(columns.into_iter().map(|c| {
+            if file == "y.csv" {
+                Arc::new(Int64Array::from_iter_values(
+                    c.into_iter().map(|n| n as i64),
+                )) as ArrayRef
+            } else {
+                Arc::new(Float64Array::from(c)) as ArrayRef
+            }
+        })))
+        .unwrap()
+    };
+    (read("X.csv"), read("y.csv"))
 }
 
-/// Compute classification accuracy by rounding f64 predictions to the
-/// nearest integer and comparing with the true integer labels.
-fn accuracy(pred_col: &Column, true_col: &Column) -> f64 {
-    let preds = pred_col.f64().expect("expected Float64 predictions");
-    let trues = true_col.cast(&DataType::Int64).expect("cast y to i64");
-    let trues = trues.i64().expect("expected Int64 true labels");
-
-    let n = preds.len();
-    let correct = (0..n)
-        .filter(|&i| {
-            if let (Some(p), Some(t)) = (preds.get(i), trues.get(i)) {
-                p.round() as i64 == t
-            } else {
-                false
-            }
-        })
-        .count();
-
-    correct as f64 / n as f64
+fn accuracy(pred: &ArrayRef, labels: &ArrayRef) -> f64 {
+    let pred = pred.as_any().downcast_ref::<Float64Array>().unwrap();
+    let labels = labels.as_any().downcast_ref::<Int64Array>().unwrap();
+    pred.values()
+        .iter()
+        .zip(labels.values())
+        .filter(|(p, y)| p.round() as i64 == **y)
+        .count() as f64
+        / pred.len() as f64
 }
 
 // ---------------------------------------------------------------------------
@@ -78,7 +66,7 @@ fn accuracy(pred_col: &Column, true_col: &Column) -> f64 {
 #[test]
 fn partition_tree_accuracy_above_threshold() {
     let (x, y) = load_digits();
-    let target_name = y.get_column_names()[0].to_string();
+    let target_name = y.column_names().next().unwrap().to_string();
 
     let mut model = PartitionTree::new(
         /* max_leaves */ 100000,
@@ -90,9 +78,9 @@ fn partition_tree_accuracy_above_threshold() {
         /* min_volume_fraction */ 0.0,
         /* max_depth */ 100000,
         /* min_samples_split */ 2.0,
-        /* max_samples */ None,
-        /* replace */ false,
-        /* max_features */ None,
+        /* row_subsampling_per_tree */ None,
+        /* row_subsampling_per_tree_with_replacement */ false,
+        /* col_subsample_per_node */ None,
         /* loss */ None,
         /* seed */ Some(42),
         /* dtype_overrides */ std::collections::HashMap::new(),
@@ -104,9 +92,13 @@ fn partition_tree_accuracy_above_threshold() {
     assert_eq!(preds.height(), x.height(), "row count mismatch");
 
     let pred_col = preds
-        .column(&target_name)
+        .batch()
+        .column_by_name(&target_name)
         .expect("missing target column in predictions");
-    let true_col = y.column(&target_name).expect("missing target column in y");
+    let true_col = y
+        .batch()
+        .column_by_name(&target_name)
+        .expect("missing target column in y");
 
     let acc = accuracy(pred_col, true_col);
     eprintln!("PartitionTree accuracy: {acc:.4}");
@@ -125,7 +117,7 @@ fn partition_tree_accuracy_above_threshold() {
 #[test]
 fn partition_forest_accuracy_above_threshold() {
     let (x, y) = load_digits();
-    let target_name = y.get_column_names()[0].to_string();
+    let target_name = y.column_names().next().unwrap().to_string();
 
     let mut model = PartitionForest::new(
         /* n_estimators */ 20,
@@ -138,9 +130,9 @@ fn partition_forest_accuracy_above_threshold() {
         /* min_volume_fraction */ 0.0,
         /* max_depth */ 100000,
         /* min_samples_split */ 2.0,
-        /* max_samples */ None,
-        /* replace */ true,
-        /* max_features */ None,
+        /* row_subsampling_per_tree */ None,
+        /* row_subsampling_per_tree_with_replacement */ true,
+        /* col_subsample_per_node */ None,
         /* loss */ None,
         /* seed */ Some(42),
         /* dtype_overrides */ std::collections::HashMap::new(),
@@ -152,14 +144,24 @@ fn partition_forest_accuracy_above_threshold() {
     assert_eq!(preds.height(), x.height(), "row count mismatch");
 
     let pred_col = preds
-        .column(&target_name)
+        .batch()
+        .column_by_name(&target_name)
         .expect("missing target column in predictions");
-    let true_col = y.column(&target_name).expect("missing target column in y");
+    let true_col = y
+        .batch()
+        .column_by_name(&target_name)
+        .expect("missing target column in y");
 
     let acc = accuracy(pred_col, true_col);
     eprintln!("PartitionForest accuracy: {acc:.4}");
 
-    let min_accuracy = 0.9794;
+    // 0.9794 characterised the mass-weighted forest mixture. Commit 5998742
+    // made `PiecewiseConstantDistribution::ensemble` weight each tree equally
+    // (1/k) after normalising it by its own total mass, which is the intended
+    // semantics and flips one borderline digit of 1797 (0.9794 -> 0.9789).
+    // Verified by running this test at 5998742^, where it still reads 0.9794.
+    // Relaxed with headroom rather than re-pinned to the observed value.
+    let min_accuracy = 0.9780;
     assert!(
         acc >= min_accuracy,
         "PartitionForest accuracy {acc:.4} should be >= {min_accuracy:.4}"

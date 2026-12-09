@@ -1,6 +1,6 @@
 //! Integer dtype plugin.
 //!
-//! Handles `Int32` and `Int64` Polars columns as discrete integer values.
+//! Handles integer columns as discrete integer values.
 //!
 //! - **Feature columns**: creates an `IntegerInterval` spanning
 //!   `[i64::MIN, i64::MAX]` (effectively unbounded).
@@ -106,14 +106,21 @@ impl DTypePlugin for IntegerPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset_view::{DatasetView, PolarsDatasetView};
+    use crate::conf::target_name;
+    use crate::dataset_view::{DatasetView, NativeDataset};
     use crate::rules::IntegerInterval;
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Int64Array};
+    use estimators::PTFrame;
+    use std::sync::Arc;
 
     #[test]
     fn integer_plugin_creates_unbounded_feature_rule() {
-        let df = DataFrame::new(vec![Column::new("x1".into(), &[1_i64, 2, 3])]).unwrap();
-        let view = PolarsDatasetView::new(&df);
+        let df = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Int64Array::from(vec![1_i64, 2, 3])) as ArrayRef,
+        )])
+        .unwrap();
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let col = view.column("x1").unwrap();
 
         let plugin = IntegerPlugin::new();
@@ -129,9 +136,13 @@ mod tests {
 
     #[test]
     fn integer_plugin_creates_bounded_target_rule() {
-        let df = DataFrame::new(vec![Column::new("target__y1".into(), &[10_i64, 20, 30])]).unwrap();
-        let view = PolarsDatasetView::new(&df);
-        let col = view.column("target__y1").unwrap();
+        let df = PTFrame::from_columns([(
+            target_name("y1"),
+            Arc::new(Int64Array::from(vec![10_i64, 20, 30])) as ArrayRef,
+        )])
+        .unwrap();
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
+        let col = view.column(target_name("y1").as_str()).unwrap();
 
         let plugin = IntegerPlugin::new();
         let rule = plugin.default_rule(col, 0.1);

@@ -5,10 +5,13 @@
 //! - **Feature columns**: creates an unbounded interval $(-\infty, +\infty)$.
 //! - **Target columns**: scans for `[min, max]` and applies the boundary
 //!   expansion factor to produce a finite interval.
+use std::sync::Arc;
+
 use crate::conf::TARGET_PREFIX;
 use crate::rules::ContinuousInterval;
 
 use super::DTypePlugin;
+use crate::column_split::continuous::ContinuousTargetCandidateGenerator;
 use crate::column_split::{ColumnSplitSearcher, ContinuousColumnSplitSearcher};
 use crate::dataset_view::{ColumnView, LogicalDTypeKind};
 use crate::rule::DynRule;
@@ -30,7 +33,16 @@ impl ContinuousPlugin {
     /// Create a new `ContinuousPlugin`.
     pub fn new() -> Self {
         Self {
-            searcher: ContinuousColumnSplitSearcher,
+            searcher: ContinuousColumnSplitSearcher::new(),
+        }
+    }
+
+    #[allow(dead_code)] // Reserved for flow-specific target candidate policies.
+    pub(crate) fn with_target_candidate_generator(
+        generator: Arc<dyn ContinuousTargetCandidateGenerator>,
+    ) -> Self {
+        Self {
+            searcher: ContinuousColumnSplitSearcher::with_target_candidate_generator(generator),
         }
     }
 }
@@ -113,14 +125,20 @@ impl DTypePlugin for ContinuousPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset_view::{DatasetView, PolarsDatasetView};
+    use crate::conf::target_name;
+    use crate::dataset_view::{DatasetView, NativeDataset};
     use crate::rules::ContinuousInterval;
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
 
     #[test]
     fn continuous_plugin_creates_unbounded_feature_rule() {
-        let df = DataFrame::new(vec![Column::new("x1".into(), &[1.0_f64, 2.0, 3.0])]).unwrap();
-        let view = PolarsDatasetView::new(&df);
+        let df = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![1.0_f64, 2.0, 3.0])) as ArrayRef,
+        )])
+        .unwrap();
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let col = view.column("x1").unwrap();
 
         let plugin = ContinuousPlugin::new();
@@ -136,13 +154,13 @@ mod tests {
 
     #[test]
     fn continuous_plugin_creates_bounded_target_rule() {
-        let df = DataFrame::new(vec![Column::new(
-            "target__y1".into(),
-            &[10.0_f64, 20.0, 30.0],
+        let df = PTFrame::from_columns([(
+            target_name("y1"),
+            Arc::new(Float64Array::from(vec![10.0_f64, 20.0, 30.0])) as ArrayRef,
         )])
         .unwrap();
-        let view = PolarsDatasetView::new(&df);
-        let col = view.column("target__y1").unwrap();
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
+        let col = view.column(target_name("y1").as_str()).unwrap();
 
         let plugin = ContinuousPlugin::new();
         let rule = plugin.default_rule(col, 0.1);

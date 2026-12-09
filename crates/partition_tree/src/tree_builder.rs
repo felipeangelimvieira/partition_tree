@@ -19,6 +19,7 @@
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
+use estimators::api::FitError;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -27,9 +28,11 @@ use crate::dataset_view::DatasetView;
 use crate::dtype_plugin::DTypeRegistry;
 use crate::loss::LossFunc;
 use crate::node::Node;
-use crate::split_result::{CandidateSplit, SplitKind, SplitPoint, SplitRestrictions};
-use crate::split_searcher::SplitSearcher;
+use crate::split_result::{CandidateSplit, SplitRestrictions};
+use crate::split_searcher::{SplitKinds, SplitSearcher, XSplitStrategy, sampled_feature_count};
 use crate::tree::{FittedNode, SplitRecord, Tree};
+use crate::x_split::histogram::HistogramXSplitStrategy;
+use crate::x_split::{XHistogramConfig, XSplitBackend};
 
 /// Configuration for tree building.
 ///
@@ -38,43 +41,76 @@ use crate::tree::{FittedNode, SplitRecord, Tree};
 /// | Field                         | Default        |
 /// |-------------------------------|----------------|
 /// | `max_leaves`                  | `usize::MAX`   |
+/// | `max_x_splits`                | `None`         |
+/// | `max_y_splits`                | `None`         |
 /// | `boundaries_expansion_factor` | `0.1`          |
 /// | `restrictions`                | see [`SplitRestrictions::default`] |
 pub struct TreeBuilderConfig {
     /// Maximum number of leaf nodes.
     pub max_leaves: usize,
+    /// Maximum committed feature-side splits in the whole tree.
+    /// `None` leaves feature-side growth uncapped.
+    pub max_x_splits: Option<usize>,
+    /// Maximum committed target-side splits in the whole tree.
+    /// `None` leaves target-side growth uncapped.
+    pub max_y_splits: Option<usize>,
     /// Expansion factor for target column boundaries.
     pub boundaries_expansion_factor: f64,
     /// Split restrictions (min samples, max depth, etc.).
     pub restrictions: SplitRestrictions,
     /// Fraction of rows to bootstrap-sample for the root node.
     /// `None` means use all rows (default).
-    pub max_samples: Option<f64>,
+    pub row_subsampling_per_tree: Option<f64>,
     /// Whether bootstrap sampling is done with replacement (`true`, default)
     /// or without replacement (`false`).
-    pub replace: bool,
+    pub row_subsampling_per_tree_with_replacement: bool,
+    /// Fraction of features available throughout one tree.
+    pub col_subsample_per_tree: Option<f64>,
     /// Fraction of *feature* columns to consider at each split. `None` means
     /// use all features (default). Target columns are always included.
-    pub max_features: Option<f64>,
+    pub col_subsample_per_node: Option<f64>,
     /// Maximum number of candidate split points evaluated per column during a
     /// split search. `None` means evaluate every valid candidate.
     pub max_candidate_split_points: Option<usize>,
     /// RNG seed for reproducible bootstrap / feature subsampling.
     /// `None` uses OS entropy.
     pub seed: Option<u64>,
+    /// How X splits (splits on feature columns) search for their threshold.
+    /// `Histogram` (default) scans bin boundaries for numeric features.
+    /// `Exact` scans every distinct value.
+    pub x_split_backend: XSplitBackend,
+    /// Histogram X split configuration. Used only when `x_split_backend` is
+    /// [`XSplitBackend::Histogram`].
+    pub x_histogram: XHistogramConfig,
+}
+
+pub(crate) fn validate_sampling_fraction(name: &str, value: Option<f64>) -> Result<(), FitError> {
+    if let Some(value) = value {
+        if !value.is_finite() || value <= 0.0 || value > 1.0 {
+            return Err(FitError::InvalidInput(format!(
+                "{name} must be a finite number in (0, 1]; got {value}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 impl Default for TreeBuilderConfig {
     fn default() -> Self {
         Self {
             max_leaves: usize::MAX,
+            max_x_splits: None,
+            max_y_splits: None,
             boundaries_expansion_factor: 0.1,
             restrictions: SplitRestrictions::default(),
-            max_samples: None,
-            replace: true,
-            max_features: None,
+            row_subsampling_per_tree: None,
+            row_subsampling_per_tree_with_replacement: true,
+            col_subsample_per_tree: None,
+            col_subsample_per_node: None,
             max_candidate_split_points: None,
             seed: None,
+            x_split_backend: XSplitBackend::default(),
+            x_histogram: XHistogramConfig::default(),
         }
     }
 }
@@ -114,8 +150,33 @@ impl TreeBuilder {
     ///
     /// Returns a `Tree` containing the fitted nodes and leaf indices.
     pub fn build(&self, dataset: &dyn DatasetView) -> Tree {
-        let split_searcher = SplitSearcher::new(Arc::clone(&self.registry));
-        let dataset_size = dataset.n_rows() as f64;
+        self.build_impl(dataset, None)
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn build_with_x_strategy(
+        &self,
+        dataset: &dyn DatasetView,
+        strategy: &dyn XSplitStrategy,
+    ) -> Tree {
+        self.build_impl(dataset, Some(strategy))
+    }
+
+    fn build_impl(&self, dataset: &dyn DatasetView, strategy: Option<&dyn XSplitStrategy>) -> Tree {
+        // Bins are fitted on the whole dataset, not on the bootstrap sample:
+        // bin edges discretize the feature axis and are meant to be shared by
+        // every tree grown from this dataset.
+        let fitted_histogram = match (strategy, self.config.x_split_backend) {
+            (None, XSplitBackend::Histogram) => Some(
+                HistogramXSplitStrategy::fit(dataset, self.config.x_histogram.max_bins)
+                    .expect("valid histogram X split configuration"),
+            ),
+            _ => None,
+        };
+        let strategy = strategy.or(fitted_histogram.as_ref().map(|s| s as &dyn XSplitStrategy));
+
+        let mut split_searcher = SplitSearcher::new(Arc::clone(&self.registry));
+        let dataset_size = dataset.weights_xy().iter().sum::<f64>();
 
         // Create RNG from seed (or OS entropy)
         let mut rng = match self.config.seed {
@@ -127,24 +188,25 @@ impl TreeBuilder {
         let root_cell = self.create_root_cell(dataset);
 
         // 2. Create root node (with optional bootstrap sampling)
-        let root_node = if let Some(max_samples) = self.config.max_samples {
-            Node::root_bootstrap(
+        let root_node = match self.config.row_subsampling_per_tree {
+            Some(row_subsampling_per_tree) => Node::root_bootstrap(
                 dataset,
                 root_cell,
-                max_samples,
-                self.config.replace,
+                row_subsampling_per_tree,
+                self.config.row_subsampling_per_tree_with_replacement,
                 &mut rng,
-            )
-        } else {
-            Node::root(dataset, root_cell)
+            ),
+            None => Node::root(dataset, root_cell),
         };
 
-        // Resolve max_features fraction to an absolute column count
-        let n_features = dataset.columns().iter().filter(|c| !c.is_target()).count();
-        let max_features_count = self
-            .config
-            .max_features
-            .map(|frac| (frac * n_features as f64).ceil().max(1.0) as usize);
+        // Resolve col_subsample_per_node fraction to an absolute column count
+        let n_features = split_searcher.sample_tree_features(
+            dataset,
+            self.config.col_subsample_per_tree,
+            &mut rng,
+        );
+        let node_feature_count =
+            sampled_feature_count(self.config.col_subsample_per_node, n_features);
 
         // Arena of nodes (index-based)
         let mut nodes: Vec<FittedNode> = Vec::new();
@@ -167,25 +229,37 @@ impl TreeBuilder {
         };
         nodes.push(root_fitted);
         build_nodes.push(Some(root_node));
+        let mut node_strategies: Vec<Option<Arc<dyn XSplitStrategy>>> = vec![None];
 
         // 3. Priority queue
         let mut heap: BinaryHeap<CandidateSplit> = BinaryHeap::new();
+        let mut x_splits = 0_usize;
+        let mut y_splits = 0_usize;
+        let mut split_kinds = SplitKinds::from_limits(
+            self.config.max_x_splits,
+            x_splits,
+            self.config.max_y_splits,
+            y_splits,
+        );
 
         // Try to find a split for root
-        if self
-            .config
-            .restrictions
-            .can_split(nodes[0].w_xy, nodes[0].depth)
+        if split_kinds.any()
+            && self
+                .config
+                .restrictions
+                .can_split(nodes[0].w_xy, nodes[0].depth)
         {
-            if let Some(split) = split_searcher.find_best_split(
+            if let Some(split) = split_searcher.find_best_split_with_x_strategy_and_kinds(
                 build_nodes[0].as_ref().unwrap(),
                 dataset,
                 self.loss.as_ref(),
                 &self.config.restrictions,
-                max_features_count,
+                node_feature_count,
                 self.config.max_candidate_split_points,
                 &mut rng,
                 dataset_size,
+                node_strategies[0].as_deref().or(strategy),
+                split_kinds,
             ) {
                 heap.push(CandidateSplit {
                     node_index: 0,
@@ -214,6 +288,13 @@ impl TreeBuilder {
             };
 
             let split = &candidate.split;
+            let parent_strategy = node_strategies[parent_idx].take();
+            let child_strategy = parent_strategy
+                .as_deref()
+                .or(strategy)
+                .and_then(|strategy| strategy.for_children(split.split_kind));
+            node_strategies.push(child_strategy.clone());
+            node_strategies.push(child_strategy);
 
             // Create child cells via the dtype-erased SplitOp
             let (left_cell, right_cell) = parent_build_node.cell.apply_split(
@@ -224,7 +305,7 @@ impl TreeBuilder {
 
             // Propagate sorted indices
             let (left_build, right_build) =
-                parent_build_node.propagate_children(split, dataset, left_cell, right_cell);
+                parent_build_node.into_children(split, dataset, left_cell, right_cell);
 
             // Allocate child indices
             let left_idx = nodes.len();
@@ -278,12 +359,60 @@ impl TreeBuilder {
                 right_child_index: right_idx,
             });
 
+            match split.split_kind {
+                crate::split_result::SplitKind::XSplit => x_splits += 1,
+                crate::split_result::SplitKind::YSplit => y_splits += 1,
+            }
+
             // n_leaves: we removed 1 leaf (parent) and added 2 (children)
             n_leaves += 1;
 
             // Store build nodes
             build_nodes.push(Some(left_build));
             build_nodes.push(Some(right_build));
+
+            let remaining_kinds = SplitKinds::from_limits(
+                self.config.max_x_splits,
+                x_splits,
+                self.config.max_y_splits,
+                y_splits,
+            );
+            if remaining_kinds != split_kinds {
+                split_kinds = remaining_kinds;
+                heap.clear();
+                if !split_kinds.any() {
+                    break;
+                }
+                for leaf_idx in 0..build_nodes.len() {
+                    let Some(leaf_node) = build_nodes[leaf_idx].as_ref() else {
+                        continue;
+                    };
+                    if self
+                        .config
+                        .restrictions
+                        .can_split(nodes[leaf_idx].w_xy, nodes[leaf_idx].depth)
+                        && let Some(leaf_split) = split_searcher
+                            .find_best_split_with_x_strategy_and_kinds(
+                                leaf_node,
+                                dataset,
+                                self.loss.as_ref(),
+                                &self.config.restrictions,
+                                node_feature_count,
+                                self.config.max_candidate_split_points,
+                                &mut rng,
+                                dataset_size,
+                                node_strategies[leaf_idx].as_deref().or(strategy),
+                                split_kinds,
+                            )
+                    {
+                        heap.push(CandidateSplit {
+                            node_index: leaf_idx,
+                            split: leaf_split,
+                        });
+                    }
+                }
+                continue;
+            }
 
             // Search for best splits on children and push to heap
             for child_idx in [left_idx, right_idx] {
@@ -293,16 +422,20 @@ impl TreeBuilder {
                     .restrictions
                     .can_split(nodes[child_idx].w_xy, nodes[child_idx].depth)
                 {
-                    if let Some(child_split) = split_searcher.find_best_split(
-                        child_node,
-                        dataset,
-                        self.loss.as_ref(),
-                        &self.config.restrictions,
-                        max_features_count,
-                        self.config.max_candidate_split_points,
-                        &mut rng,
-                        dataset_size,
-                    ) {
+                    if let Some(child_split) = split_searcher
+                        .find_best_split_with_x_strategy_and_kinds(
+                            child_node,
+                            dataset,
+                            self.loss.as_ref(),
+                            &self.config.restrictions,
+                            node_feature_count,
+                            self.config.max_candidate_split_points,
+                            &mut rng,
+                            dataset_size,
+                            node_strategies[child_idx].as_deref().or(strategy),
+                            split_kinds,
+                        )
+                    {
                         heap.push(CandidateSplit {
                             node_index: child_idx,
                             split: child_split,
@@ -347,20 +480,31 @@ impl TreeBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset_view::PolarsDatasetView;
+    use crate::conf::target_name;
+    use crate::dataset_view::NativeDataset;
     use crate::loss::ConditionalLogLoss;
-    use polars::prelude::*;
+    use crate::split_result::SplitKind;
+    use crate::x_split::{XHistogramConfig, XSplitBackend};
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
 
-    fn make_dataset() -> PolarsDatasetView {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
-            Column::new(
-                "target__y1".into(),
-                &[10.0_f64, 10.0, 10.0, 10.0, 50.0, 50.0, 50.0, 50.0],
+    fn make_dataset() -> NativeDataset {
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![
+                    1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0,
+                ])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![
+                    10.0_f64, 10.0, 10.0, 10.0, 50.0, 50.0, 50.0, 50.0,
+                ])) as ArrayRef,
             ),
         ])
         .unwrap();
-        PolarsDatasetView::new(&df)
+        NativeDataset::presorted(&df, &Default::default()).unwrap()
     }
 
     #[test]
@@ -392,6 +536,62 @@ mod tests {
             "tree should have at least 3 nodes (root + 2 children)"
         );
         assert!(!tree.split_history.is_empty(), "should have split history");
+    }
+
+    #[test]
+    fn build_and_none_strategy_impl_are_bit_identical() {
+        let dataset = make_dataset();
+        let config = TreeBuilderConfig {
+            max_leaves: 10,
+            boundaries_expansion_factor: 0.1,
+            restrictions: SplitRestrictions::default(),
+            seed: Some(42),
+            ..Default::default()
+        };
+        let builder = TreeBuilder::new(
+            config,
+            Box::new(ConditionalLogLoss),
+            Arc::new(DTypeRegistry::default()),
+        );
+
+        let public_tree = builder.build(&dataset);
+        let impl_tree = builder.build_impl(&dataset, None);
+
+        assert_eq!(
+            public_tree.split_history.len(),
+            impl_tree.split_history.len()
+        );
+        for (public, direct) in public_tree
+            .split_history
+            .iter()
+            .zip(&impl_tree.split_history)
+        {
+            assert_eq!(public.parent_index, direct.parent_index);
+            assert_eq!(public.col_name, direct.col_name);
+            assert_eq!(public.split_kind, direct.split_kind);
+            assert_eq!(public.gain.to_bits(), direct.gain.to_bits());
+            assert_eq!(public.left_child_index, direct.left_child_index);
+            assert_eq!(public.right_child_index, direct.right_child_index);
+        }
+
+        assert_eq!(public_tree.nodes.len(), impl_tree.nodes.len());
+        for (public, direct) in public_tree.nodes.iter().zip(&impl_tree.nodes) {
+            assert_eq!(public.w_xy.to_bits(), direct.w_xy.to_bits());
+            assert_eq!(public.w_x.to_bits(), direct.w_x.to_bits());
+            assert_eq!(public.w_y.to_bits(), direct.w_y.to_bits());
+            assert_eq!(public.depth, direct.depth);
+            assert_eq!(public.parent, direct.parent);
+            assert_eq!(public.left_child, direct.left_child);
+            assert_eq!(public.right_child, direct.right_child);
+            assert_eq!(public.is_leaf, direct.is_leaf);
+            assert_eq!(public.split_col, direct.split_col);
+            assert_eq!(public.split_kind, direct.split_kind);
+            assert_eq!(
+                public.cell.target_volume().to_bits(),
+                direct.cell.target_volume().to_bits()
+            );
+        }
+        assert_eq!(public_tree.leaves, impl_tree.leaves);
     }
 
     #[test]
@@ -437,12 +637,18 @@ mod tests {
 
     #[test]
     fn single_value_column_produces_no_split() {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[1.0_f64, 1.0, 1.0, 1.0]),
-            Column::new("target__y1".into(), &[10.0_f64, 10.0, 10.0, 10.0]),
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![1.0_f64, 1.0, 1.0, 1.0])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![10.0_f64, 10.0, 10.0, 10.0])) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
 
         let config = TreeBuilderConfig::default();
         let loss = Box::new(ConditionalLogLoss);
@@ -518,17 +724,19 @@ mod tests {
     }
 
     #[test]
-    fn build_with_max_samples_produces_valid_tree() {
+    fn build_with_row_subsampling_per_tree_produces_valid_tree() {
         let dataset = make_dataset();
         let config = TreeBuilderConfig {
             max_leaves: 10,
             boundaries_expansion_factor: 0.1,
             restrictions: SplitRestrictions::default(),
-            max_samples: Some(0.5),
-            replace: true,
-            max_features: None,
+            row_subsampling_per_tree: Some(0.5),
+            row_subsampling_per_tree_with_replacement: true,
+            col_subsample_per_tree: None,
+            col_subsample_per_node: None,
             max_candidate_split_points: None,
             seed: Some(42),
+            ..Default::default()
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
@@ -538,7 +746,7 @@ mod tests {
 
         assert!(
             tree.n_leaves() >= 1,
-            "tree with max_samples should have at least 1 leaf"
+            "tree with row_subsampling_per_tree should have at least 1 leaf"
         );
         // The tree must have valid structure
         for node in &tree.nodes {
@@ -550,17 +758,18 @@ mod tests {
     }
 
     #[test]
-    fn build_with_max_features_produces_valid_tree() {
+    fn build_with_col_subsample_per_node_produces_valid_tree() {
         let dataset = make_dataset();
         let config = TreeBuilderConfig {
             max_leaves: 10,
             boundaries_expansion_factor: 0.1,
             restrictions: SplitRestrictions::default(),
-            max_samples: None,
-            replace: true,
-            max_features: Some(0.5),
+            row_subsampling_per_tree: None,
+            row_subsampling_per_tree_with_replacement: true,
+            col_subsample_per_node: Some(0.5),
             max_candidate_split_points: None,
             seed: Some(42),
+            ..Default::default()
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
@@ -570,7 +779,7 @@ mod tests {
 
         assert!(
             tree.n_leaves() >= 1,
-            "tree with max_features should have at least 1 leaf"
+            "tree with col_subsample_per_node should have at least 1 leaf"
         );
         assert!(!tree.split_history.is_empty(), "should still find splits");
     }
@@ -584,11 +793,12 @@ mod tests {
                 max_leaves: 10,
                 boundaries_expansion_factor: 0.1,
                 restrictions: SplitRestrictions::default(),
-                max_samples: Some(0.7),
-                replace: true,
-                max_features: Some(0.5),
+                row_subsampling_per_tree: Some(0.7),
+                row_subsampling_per_tree_with_replacement: true,
+                col_subsample_per_node: Some(0.5),
                 max_candidate_split_points: None,
                 seed: Some(seed),
+                ..Default::default()
             };
             let loss = Box::new(ConditionalLogLoss);
             let registry = Arc::new(DTypeRegistry::default());
@@ -623,11 +833,12 @@ mod tests {
                 max_leaves: 10,
                 boundaries_expansion_factor: 0.1,
                 restrictions: SplitRestrictions::default(),
-                max_samples: Some(0.5),
-                replace: true,
-                max_features: Some(0.5),
+                row_subsampling_per_tree: Some(0.5),
+                row_subsampling_per_tree_with_replacement: true,
+                col_subsample_per_node: Some(0.5),
                 max_candidate_split_points: None,
                 seed: Some(seed),
+                ..Default::default()
             };
             let loss = Box::new(ConditionalLogLoss);
             let registry = Arc::new(DTypeRegistry::default());
@@ -655,7 +866,7 @@ mod tests {
 
         assert!(
             found_different,
-            "different seeds with max_samples + max_features should produce \
+            "different seeds with row_subsampling_per_tree + col_subsample_per_node should produce \
              different trees for at least one seed pair"
         );
     }
@@ -674,6 +885,303 @@ mod tests {
         let tree = builder.build(&dataset);
 
         assert_eq!(tree.n_leaves(), 1, "no candidates means no split");
-        assert!(tree.split_history.is_empty(), "split history should stay empty");
+        assert!(
+            tree.split_history.is_empty(),
+            "split history should stay empty"
+        );
+    }
+
+    // -- affine invariance of tree structure -------------------------------
+
+    /// Deterministic LCG so the regression data does not depend on `rand`.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next_f64(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 11) as f64) / ((1u64 << 53) as f64)
+        }
+    }
+
+    /// `y = 2*x0 + heteroscedastic noise` — strong, clean X-dependence.
+    fn make_scale_data() -> (Vec<f64>, Vec<f64>) {
+        let n = 600;
+        let mut rng = Lcg(0x1234_5678);
+        let mut x0 = Vec::with_capacity(n);
+        let mut y = Vec::with_capacity(n);
+        for _ in 0..n {
+            let u = rng.next_f64();
+            let u2 = rng.next_f64();
+            let xv = 10.0 * u;
+            let noise = (u2 - 0.5) * (0.5 + 0.3 * xv);
+            x0.push(xv);
+            y.push(2.0 * xv + noise);
+        }
+        (x0, y)
+    }
+
+    fn fit_scale(x0: &[f64], target: &[f64]) -> Tree {
+        let df = PTFrame::from_columns([
+            (
+                "x0".to_owned(),
+                Arc::new(Float64Array::from(x0.to_vec())) as ArrayRef,
+            ),
+            (
+                target_name("t"),
+                Arc::new(Float64Array::from(target.to_vec())) as ArrayRef,
+            ),
+        ])
+        .unwrap();
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
+
+        let config = TreeBuilderConfig {
+            max_leaves: 12,
+            boundaries_expansion_factor: 0.0,
+            restrictions: SplitRestrictions {
+                max_depth: 6,
+                ..Default::default()
+            },
+            seed: Some(0),
+            ..Default::default()
+        };
+        let loss = Box::new(ConditionalLogLoss);
+        let registry = Arc::new(DTypeRegistry::default());
+        TreeBuilder::new(config, loss, registry).build(&dataset)
+    }
+
+    fn kind_sequence(tree: &Tree) -> Vec<SplitKind> {
+        tree.split_history.iter().map(|r| r.split_kind).collect()
+    }
+
+    fn count_xsplits(tree: &Tree) -> usize {
+        tree.split_history
+            .iter()
+            .filter(|r| r.split_kind == SplitKind::XSplit)
+            .count()
+    }
+
+    fn count_ysplits(tree: &Tree) -> usize {
+        tree.split_history
+            .iter()
+            .filter(|r| r.split_kind == SplitKind::YSplit)
+            .count()
+    }
+
+    fn fit_scale_with_split_budgets(
+        x0: &[f64],
+        target: &[f64],
+        max_x_splits: Option<usize>,
+        max_y_splits: Option<usize>,
+    ) -> Tree {
+        let df = PTFrame::from_columns([
+            (
+                "x0".to_owned(),
+                Arc::new(Float64Array::from(x0.to_vec())) as ArrayRef,
+            ),
+            (
+                target_name("t"),
+                Arc::new(Float64Array::from(target.to_vec())) as ArrayRef,
+            ),
+        ])
+        .unwrap();
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
+        let config = TreeBuilderConfig {
+            max_leaves: 12,
+            max_x_splits,
+            max_y_splits,
+            boundaries_expansion_factor: 0.0,
+            restrictions: SplitRestrictions {
+                max_depth: 6,
+                ..Default::default()
+            },
+            seed: Some(0),
+            ..Default::default()
+        };
+        TreeBuilder::new(
+            config,
+            Box::new(ConditionalLogLoss),
+            Arc::new(DTypeRegistry::default()),
+        )
+        .build(&dataset)
+    }
+
+    #[test]
+    fn split_budgets_leave_the_other_tree_builder_side_enabled() {
+        let (x0, y) = make_scale_data();
+        let y_only = fit_scale_with_split_budgets(&x0, &y, Some(0), None);
+        let x_only = fit_scale_with_split_budgets(&x0, &y, None, Some(0));
+        let neither = fit_scale_with_split_budgets(&x0, &y, Some(0), Some(0));
+
+        assert_eq!(count_xsplits(&y_only), 0);
+        assert!(count_ysplits(&y_only) > 0);
+        assert_eq!(count_ysplits(&x_only), 0);
+        assert!(count_xsplits(&x_only) > 0);
+        assert!(neither.split_history.is_empty());
+    }
+
+    #[test]
+    fn tree_builder_split_budgets_are_global_per_kind() {
+        let (x0, y) = make_scale_data();
+        let x_capped = fit_scale_with_split_budgets(&x0, &y, Some(1), None);
+        let y_capped = fit_scale_with_split_budgets(&x0, &y, None, Some(1));
+
+        assert_eq!(count_xsplits(&x_capped), 1);
+        assert!(count_ysplits(&x_capped) > 0);
+        assert_eq!(count_ysplits(&y_capped), 1);
+        assert!(count_xsplits(&y_capped) > 0);
+    }
+
+    /// The `ConditionalLogLoss` split gain is invariant under an affine rescale
+    /// of a continuous target, so the fitted tree structure MUST be identical
+    /// when the target is multiplied by a constant. This failed before the
+    /// `target_volume()` `.max(1.0)` clamp bug was fixed: narrowing the target
+    /// domain below unit width suppressed X-splits entirely.
+    #[test]
+    fn tree_structure_is_affine_invariant_in_target_scale() {
+        let (x0, y) = make_scale_data();
+
+        // Reference fit at unit scale.
+        let reference = fit_scale(&x0, &y);
+        let ref_seq = kind_sequence(&reference);
+        let ref_xsplits = count_xsplits(&reference);
+        let ref_gains: Vec<f64> = reference.split_history.iter().map(|r| r.gain).collect();
+
+        for &c in &[0.01_f64, 1.0, 100.0, 1000.0] {
+            let scaled: Vec<f64> = y.iter().map(|v| v * c).collect();
+            let tree = fit_scale(&x0, &scaled);
+
+            assert_eq!(
+                count_xsplits(&tree),
+                ref_xsplits,
+                "X-split count changed under scale c={c}: got {}, expected {}",
+                count_xsplits(&tree),
+                ref_xsplits
+            );
+            assert_eq!(
+                kind_sequence(&tree),
+                ref_seq,
+                "split-kind sequence changed under scale c={c}"
+            );
+            for (i, r) in tree.split_history.iter().enumerate() {
+                assert!(
+                    (r.gain - ref_gains[i]).abs() <= 1e-9 * ref_gains[i].abs().max(1e-6),
+                    "gain at split {i} changed under scale c={c}: {} vs {}",
+                    r.gain,
+                    ref_gains[i]
+                );
+            }
+        }
+    }
+
+    /// Concrete reproduction: on the `y = 2*x0 + noise` data, fitting on the
+    /// width-1 affine target must still select X-splits (it selected zero
+    /// before the fix).
+    #[test]
+    fn narrow_target_domain_still_selects_x_splits() {
+        let (x0, y) = make_scale_data();
+        let ymin = y.iter().cloned().fold(f64::INFINITY, f64::min);
+        let ymax = y.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let u_aff: Vec<f64> = y.iter().map(|v| (v - ymin) / (ymax - ymin)).collect();
+
+        let tree_narrow = fit_scale(&x0, &u_aff);
+        let wide: Vec<f64> = u_aff.iter().map(|v| v * 1000.0).collect();
+        let tree_wide = fit_scale(&x0, &wide);
+
+        assert!(
+            count_xsplits(&tree_narrow) > 0,
+            "width-1 affine target must produce X-splits, found none"
+        );
+        assert_eq!(
+            count_xsplits(&tree_narrow),
+            count_xsplits(&tree_wide),
+            "width-1 and width-1000 fits must have the same X-split count"
+        );
+    }
+    // ── Histogram X split backend ──────────────────────────────────────
+
+    fn make_step_dataset(n: usize, step_at: f64) -> PTFrame {
+        let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
+        let target: Vec<f64> = x
+            .iter()
+            .map(|&v| if v < step_at { 10.0 } else { 50.0 })
+            .collect();
+        PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(x.to_vec())) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(target.to_vec())) as ArrayRef,
+            ),
+        ])
+        .unwrap()
+    }
+
+    fn fit_with_backend(dataset: &NativeDataset, backend: XSplitBackend, max_bins: usize) -> Tree {
+        let config = TreeBuilderConfig {
+            max_leaves: 8,
+            seed: Some(7),
+            x_split_backend: backend,
+            x_histogram: XHistogramConfig { max_bins },
+            ..Default::default()
+        };
+        TreeBuilder::new(
+            config,
+            Box::new(ConditionalLogLoss),
+            Arc::new(DTypeRegistry::default()),
+        )
+        .build(dataset)
+    }
+
+    #[test]
+    fn histogram_backend_matches_exact_when_bins_cover_every_distinct_value() {
+        let df = make_step_dataset(32, 10.0);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
+
+        let exact = fit_with_backend(&dataset, XSplitBackend::Exact, 256);
+        let histogram = fit_with_backend(&dataset, XSplitBackend::Histogram, 256);
+
+        assert_eq!(exact.n_leaves(), histogram.n_leaves());
+        assert_eq!(exact.split_history.len(), histogram.split_history.len());
+        for (a, b) in exact.split_history.iter().zip(&histogram.split_history) {
+            assert_eq!(a.parent_index, b.parent_index);
+            assert_eq!(a.col_name, b.col_name);
+            assert_eq!(a.split_kind, b.split_kind);
+            assert!(
+                (a.gain - b.gain).abs() <= 1e-9 * a.gain.abs().max(1.0),
+                "gain mismatch on {}: exact {} vs histogram {}",
+                a.col_name,
+                a.gain,
+                b.gain
+            );
+        }
+    }
+
+    #[test]
+    fn coarse_max_bins_costs_gain_on_the_first_x_split() {
+        let df = make_step_dataset(64, 10.0);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
+
+        let exact = fit_with_backend(&dataset, XSplitBackend::Exact, 256);
+        let coarse = fit_with_backend(&dataset, XSplitBackend::Histogram, 2);
+
+        let first_x_gain = |tree: &Tree| {
+            tree.split_history
+                .iter()
+                .find(|s| s.col_name == "x1")
+                .map(|s| s.gain)
+                .expect("the step data must produce an x1 split")
+        };
+
+        assert!(
+            first_x_gain(&coarse) < first_x_gain(&exact),
+            "two bins cannot reach the exact threshold, so the gain must be strictly worse: \
+             coarse {} vs exact {}",
+            first_x_gain(&coarse),
+            first_x_gain(&exact)
+        );
     }
 }

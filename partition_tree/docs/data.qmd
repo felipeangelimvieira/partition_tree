@@ -1,0 +1,94 @@
+---
+title: "Use your own data"
+subtitle: "Keep the fitted schema, measurement units, and evaluation split explicit."
+---
+
+Start with a dense feature table `X` and a separate outcome `y` (or treatment table for `skcausal`). Each row must describe the same observation in both tables, in the same order. A pandas index helps you check alignment; it does not replace row alignment during fitting. Remove outcome columns from `X` and split before learning preprocessing or tuning parameters.
+
+## Keep a stable schema
+
+Use a pandas DataFrame with unique, meaningful column names. Keep the same feature names and meanings at prediction time; use the training column order when constructing arrays, because arrays carry no names. Numeric measurements must keep their units. Sparse matrices are not supported by the sklearn feature preprocessing.
+
+The following small, simulated table illustrates the schema. Replace it with your own observations while keeping the same row alignment and column meanings.
+
+```{python}
+import pandas as pd
+
+observations = pd.DataFrame({
+    "age": [24, 38, 52, 45],
+    "region": ["north", "south", "north", "south"],
+    "annual_spend": [1200.0, 3400.0, 2100.0, 4800.0],
+    "outcome": [0, 1, 0, 1],
+})
+feature_columns = ["age", "region", "annual_spend"]
+X = observations.loc[:, feature_columns].copy()
+X["region"] = X["region"].astype("category")
+y = observations["outcome"]
+assert X.index.equals(y.index)
+X.dtypes
+```
+
+`region` is categorical; `age` and `annual_spend` remain numeric. The four rows demonstrate preparation, not a useful training or evaluation sample.
+
+For sklearn classification, pass a one-dimensional vector of class labels. For numeric regression, a Series is convenient; for skpro, a named outcome DataFrame makes the distribution's output columns explicit. Use a treatment DataFrame for `skcausal`, including multiple columns for a joint treatment.
+
+## Reuse a native frame
+
+`partition_tree.PTFrame` holds immutable, named Arrow columns in Rust. Construct one from pandas, NumPy, Polars, an Arrow table or record batch, or a mapping of names to columns. Construction snapshots external buffers. Passing the frame to another native call shares the snapshot. Arrow inputs preserve validity and physical widths, including the distinction between a valid NaN and a null. Pandas inputs follow pandas missing-value conventions. Nonstandard NumPy floating-point formats retain their source bytes and dtype in Arrow. Estimators can use them when every observed value converts exactly to binary64. A value that would lose precision produces an error identifying its field and row.
+
+```python
+from partition_tree import PTFrame
+from pyo3_partition_tree import PyPartitionTree
+
+features = PTFrame.from_data({"dose": [0.0, 0.5, None, 1.5]})
+targets = PTFrame.from_data({"score": [0.0, 1.0, 2.0, 3.0]})
+features = features.with_field(
+    "dose", logical_dtype="quantized_continuous", resolution=0.5
+)
+model = PyPartitionTree()
+model.fit(features, targets)
+means = model.predict(features).to_arrow().column("score")
+```
+
+Use `select` to project named columns, `rename` to change a name, and `take` to gather rows. Field metadata survives these operations. `with_field` returns a new frame and shares the value buffers. Supported logical dtypes are `continuous`, `integer`, `categorical` and `quantized_continuous`. Reference measures include `lebesgue`, `counting`, and `lebesgue_plus_zero_atom` with a positive finite `atom_weight`. Estimators check that they implement the declared measure before fitting.
+
+For uncertain observations, use `PTFrame.from_observations(name, kind, rows)`. A `range` records lower and upper bounds and whether each is closed. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. This release supports lossless storage and interchange of uncertain observations. Training and prediction require point-valued inputs.
+
+## Distinguish categories from measurements
+
+In the sklearn/skpro feature preprocessing, strings and pandas categorical columns are categorical. An integer code such as `region=1` is numeric unless you explicitly make it categorical. Boolean feature columns are numeric 0/1 unless explicitly categorical. Do not independently turn categories into integer codes in training and prediction: the same code can otherwise mean different labels.
+
+The native fitted category mapping treats an unseen feature label as missing. That is a routing behavior, not evidence that the model learned the new category. Track new levels in production and investigate changes in their frequency. Keep categorical target labels consistent with the training classes; inspect `classes_` to interpret classifier probability columns.
+
+## Handle missingness deliberately
+
+Missing feature values use fitted split rules' missing-value routing. An unseen category can therefore share the route used for a missing value. Missing values are not a request to average over an omitted feature; use [marginal prediction](marginal.qmd) for that question.
+
+Check missingness before and after splitting, keep outcomes and treatments observed for fitting and scoring, and choose any imputation policy using training data only. Do not replace an unknown measurement with zero unless zero is its actual meaning. An adapter accepting missing features does not make every missing-data mechanism harmless.
+
+## Set outcome resolution from the measurement process
+
+A continuously measured target and a value recorded on a grid define different laws. For a two-minute recording interval, specify the grid explicitly:
+
+```{python}
+from partition_tree import Domain, skpro
+
+X_train = pd.DataFrame({"route_km": [2.0, 4.0, 6.0, 8.0, 10.0, 12.0]})
+y_train = pd.DataFrame({"minutes": [12.0, 16.0, 18.0, 22.0, 26.0, 28.0]})
+model = skpro.FlowPartitionTreeRegressor(
+    dtype_overrides={"minutes": Domain.quantized_continuous(2.0)},
+    random_state=42,
+)
+model.fit(X_train, y_train)
+model.predict_proba(X_train.iloc[[0]]).pmf(12.0)
+```
+
+The result is a one-row, one-column table: the mass assigned to the 12-minute recording for the first route. This small training-row query demonstrates the contract; use held-out data to assess forecast quality.
+
+Flow defaults to continuous targets (`dtype_overrides=None`). The ordinary tree and forest regressors default to `"auto"`; automatic resolution inference uses the observed numeric values and repeated occupancy. Explicit overrides are useful when the recording process is known. For a continuous law, query probabilities through CDF differences, not the height of the PDF. Flow's quantized law exposes `pmf` for the mass at a recorded value. See [probabilistic regression](tutorials/probabilistic_regression.qmd).
+
+## Check support and generalization
+
+Record training ranges and category levels, then compare held-out and incoming rows against them. A finite prediction outside an observed feature range is not evidence of reliable extrapolation. Continuous target laws have fitted support: events outside it can receive zero density, and their negative log score can be infinite. Flow's base-CDF choice and boundary expansion affect its target support; ordinary tree/forest target boundary expansion is controlled by `boundaries_expansion_factor`.
+
+Evaluate the quantity you will use: class probabilities with log loss, point predictions with MAE, distributions with interval coverage and CRPS, and treatment weights with overlap, balance, and weight-concentration diagnostics. Report nonfinite predictions and excluded rows alongside scores. Choose a representative validation split before tuning and reserve a final test set. Follow the task tutorials and [Estimator Guide](estimators.qmd) for concrete examples.
