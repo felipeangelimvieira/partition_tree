@@ -1,21 +1,22 @@
 use std::sync::Arc;
 
+use arrow_array::{ArrayRef, Float64Array, Int64Array, record_batch};
+use estimators::PTFrame;
 use estimators::api::Estimator;
 use partition_tree::conf::target_name;
+use partition_tree::dataset_view::NativeDataset;
 use partition_tree::{
     BalancingPartitionTree, BalancingTreeBuilder, BalancingTreeBuilderConfig, ContinuousInterval,
-    DTypeRegistry, PolarsDatasetView, SplitKind, SplitRestrictions,
+    DTypeRegistry, SplitKind, SplitRestrictions,
 };
-use polars::{df, prelude::DataFrame};
 
-fn build_xy(
-    x: Vec<i64>,
-    y: Vec<i64>,
-    config: BalancingTreeBuilderConfig,
-) -> partition_tree::Tree {
-    let xy = DataFrame::new(vec![
-        polars::prelude::Column::new("x".into(), x),
-        polars::prelude::Column::new(target_name("y").into(), y),
+fn build_xy(x: Vec<i64>, y: Vec<i64>, config: BalancingTreeBuilderConfig) -> partition_tree::Tree {
+    let xy = PTFrame::from_columns(vec![
+        ("x", Arc::new(Int64Array::from(x)) as ArrayRef),
+        (
+            target_name("y").as_str(),
+            Arc::new(Int64Array::from(y)) as ArrayRef,
+        ),
     ])
     .unwrap();
     BalancingTreeBuilder {
@@ -23,7 +24,7 @@ fn build_xy(
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
     }
-    .build(&PolarsDatasetView::new(&xy))
+    .build(&NativeDataset::presorted(&xy, &Default::default()).unwrap())
     .unwrap()
     .tree
 }
@@ -33,9 +34,12 @@ fn build_float_xy(
     y: Vec<f64>,
     config: BalancingTreeBuilderConfig,
 ) -> partition_tree::Tree {
-    let xy = DataFrame::new(vec![
-        polars::prelude::Column::new("x".into(), x),
-        polars::prelude::Column::new(target_name("y").into(), y),
+    let xy = PTFrame::from_columns(vec![
+        ("x", Arc::new(Float64Array::from(x)) as ArrayRef),
+        (
+            target_name("y").as_str(),
+            Arc::new(Float64Array::from(y)) as ArrayRef,
+        ),
     ])
     .unwrap();
     BalancingTreeBuilder {
@@ -43,30 +47,31 @@ fn build_float_xy(
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
     }
-    .build(&PolarsDatasetView::new(&xy))
+    .build(&NativeDataset::presorted(&xy, &Default::default()).unwrap())
     .unwrap()
     .tree
 }
 
 fn build_categorical_xy(config: BalancingTreeBuilderConfig) -> partition_tree::Tree {
-    use polars::prelude::{DataType, FrozenCategories, NamedFrom, Series};
-
-    let x_domain = FrozenCategories::new(["a", "b", "c", "d"]).unwrap();
-    let y_domain = FrozenCategories::new(["u", "v", "w", "z"]).unwrap();
-    let x = Series::new("x".into(), ["a", "a", "b", "b", "c", "c", "d", "d"])
-        .cast(&DataType::from_frozen_categories(x_domain))
-        .unwrap();
-    let y = Series::new(target_name("y").into(), ["u", "v", "v", "w", "w", "z", "z", "u"])
-        .cast(&DataType::from_frozen_categories(y_domain))
-        .unwrap();
-    let frame = DataFrame::new(vec![x.into(), y.into()]).unwrap();
+    let frame = PTFrame::from_batch(
+        record_batch!(
+            ("x", Utf8, ["a", "a", "b", "b", "c", "c", "d", "d"]),
+            (
+                target_name("y"),
+                Utf8,
+                ["u", "v", "v", "w", "w", "z", "z", "u"]
+            )
+        )
+        .unwrap(),
+    )
+    .unwrap();
 
     BalancingTreeBuilder {
         config,
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
     }
-    .build(&PolarsDatasetView::new(&frame))
+    .build(&NativeDataset::presorted(&frame, &Default::default()).unwrap())
     .unwrap()
     .tree
 }
@@ -89,10 +94,13 @@ fn build_xyz(
     y: Vec<i64>,
     config: BalancingTreeBuilderConfig,
 ) -> partition_tree::Tree {
-    let xyz = DataFrame::new(vec![
-        polars::prelude::Column::new("x".into(), x),
-        polars::prelude::Column::new("z".into(), z),
-        polars::prelude::Column::new(target_name("y").into(), y),
+    let xyz = PTFrame::from_columns(vec![
+        ("x", Arc::new(Int64Array::from(x)) as ArrayRef),
+        ("z", Arc::new(Int64Array::from(z)) as ArrayRef),
+        (
+            target_name("y").as_str(),
+            Arc::new(Int64Array::from(y)) as ArrayRef,
+        ),
     ])
     .unwrap();
     BalancingTreeBuilder {
@@ -100,7 +108,7 @@ fn build_xyz(
         loss: Box::new(partition_tree::BalancedLogLoss),
         registry: Arc::new(DTypeRegistry::default()),
     }
-    .build(&PolarsDatasetView::new(&xyz))
+    .build(&NativeDataset::presorted(&xyz, &Default::default()).unwrap())
     .unwrap()
     .tree
 }
@@ -400,17 +408,18 @@ fn exploration_crosses_the_zero_gain_root_barrier() {
 
 #[test]
 fn tiny_weights_can_grow_with_zero_marginal_floors() {
-    let xy = df!(
-        "x" => [0_i64, 1, 2, 3],
-        target_name("y") => [0_i64, 0, 1, 1],
+    let xy = PTFrame::from_batch(
+        record_batch!(
+            ("x", Int64, [0_i64, 1, 2, 3]),
+            (target_name("y"), Int64, [0_i64, 0, 1, 1])
+        )
+        .unwrap(),
     )
     .unwrap();
-    let dataset = PolarsDatasetView::with_weights(
-        &xy,
-        Some(vec![0.1; 4]),
-        Some(vec![0.1; 4]),
-        Some(vec![0.1; 4]),
-    );
+    let dataset = NativeDataset::presorted(&xy, &Default::default())
+        .unwrap()
+        .with_measure_weights([Some(vec![0.1; 4]), Some(vec![0.1; 4]), Some(vec![0.1; 4])])
+        .unwrap();
     let builder = BalancingTreeBuilder {
         config: BalancingTreeBuilderConfig {
             max_leaves: Some(2),
@@ -430,17 +439,18 @@ fn tiny_weights_can_grow_with_zero_marginal_floors() {
 #[test]
 fn min_samples_xy_rejects_splits_by_weighted_mass() {
     // The joint mass of the whole root is 0.4, below the required 0.5 per child.
-    let xy = df!(
-        "x" => [0_i64, 1, 2, 3],
-        target_name("y") => [0_i64, 0, 1, 1],
+    let xy = PTFrame::from_batch(
+        record_batch!(
+            ("x", Int64, [0_i64, 1, 2, 3]),
+            (target_name("y"), Int64, [0_i64, 0, 1, 1])
+        )
+        .unwrap(),
     )
     .unwrap();
-    let dataset = PolarsDatasetView::with_weights(
-        &xy,
-        Some(vec![0.1; 4]),
-        Some(vec![0.1; 4]),
-        Some(vec![0.1; 4]),
-    );
+    let dataset = NativeDataset::presorted(&xy, &Default::default())
+        .unwrap()
+        .with_measure_weights([Some(vec![0.1; 4]), Some(vec![0.1; 4]), Some(vec![0.1; 4])])
+        .unwrap();
     let builder = BalancingTreeBuilder {
         config: BalancingTreeBuilderConfig {
             max_leaves: Some(2),
@@ -707,12 +717,15 @@ fn feature_subsampling_is_seed_deterministic_under_the_unified_scheduler() {
 /// reference measure, so the score remains finite.
 #[test]
 fn root_is_always_unbounded_and_leaves_volume_infinite() {
-    let xy = df!(
-        "x" => [0_i64, 1, 2, 3],
-        target_name("y") => [0.0_f64, 1.0, 2.0, 3.0],
+    let xy = PTFrame::from_batch(
+        record_batch!(
+            ("x", Int64, [0_i64, 1, 2, 3]),
+            (target_name("y"), Float64, [0.0_f64, 1.0, 2.0, 3.0])
+        )
+        .unwrap(),
     )
     .unwrap();
-    let dataset = PolarsDatasetView::new(&xy);
+    let dataset = NativeDataset::presorted(&xy, &Default::default()).unwrap();
     let builder = BalancingTreeBuilder {
         config: BalancingTreeBuilderConfig {
             max_leaves: Some(2),
@@ -793,12 +806,15 @@ fn bootstrap_normalization_keeps_zero_gain_root_out_of_exploitation() {
         -0.14946900226060583,
         -1.956903674830876,
     ];
-    let frame = DataFrame::new(vec![
-        polars::prelude::Column::new("x".into(), x),
-        polars::prelude::Column::new(target_name("y").into(), y),
+    let frame = PTFrame::from_columns(vec![
+        ("x", Arc::new(Float64Array::from(x)) as ArrayRef),
+        (
+            target_name("y").as_str(),
+            Arc::new(Float64Array::from(y)) as ArrayRef,
+        ),
     ])
     .unwrap();
-    let dataset = PolarsDatasetView::new(&frame);
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
 
     for row_subsampling_per_tree in [None, Some(1.0), Some(0.73)] {
         let builder = BalancingTreeBuilder {
@@ -833,8 +849,14 @@ fn deferred_exploration_still_bootstraps_a_zero_gain_root() {
     // X candidate, which would make both children y-homogeneous and remove
     // the need for any Y split. Shifting the transition keeps the median
     // X-split's post-split leaf mixed, so a Y split is still reachable.
-    let x = df!("x" => [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]).unwrap();
-    let y = df!("t" => [0.0_f64, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]).unwrap();
+    let x = PTFrame::from_batch(
+        record_batch!(("x", Float64, [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])).unwrap(),
+    )
+    .unwrap();
+    let y = PTFrame::from_batch(
+        record_batch!(("t", Float64, [0.0_f64, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0])).unwrap(),
+    )
+    .unwrap();
 
     let mut estimator = BalancingPartitionTree::with_defaults();
     estimator.seed = Some(0);
@@ -871,8 +893,15 @@ fn zero_gain_candidates_never_reach_the_gain_queue_decision() {
     // non-positive entries can never be observed. Candidates with
     // `0 < gain < min_gain` are a different case and must still be produced --
     // the `tree/continuous_min_gain` golden fixture covers those.
-    let x = df!("x" => [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]).unwrap();
-    let y = df!("t" => [0.0_f64; 8]).unwrap();
+    let x = PTFrame::from_batch(
+        record_batch!(("x", Float64, [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])).unwrap(),
+    )
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "t",
+        Arc::new(Float64Array::from(vec![0.0_f64; 8])) as ArrayRef,
+    )])
+    .unwrap();
 
     let mut estimator = BalancingPartitionTree::with_defaults();
     estimator.seed = Some(0);

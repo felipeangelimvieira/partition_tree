@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use crate::dataset_view::{ColumnView, DatasetView};
 use crate::rules::QuantizedContinuousInterval;
@@ -32,7 +31,6 @@ pub(crate) enum BinnedColumnKind {
     Continuous,
     Integer,
     Quantized { resolution: f64 },
-    Categorical,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,13 +61,6 @@ impl BinningColumn {
             kind: BinnedColumnKind::Quantized { resolution },
         }
     }
-
-    pub(crate) fn categorical(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            kind: BinnedColumnKind::Categorical,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,9 +78,6 @@ pub(crate) enum BinBoundary {
         idx_hi: i64,
         resolution: f64,
     },
-    Categorical {
-        code: usize,
-    },
 }
 
 #[derive(Clone, Debug)]
@@ -98,7 +86,6 @@ pub(crate) struct BinnedColumn {
     pub(crate) kind: BinnedColumnKind,
     bins: Vec<u16>,
     pub(crate) boundaries: Vec<BinBoundary>,
-    pub(crate) cat_labels: Option<Arc<Vec<String>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -139,7 +126,6 @@ impl BinnedColumn {
             kind: self.kind,
             bins,
             boundaries: self.boundaries.clone(),
-            cat_labels: self.cat_labels.clone(),
         })
     }
 }
@@ -286,9 +272,6 @@ fn bin_column(
                 resolution,
             },
         ),
-        BinnedColumnKind::Categorical => {
-            bin_categorical_column(meta.name.clone(), meta.kind, col, sorted_rows, n_rows)
-        }
     }
 }
 
@@ -334,7 +317,6 @@ where
         kind,
         bins,
         boundaries,
-        cat_labels: None,
     })
 }
 
@@ -448,53 +430,14 @@ fn push_ordered_bin<T, MakeBoundary>(
     }
 }
 
-fn bin_categorical_column(
-    name: String,
-    kind: BinnedColumnKind,
-    col: &dyn ColumnView,
-    sorted_rows: &[u32],
-    n_rows: usize,
-) -> Result<BinnedColumn, String> {
-    let mut bins = vec![MISSING_BIN; n_rows];
-    let mut boundaries = Vec::new();
-    let mut by_code: HashMap<usize, u16> = HashMap::new();
-
-    for &row in sorted_rows {
-        let Some(code) = col.get_cat(row as usize) else {
-            continue;
-        };
-        let bin = match by_code.get(&code) {
-            Some(&bin) => bin,
-            None => {
-                if boundaries.len() >= u16::MAX as usize {
-                    return Err(format!(
-                        "categorical column '{name}' has more observed categorical bins than the u16::MAX storage limit"
-                    ));
-                }
-                let bin = boundaries.len() as u16;
-                boundaries.push(BinBoundary::Categorical { code });
-                by_code.insert(code, bin);
-                bin
-            }
-        };
-        bins[row as usize] = bin;
-    }
-
-    Ok(BinnedColumn {
-        name,
-        kind,
-        bins,
-        boundaries,
-        cat_labels: col.cat_labels().map(|labels| Arc::new(labels.to_vec())),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset_view::{LogicalDType, PolarsDatasetView};
-    use polars::prelude::*;
+    use crate::dataset_view::{LogicalDType, NativeDataset};
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     #[test]
     fn max_bins_validation_has_closed_storage_bounds() {
@@ -506,12 +449,18 @@ mod tests {
 
     #[test]
     fn named_column_lookup_returns_stable_index() {
-        let df = df![
-            "first" => &[1.0, 2.0],
-            "second" => &[3.0, 4.0],
-        ]
+        let df = PTFrame::from_columns([
+            (
+                "first".to_owned(),
+                Arc::new(Float64Array::from(vec![1.0, 2.0])) as ArrayRef,
+            ),
+            (
+                "second".to_owned(),
+                Arc::new(Float64Array::from(vec![3.0, 4.0])) as ArrayRef,
+            ),
+        ])
         .unwrap();
-        let view = PolarsDatasetView::new(&df);
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let bins = BinnedColumns::fit(
             &view,
             &[
@@ -532,8 +481,18 @@ mod tests {
 
     #[test]
     fn ordered_bins_preserve_runs_and_missing_storage() {
-        let df = df!["x" => &[Some(1.0), Some(1.0), Some(2.0), Some(3.0), None]].unwrap();
-        let view = PolarsDatasetView::new(&df);
+        let df = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![
+                Some(1.0),
+                Some(1.0),
+                Some(2.0),
+                Some(3.0),
+                None,
+            ])) as ArrayRef,
+        )])
+        .unwrap();
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let columns = [BinningColumn::continuous("x")];
         let bins = BinnedColumns::fit(&view, &columns, 8, None).unwrap();
         let x = bins.column("x").unwrap();
@@ -547,7 +506,15 @@ mod tests {
     #[test]
     fn approximate_bins_never_split_equal_runs() {
         let values = vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0];
-        let view = PolarsDatasetView::new(&df!["x" => values].unwrap());
+        let view = NativeDataset::presorted(
+            &PTFrame::from_columns([(
+                "x".to_owned(),
+                Arc::new(Float64Array::from(values)) as ArrayRef,
+            )])
+            .unwrap(),
+            &Default::default(),
+        )
+        .unwrap();
         let bins = BinnedColumns::fit(&view, &[BinningColumn::continuous("x")], 2, None).unwrap();
         let x = bins.column("x").unwrap();
 
@@ -559,7 +526,15 @@ mod tests {
 
     #[test]
     fn fit_rows_excludes_validation_only_extreme() {
-        let view = PolarsDatasetView::new(&df!["x" => &[0.0, 1.0, 2.0, 1_000.0]].unwrap());
+        let view = NativeDataset::presorted(
+            &PTFrame::from_columns([(
+                "x".to_owned(),
+                Arc::new(Float64Array::from(vec![0.0, 1.0, 2.0, 1_000.0])) as ArrayRef,
+            )])
+            .unwrap(),
+            &Default::default(),
+        )
+        .unwrap();
         let bins = BinnedColumns::fit(
             &view,
             &[BinningColumn::continuous("x")],
@@ -575,13 +550,17 @@ mod tests {
 
     #[test]
     fn quantized_boundaries_store_lattice_indices() {
-        let df = df!["x" => &[0.0, 0.5, 1.0, 1.5]].unwrap();
+        let df = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![0.0, 0.5, 1.0, 1.5])) as ArrayRef,
+        )])
+        .unwrap();
         let mut overrides = HashMap::new();
         overrides.insert(
             "x".to_string(),
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
-        let view = PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap();
+        let view = NativeDataset::presorted(&df, &overrides).unwrap();
         let bins =
             BinnedColumns::fit(&view, &[BinningColumn::quantized("x", 0.5)], 8, None).unwrap();
 

@@ -76,7 +76,8 @@ impl PartitionTreeParamsV0 {
             max_depth: u64::try_from(params.max_depth).map_err(SaveError::not_representable)?,
             min_samples_split: params.min_samples_split,
             row_subsampling_per_tree: params.row_subsampling_per_tree,
-            row_subsampling_per_tree_with_replacement: params.row_subsampling_per_tree_with_replacement,
+            row_subsampling_per_tree_with_replacement: params
+                .row_subsampling_per_tree_with_replacement,
             col_subsample_per_node: params.col_subsample_per_node,
             max_candidate_split_points: params
                 .max_candidate_split_points
@@ -137,7 +138,8 @@ impl PartitionTreeParamsV0 {
             max_depth: checked_usize(self.max_depth, "params.max_depth")?,
             min_samples_split: self.min_samples_split,
             row_subsampling_per_tree: self.row_subsampling_per_tree,
-            row_subsampling_per_tree_with_replacement: self.row_subsampling_per_tree_with_replacement,
+            row_subsampling_per_tree_with_replacement: self
+                .row_subsampling_per_tree_with_replacement,
             col_subsample_per_node: self.col_subsample_per_node,
             max_candidate_split_points,
             x_split_backend: self.x_split_backend.into(),
@@ -271,8 +273,9 @@ mod tests {
         panic::{AssertUnwindSafe, catch_unwind},
     };
 
+    use arrow_array::record_batch;
+    use estimators::PTFrame;
     use estimators::api::Estimator;
-    use polars::prelude::*;
 
     use crate::{
         LogicalDType,
@@ -282,8 +285,12 @@ mod tests {
     use super::*;
 
     fn fitted_model() -> PartitionTree {
-        let x = df!("x" => &[0.0_f64, 1.0, 2.0, 3.0]).unwrap();
-        let y = df!("y" => &[0.0_f64, 0.0, 1.0, 1.0]).unwrap();
+        let x =
+            PTFrame::from_batch(record_batch!(("x", Float64, [0.0_f64, 1.0, 2.0, 3.0])).unwrap())
+                .unwrap();
+        let y =
+            PTFrame::from_batch(record_batch!(("y", Float64, [0.0_f64, 0.0, 1.0, 1.0])).unwrap())
+                .unwrap();
         let mut model = PartitionTree::with_defaults();
         model.params_mut().max_leaves = 3;
         model.params_mut().boundaries_expansion_factor = 0.0;

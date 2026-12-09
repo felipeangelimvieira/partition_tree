@@ -6,22 +6,25 @@ mod quantized_targets;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+use arrow_array::cast::AsArray;
+use arrow_array::types::Float64Type;
+use arrow_array::{Array, ArrayRef, Float64Array, StringArray};
+use estimators::PTFrame;
 use estimators::api::{Estimator, FitError, PredictError};
-use partition_tree::conf::target_name;
 use partition_tree::artifact::{LoadError, LoadOptions};
+use partition_tree::conf::target_name;
 use partition_tree::dataset_view::LogicalDType;
 use partition_tree::{
     PartitionForest, PartitionForestFittedState, PartitionTree, PartitionTreeFittedState,
     ResearchDiagnosticsError,
 };
-use polars::prelude::*;
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 /// Simple deterministic dataset: y = 2*x1 (roughly).
-fn make_xy() -> (DataFrame, DataFrame) {
+fn make_xy() -> (PTFrame, PTFrame) {
     let x1: Vec<Option<f64>> = (0..100)
         .map(|i| Some(if i % 4 < 2 { 1.0 } else { 2.0 }))
         .collect();
@@ -32,13 +35,13 @@ fn make_xy() -> (DataFrame, DataFrame) {
         .map(|i| Some(if i % 4 < 2 { 2.0 } else { 4.0 }))
         .collect();
 
-    let x = DataFrame::new(vec![
-        Column::new(PlSmallStr::from_static("x1"), x1),
-        Column::new(PlSmallStr::from_static("x2"), x2),
+    let x = PTFrame::from_columns([
+        ("x1", Arc::new(Float64Array::from(x1)) as ArrayRef),
+        ("x2", Arc::new(Float64Array::from(x2)) as ArrayRef),
     ])
     .unwrap();
 
-    let y_df = DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y)]).unwrap();
+    let y_df = PTFrame::from_columns([("y", Arc::new(Float64Array::from(y)) as ArrayRef)]).unwrap();
 
     (x, y_df)
 }
@@ -404,7 +407,7 @@ fn production_style_forest_state_shares_schema_and_reports_research_unavailable(
 }
 
 /// Build a small forest with sensible test parameters.
-fn fit_forest(n_estimators: usize) -> (PartitionForest, DataFrame) {
+fn fit_forest(n_estimators: usize) -> (PartitionForest, PTFrame) {
     let (x, y) = make_xy();
     let mut model = PartitionForest::new(
         n_estimators,
@@ -439,7 +442,7 @@ fn fit_and_predict_roundtrip() {
 
     assert_eq!(preds.height(), x.height());
     assert!(
-        preds.column("y").is_ok(),
+        preds.batch().column_by_name("y").is_some(),
         "prediction should have column 'y'"
     );
 }
@@ -521,8 +524,9 @@ fn feature_importances_are_nonempty() {
     let y_vals: Vec<Option<f64>> = (0..100)
         .map(|i| Some(if i < 50 { 1.0 } else { 9.0 }))
         .collect();
-    let x = DataFrame::new(vec![Column::new(PlSmallStr::from_static("x1"), x1)]).unwrap();
-    let y = DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y_vals)]).unwrap();
+    let x = PTFrame::from_columns([("x1", Arc::new(Float64Array::from(x1)) as ArrayRef)]).unwrap();
+    let y =
+        PTFrame::from_columns([("y", Arc::new(Float64Array::from(y_vals)) as ArrayRef)]).unwrap();
 
     let mut model = PartitionForest::new(
         5,
@@ -565,11 +569,8 @@ fn not_fitted_returns_error() {
     use estimators::api::PredictError;
 
     let model = PartitionForest::with_defaults();
-    let x = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("x1"),
-        vec![1.0f64],
-    )])
-    .unwrap();
+    let x = PTFrame::from_columns([("x1", Arc::new(Float64Array::from(vec![1.0f64])) as ArrayRef)])
+        .unwrap();
 
     assert!(matches!(model.predict(&x), Err(PredictError::NotFitted)));
     assert!(matches!(
@@ -589,12 +590,20 @@ fn predictions_match_actual_values() {
     let (fitted, _) = fit_forest(10);
     let preds = fitted.predict(&x).unwrap();
 
-    let pred_col = preds.column("y").unwrap().f64().unwrap();
-    let y_col = y.column("y").unwrap().f64().unwrap();
+    let pred_col = preds
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
+    let y_col = y
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
 
     for i in 0..x.height() {
-        let p = pred_col.get(i).unwrap();
-        let a = y_col.get(i).unwrap();
+        let p = pred_col.value(i);
+        let a = y_col.value(i);
         assert!(
             (p - a).abs() <= 2.0,
             "row {i}: predicted {p} vs actual {a} differs by more than 2.0"
@@ -641,12 +650,20 @@ fn fitted_clone_preserves_compact_predictions_and_params() {
     // ── Predictions should be identical ──
     let preds_orig = fitted.predict(&x).unwrap();
     let preds_rest = restored.predict(&x).unwrap();
-    let col_orig = preds_orig.column("y").unwrap().f64().unwrap();
-    let col_rest = preds_rest.column("y").unwrap().f64().unwrap();
+    let col_orig = preds_orig
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
+    let col_rest = preds_rest
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
 
     for i in 0..x.height() {
-        let a = col_orig.get(i).unwrap();
-        let b = col_rest.get(i).unwrap();
+        let a = col_orig.value(i);
+        let b = col_rest.value(i);
         assert!(
             (a - b).abs() < 1e-12,
             "row {i}: original {a} vs cloned {b} differ"
@@ -666,13 +683,25 @@ fn forest_more_trees_reduce_variance() {
     let preds_small = fitted_small.predict(&x).unwrap();
     let preds_large = fitted_large.predict(&x).unwrap();
 
-    let y_col = y.column("y").unwrap().f64().unwrap();
-    let col_small = preds_small.column("y").unwrap().f64().unwrap();
-    let col_large = preds_large.column("y").unwrap().f64().unwrap();
+    let y_col = y
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
+    let col_small = preds_small
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
+    let col_large = preds_large
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
 
     let mse_small: f64 = (0..x.height())
         .map(|i| {
-            let d = col_small.get(i).unwrap() - y_col.get(i).unwrap();
+            let d = col_small.value(i) - y_col.value(i);
             d * d
         })
         .sum::<f64>()
@@ -680,7 +709,7 @@ fn forest_more_trees_reduce_variance() {
 
     let mse_large: f64 = (0..x.height())
         .map(|i| {
-            let d = col_large.get(i).unwrap() - y_col.get(i).unwrap();
+            let d = col_large.value(i) - y_col.value(i);
             d * d
         })
         .sum::<f64>()
@@ -707,7 +736,7 @@ fn fit_forest_subsampled(
     row_subsampling_per_tree: Option<f64>,
     col_subsample_per_node: Option<f64>,
     seed: Option<usize>,
-) -> (PartitionForest, DataFrame) {
+) -> (PartitionForest, PTFrame) {
     let (x, y) = make_xy();
     let mut model = PartitionForest::new(
         n_estimators,
@@ -769,12 +798,20 @@ fn forest_with_subsampling_predictions_reasonable() {
     let (fitted, _) = fit_forest_subsampled(10, Some(0.8), Some(0.5), Some(42));
     let preds = fitted.predict(&x).unwrap();
 
-    let pred_col = preds.column("y").unwrap().f64().unwrap();
-    let y_col = y.column("y").unwrap().f64().unwrap();
+    let pred_col = preds
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
+    let y_col = y
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
 
     let mse: f64 = (0..x.height())
         .map(|i| {
-            let d = pred_col.get(i).unwrap() - y_col.get(i).unwrap();
+            let d = pred_col.value(i) - y_col.value(i);
             d * d
         })
         .sum::<f64>()
@@ -794,12 +831,20 @@ fn forest_subsampling_is_reproducible() {
     let preds_a = fitted_a.predict(&x).unwrap();
     let preds_b = fitted_b.predict(&x).unwrap();
 
-    let col_a = preds_a.column("y").unwrap().f64().unwrap();
-    let col_b = preds_b.column("y").unwrap().f64().unwrap();
+    let col_a = preds_a
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
+    let col_b = preds_b
+        .batch()
+        .column_by_name("y")
+        .unwrap()
+        .as_primitive::<Float64Type>();
 
     for i in 0..x.height() {
-        let a = col_a.get(i).unwrap();
-        let b = col_b.get(i).unwrap();
+        let a = col_a.value(i);
+        let b = col_b.value(i);
         assert!(
             (a - b).abs() < 1e-12,
             "row {i}: same seed should give identical predictions: {a} vs {b}"
@@ -819,7 +864,7 @@ fn forest_subsampling_is_reproducible() {
 /// - x1 in [2.0, 3.0) → class "c" (30 rows)
 ///
 /// `x2` is a weaker correlated feature added to test multi-feature splits.
-fn make_classification_xy() -> (DataFrame, DataFrame) {
+fn make_classification_xy() -> (PTFrame, PTFrame) {
     let n_per_class = 30_usize;
     let classes = ["a", "b", "c"];
 
@@ -842,35 +887,29 @@ fn make_classification_xy() -> (DataFrame, DataFrame) {
         }
     }
 
-    let x = DataFrame::new(vec![
-        Column::new(PlSmallStr::from_static("x1"), x1_vals),
-        Column::new(PlSmallStr::from_static("x2"), x2_vals),
+    let x = PTFrame::from_columns([
+        ("x1", Arc::new(Float64Array::from(x1_vals)) as ArrayRef),
+        ("x2", Arc::new(Float64Array::from(x2_vals)) as ArrayRef),
     ])
     .unwrap();
 
-    let label_series = Series::new(PlSmallStr::from_static("class"), labels.clone());
-    let cats = FrozenCategories::new(["a", "b", "c"]).unwrap();
-    let label_cat = label_series
-        .cast(&DataType::from_frozen_categories(cats))
-        .expect("failed to cast labels to Enum");
-    let y = DataFrame::new(vec![label_cat.into()]).unwrap();
+    let y = PTFrame::from_columns([("class", Arc::new(StringArray::from(labels)) as ArrayRef)])
+        .unwrap();
 
     (x, y)
 }
 
 /// Fraction of rows where the predicted string label matches the true label.
-fn str_accuracy(pred_col: &Column, true_labels: &[&str]) -> f64 {
-    let ca = pred_col.str().expect("expected Utf8/String column");
+fn str_accuracy(pred_col: &ArrayRef, true_labels: &[&str]) -> f64 {
+    let ca = pred_col.as_string::<i32>();
     let correct = (0..true_labels.len())
-        .filter(|&i| ca.get(i).map_or(false, |v| v == true_labels[i]))
+        .filter(|&i| ca.is_valid(i) && ca.value(i) == true_labels[i])
         .count();
     correct as f64 / true_labels.len() as f64
 }
 
 /// Build a small forest on the classification dataset.
-fn fit_classification_forest(
-    n_estimators: usize,
-) -> (PartitionForest, DataFrame, Vec<&'static str>) {
+fn fit_classification_forest(n_estimators: usize) -> (PartitionForest, PTFrame, Vec<&'static str>) {
     let (x, y) = make_classification_xy();
     let true_labels: Vec<&str> = ["a", "b", "c"]
         .iter()
@@ -914,7 +953,7 @@ fn classification_fit_and_predict_roundtrip() {
 
     assert_eq!(preds.height(), x.height(), "row count mismatch");
     assert!(
-        preds.column("class").is_ok(),
+        preds.batch().column_by_name("class").is_some(),
         "predictions should contain column 'class'"
     );
 }
@@ -924,11 +963,14 @@ fn classification_predictions_vary() {
     let (fitted, x, _) = fit_classification_forest(5);
     let preds = fitted.predict(&x).expect("predict should succeed");
 
-    let col = preds.column("class").expect("missing column 'class'");
-    let ca = col.str().expect("expected String column");
+    let col = preds
+        .batch()
+        .column_by_name("class")
+        .expect("missing column 'class'");
+    let ca = col.as_string::<i32>();
 
-    let first = ca.get(0).unwrap_or("").to_string();
-    let varies = (1..ca.len()).any(|i| ca.get(i).map_or(false, |v| v != first.as_str()));
+    let first = ca.value(0).to_string();
+    let varies = (1..ca.len()).any(|i| ca.is_valid(i) && ca.value(i) != first.as_str());
 
     assert!(
         varies,
@@ -943,7 +985,10 @@ fn classification_beats_naive_baseline() {
     let (fitted, x, true_labels) = fit_classification_forest(10);
     let preds = fitted.predict(&x).expect("predict should succeed");
 
-    let col = preds.column("class").expect("missing column 'class'");
+    let col = preds
+        .batch()
+        .column_by_name("class")
+        .expect("missing column 'class'");
     let accuracy = str_accuracy(col, &true_labels);
 
     assert!(
@@ -957,14 +1002,15 @@ fn classification_all_three_classes_predicted() {
     let (fitted, x, _) = fit_classification_forest(5);
     let preds = fitted.predict(&x).expect("predict should succeed");
 
-    let col = preds.column("class").expect("missing column 'class'");
-    let ca = col.str().expect("expected String column");
+    let col = preds
+        .batch()
+        .column_by_name("class")
+        .expect("missing column 'class'");
+    let ca = col.as_string::<i32>();
 
     let mut seen = std::collections::HashSet::new();
-    for i in 0..ca.len() {
-        if let Some(v) = ca.get(i) {
-            seen.insert(v.to_string());
-        }
+    for value in ca.iter().flatten() {
+        seen.insert(value.to_owned());
     }
 
     assert!(seen.contains("a"), "class 'a' never predicted");
@@ -1026,17 +1072,19 @@ fn classification_fitted_clone_preserves_predictions() {
     let preds_rest = restored.predict(&x).expect("restored predict failed");
 
     let col_orig = preds_orig
-        .column("class")
+        .batch()
+        .column_by_name("class")
         .expect("missing 'class' in original preds");
     let col_rest = preds_rest
-        .column("class")
+        .batch()
+        .column_by_name("class")
         .expect("missing 'class' in restored preds");
-    let ca_orig = col_orig.str().unwrap();
-    let ca_rest = col_rest.str().unwrap();
+    let ca_orig = col_orig.as_string::<i32>();
+    let ca_rest = col_rest.as_string::<i32>();
 
     for i in 0..x.height() {
-        let a = ca_orig.get(i).unwrap_or("");
-        let b = ca_rest.get(i).unwrap_or("");
+        let a = ca_orig.value(i);
+        let b = ca_rest.value(i);
         assert_eq!(a, b, "row {i}: original '{a}' vs cloned '{b}' differ");
     }
 
@@ -1060,8 +1108,14 @@ fn classification_both_models_same_seed_agree() {
     let preds_a = fitted_a.predict(&x).expect("predict_a failed");
     let preds_b = fitted_b.predict(&x).expect("predict_b failed");
 
-    let col_a = preds_a.column("class").expect("missing 'class' in preds_a");
-    let col_b = preds_b.column("class").expect("missing 'class' in preds_b");
+    let col_a = preds_a
+        .batch()
+        .column_by_name("class")
+        .expect("missing 'class' in preds_a");
+    let col_b = preds_b
+        .batch()
+        .column_by_name("class")
+        .expect("missing 'class' in preds_b");
 
     let acc_a = str_accuracy(col_a, &true_labels);
     let acc_b = str_accuracy(col_b, &true_labels);
@@ -1076,10 +1130,10 @@ fn classification_both_models_same_seed_agree() {
     );
 
     // Row-level agreement should be very high (both models learned the same boundaries)
-    let ca_a = col_a.str().unwrap();
-    let ca_b = col_b.str().unwrap();
+    let ca_a = col_a.as_string::<i32>();
+    let ca_b = col_b.as_string::<i32>();
     let agreement = (0..x.height())
-        .filter(|&i| ca_a.get(i) == ca_b.get(i))
+        .filter(|&i| ca_a.value(i) == ca_b.value(i))
         .count() as f64
         / x.height() as f64;
     assert!(
@@ -1093,18 +1147,22 @@ fn classification_both_models_same_seed_agree() {
 // ---------------------------------------------------------------------------
 
 /// Continuous forest with enough target spread that trees disagree on splits.
-fn fit_continuous_forest(n_estimators: usize) -> (PartitionForest, DataFrame) {
+fn fit_continuous_forest(n_estimators: usize) -> (PartitionForest, PTFrame) {
     let n = 200;
-    let x = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("x1"),
-        (0..n).map(|i| (i % 7) as f64).collect::<Vec<f64>>(),
+    let x = PTFrame::from_columns([(
+        "x1",
+        Arc::new(Float64Array::from(
+            (0..n).map(|i| (i % 7) as f64).collect::<Vec<f64>>(),
+        )) as ArrayRef,
     )])
     .unwrap();
-    let y = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("y"),
-        (0..n)
-            .map(|i| (i % 7) as f64 * 2.0 + ((i * 37) % 11) as f64 * 0.3)
-            .collect::<Vec<f64>>(),
+    let y = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(
+            (0..n)
+                .map(|i| (i % 7) as f64 * 2.0 + ((i * 37) % 11) as f64 * 0.3)
+                .collect::<Vec<f64>>(),
+        )) as ArrayRef,
     )])
     .unwrap();
 
@@ -1134,7 +1192,7 @@ fn fit_continuous_forest(n_estimators: usize) -> (PartitionForest, DataFrame) {
 #[test]
 fn continuous_tree_pdf_segments_are_disjoint_and_normalized() {
     let (fitted, x) = fit_continuous_forest(10);
-    let probe = x.head(Some(1));
+    let probe = x.take(&[0]).unwrap();
 
     let per_tree = fitted.predict_trees_proba(&probe).unwrap();
     let mut segments = per_tree[0][0].pdf_segments();
@@ -1168,7 +1226,7 @@ fn continuous_tree_pdf_segments_are_disjoint_and_normalized() {
 fn continuous_ensemble_pdf_segments_overlap_and_must_be_summed() {
     let n_trees = 10;
     let (fitted, x) = fit_continuous_forest(n_trees);
-    let probe = x.head(Some(1));
+    let probe = x.take(&[0]).unwrap();
 
     let ensembled = &fitted.predict_proba(&probe).unwrap()[0];
     let segments = ensembled.pdf_segments();
@@ -1230,15 +1288,19 @@ fn continuous_ensemble_pdf_segments_overlap_and_must_be_summed() {
 #[test]
 fn partition_estimators_validate_node_fraction_and_fit_target_only_data() {
     let (_, y) = make_xy();
-    let x = DataFrame::empty_with_height(y.height());
+    let x = y.select(&[]).unwrap();
     let mut tree = PartitionTree::with_defaults();
     let mut forest = PartitionForest::with_defaults();
     forest.params_mut().n_estimators = 2;
     for fraction in [0.0, 1.1, f64::NAN, f64::INFINITY] {
         tree.params_mut().col_subsample_per_node = Some(fraction);
         forest.params_mut().col_subsample_per_node = Some(fraction);
-        assert!(matches!(tree.fit(&x, &y, None), Err(FitError::InvalidInput(message)) if message.contains("col_subsample_per_node")));
-        assert!(matches!(forest.fit(&x, &y, None), Err(FitError::InvalidInput(message)) if message.contains("col_subsample_per_node")));
+        assert!(
+            matches!(tree.fit(&x, &y, None), Err(FitError::InvalidInput(message)) if message.contains("col_subsample_per_node"))
+        );
+        assert!(
+            matches!(forest.fit(&x, &y, None), Err(FitError::InvalidInput(message)) if message.contains("col_subsample_per_node"))
+        );
     }
     tree.params_mut().col_subsample_per_node = Some(0.5);
     forest.params_mut().col_subsample_per_node = Some(0.5);

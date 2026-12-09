@@ -1,6 +1,6 @@
 //! Categorical dtype plugin.
 //!
-//! Handles `Enum` and `Categorical` Polars columns. Scans all observed
+//! Handles categorical columns. Scans all observed
 //! category codes and creates a [`BelongsTo`](crate::rules::BelongsTo) rule
 //! with a sorted domain for deterministic behaviour.
 use std::collections::HashSet;

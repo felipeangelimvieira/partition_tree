@@ -146,22 +146,28 @@ impl DTypePlugin for QuantizedContinuousPlugin {
 mod tests {
     use super::*;
     use crate::conf::target_name;
-    use crate::dataset_view::{DatasetView, PolarsDatasetView, QuantizedContinuousSpec};
-    use polars::prelude::*;
+    use crate::dataset_view::{DatasetView, NativeDataset, QuantizedContinuousSpec};
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
     use std::collections::HashMap;
+    use std::sync::Arc;
 
-    fn quantized_view(df: &DataFrame) -> PolarsDatasetView {
+    fn quantized_view(df: &PTFrame) -> NativeDataset {
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(
             "x1".to_string(),
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
-        PolarsDatasetView::try_with_dtype_overrides(df, &overrides).unwrap()
+        NativeDataset::presorted(df, &overrides).unwrap()
     }
 
     #[test]
     fn quantized_plugin_creates_unbounded_feature_rule() {
-        let df = DataFrame::new(vec![Column::new("x1".into(), &[0.0_f64, 0.5, 1.0])]).unwrap();
+        let df = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![0.0_f64, 0.5, 1.0])) as ArrayRef,
+        )])
+        .unwrap();
         let view = quantized_view(&df);
         let col = view.column("x1").unwrap();
 
@@ -179,9 +185,9 @@ mod tests {
 
     #[test]
     fn quantized_plugin_creates_bounded_target_rule() {
-        let df = DataFrame::new(vec![Column::new(
-            target_name("y1").as_str().into(),
-            &[10.0_f64, 10.5, 11.0],
+        let df = PTFrame::from_columns([(
+            target_name("y1"),
+            Arc::new(Float64Array::from(vec![10.0_f64, 10.5, 11.0])) as ArrayRef,
         )])
         .unwrap();
 
@@ -190,7 +196,7 @@ mod tests {
             target_name("y1"),
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
-        let view = PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap();
+        let view = NativeDataset::presorted(&df, &overrides).unwrap();
         let col = view.column(target_name("y1").as_str()).unwrap();
 
         let plugin = QuantizedContinuousPlugin::new();
@@ -206,9 +212,9 @@ mod tests {
 
     #[test]
     fn quantized_plugin_expands_targets_by_value_magnitude() {
-        let df = DataFrame::new(vec![Column::new(
-            target_name("y1").as_str().into(),
-            &[10.0_f64, 10.5, 11.0],
+        let df = PTFrame::from_columns([(
+            target_name("y1"),
+            Arc::new(Float64Array::from(vec![10.0_f64, 10.5, 11.0])) as ArrayRef,
         )])
         .unwrap();
 
@@ -217,7 +223,7 @@ mod tests {
             target_name("y1"),
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
-        let view = PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap();
+        let view = NativeDataset::presorted(&df, &overrides).unwrap();
         let col = view.column(target_name("y1").as_str()).unwrap();
 
         let plugin = QuantizedContinuousPlugin::new();
@@ -267,14 +273,17 @@ mod tests {
                 .max()
                 .unwrap();
             let expected = expand_quantized_target_bounds(min_idx, max_idx, resolution, expansion);
-            let df = DataFrame::new(vec![Column::new(target_name("y").as_str().into(), values)])
-                .unwrap();
+            let df = PTFrame::from_columns([(
+                target_name("y"),
+                Arc::new(Float64Array::from(values)) as ArrayRef,
+            )])
+            .unwrap();
             let mut overrides = HashMap::new();
             overrides.insert(
                 target_name("y"),
                 LogicalDType::quantized_continuous(resolution).unwrap(),
             );
-            let view = PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap();
+            let view = NativeDataset::presorted(&df, &overrides).unwrap();
             let rule = QuantizedContinuousPlugin::new()
                 .default_rule(view.column(target_name("y").as_str()).unwrap(), expansion);
             let interval = rule

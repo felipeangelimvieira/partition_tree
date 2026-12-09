@@ -6,12 +6,12 @@
 //! Results are stored in `target/criterion/` with HTML reports.
 use std::sync::Arc;
 
+use arrow_array::{ArrayRef, Float64Array, StringArray};
 use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
-use polars::datatypes::FrozenCategories;
-use polars::prelude::*;
+use estimators::PTFrame;
 
 use partition_tree::{
-    ConditionalLogLoss, DTypeRegistry, PartitionForest, PolarsDatasetView, TreeBuilder,
+    ConditionalLogLoss, DTypeRegistry, NativeDataset, PartitionForest, TreeBuilder,
     TreeBuilderConfig,
     artifact::{ArtifactOptions, LoadOptions},
 };
@@ -21,8 +21,8 @@ use partition_tree::{
 // ---------------------------------------------------------------------------
 
 /// Deterministic regression dataset: y ≈ x1 + 0.5*x2 + noise.
-fn make_regression_data(n_rows: usize, n_features: usize) -> (DataFrame, DataFrame) {
-    let mut cols: Vec<Column> = Vec::with_capacity(n_features);
+fn make_regression_data(n_rows: usize, n_features: usize) -> (PTFrame, PTFrame) {
+    let mut cols: Vec<(String, ArrayRef)> = Vec::with_capacity(n_features);
     for j in 0..n_features {
         let vals: Vec<f64> = (0..n_rows)
             .map(|i| {
@@ -32,12 +32,9 @@ fn make_regression_data(n_rows: usize, n_features: usize) -> (DataFrame, DataFra
                 base + noise
             })
             .collect();
-        cols.push(Column::new(
-            PlSmallStr::from_string(format!("x{}", j + 1)),
-            vals,
-        ));
+        cols.push((format!("x{}", j + 1), Arc::new(Float64Array::from(vals))));
     }
-    let x = DataFrame::new(cols).unwrap();
+    let x = PTFrame::from_columns(cols).unwrap();
 
     let y_vals: Vec<f64> = (0..n_rows)
         .map(|i| {
@@ -47,14 +44,15 @@ fn make_regression_data(n_rows: usize, n_features: usize) -> (DataFrame, DataFra
             x1 + 0.5 * x2 + noise
         })
         .collect();
-    let y = DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y_vals)]).unwrap();
+    let y =
+        PTFrame::from_columns([("y", Arc::new(Float64Array::from(y_vals)) as ArrayRef)]).unwrap();
 
     (x, y)
 }
 
 /// Deterministic classification dataset: 3 classes based on x1/x2 regions.
-fn make_classification_data(n_rows: usize, n_features: usize) -> (DataFrame, DataFrame) {
-    let mut cols: Vec<Column> = Vec::with_capacity(n_features);
+fn make_classification_data(n_rows: usize, n_features: usize) -> (PTFrame, PTFrame) {
+    let mut cols: Vec<(String, ArrayRef)> = Vec::with_capacity(n_features);
     for j in 0..n_features {
         let vals: Vec<f64> = (0..n_rows)
             .map(|i| {
@@ -63,12 +61,9 @@ fn make_classification_data(n_rows: usize, n_features: usize) -> (DataFrame, Dat
                 base + noise
             })
             .collect();
-        cols.push(Column::new(
-            PlSmallStr::from_string(format!("x{}", j + 1)),
-            vals,
-        ));
+        cols.push((format!("x{}", j + 1), Arc::new(Float64Array::from(vals))));
     }
-    let x = DataFrame::new(cols).unwrap();
+    let x = PTFrame::from_columns(cols).unwrap();
 
     let target_vals: Vec<&str> = (0..n_rows)
         .map(|i| {
@@ -83,11 +78,11 @@ fn make_classification_data(n_rows: usize, n_features: usize) -> (DataFrame, Dat
         })
         .collect();
 
-    let cats = FrozenCategories::new(["A", "B", "C"]).unwrap();
-    let series = Series::new(PlSmallStr::from_static("label"), target_vals)
-        .cast(&DataType::from_frozen_categories(cats))
-        .unwrap();
-    let y = DataFrame::new(vec![series.into()]).unwrap();
+    let y = PTFrame::from_columns([(
+        "label",
+        Arc::new(StringArray::from(target_vals)) as ArrayRef,
+    )])
+    .unwrap();
 
     (x, y)
 }
@@ -112,16 +107,7 @@ fn bench_single_tree_build(c: &mut Criterion) {
     for &n_rows in &[500, 2_000, 10_000] {
         let (x, y) = make_regression_data(n_rows, 5);
 
-        // Prepare combined XY dataset the way TreeBuilder expects
-        let y_prefixed = y
-            .clone()
-            .lazy()
-            .rename(["y"], [partition_tree::conf::target_name("y")], true)
-            .collect()
-            .unwrap();
-        let xy = polars::functions::concat_df_horizontal(&[x.clone(), y_prefixed.clone()], true)
-            .unwrap();
-        let dataset = PolarsDatasetView::new(&xy);
+        let dataset = NativeDataset::training(&x, &y, None, &Default::default()).unwrap();
 
         group.bench_with_input(BenchmarkId::new("regression", n_rows), &n_rows, |b, _| {
             b.iter(|| {
@@ -379,53 +365,42 @@ fn bench_growth_optimization(c: &mut Criterion) {
     ] {
         let (mut x, mut y) = make_regression_data(2000, columns);
         if name == "target_refinement" {
-            x = DataFrame::new(
-                (0..columns)
-                    .map(|j| {
-                        Column::new(
-                            format!("x{j}").into(),
-                            (0..2048).map(|i| ((i >> j) & 1) as f64).collect::<Vec<_>>(),
-                        )
-                    })
-                    .collect(),
-            )
+            x = PTFrame::from_columns((0..columns).map(|j| {
+                (
+                    format!("x{j}"),
+                    Arc::new(Float64Array::from_iter_values(
+                        (0..2048).map(|i| ((i >> j) & 1) as f64),
+                    )) as ArrayRef,
+                )
+            }))
             .unwrap();
-            y = DataFrame::new(vec![Column::new(
-                "y".into(),
-                (0..2048)
-                    .map(|i| ((i / 32) as f64 / 64.0).powi(3))
-                    .collect::<Vec<_>>(),
+            y = PTFrame::from_columns([(
+                "y",
+                Arc::new(Float64Array::from_iter_values(
+                    (0..2048).map(|i| ((i / 32) as f64 / 64.0).powi(3)),
+                )) as ArrayRef,
             )])
             .unwrap();
         }
         if categorical {
             let labels: Vec<String> = (0..128).map(|i| format!("c{i}")).collect();
-            let cats = FrozenCategories::new(labels.iter().map(String::as_str)).unwrap();
-            x = DataFrame::new(
-                (0..columns)
-                    .map(|j| {
-                        Series::new(
-                            format!("x{j}").into(),
-                            (0..2000)
-                                .map(|i| labels[(i * (2 * j + 1)) % 128].as_str())
-                                .collect::<Vec<_>>(),
-                        )
-                        .cast(&DataType::from_frozen_categories(cats.clone()))
-                        .unwrap()
-                        .into()
-                    })
-                    .collect(),
-            )
+            x = PTFrame::from_columns((0..columns).map(|j| {
+                let values = (0..2000).map(|i| labels[(i * (2 * j + 1)) % 128].as_str());
+                (
+                    format!("x{j}"),
+                    Arc::new(StringArray::from_iter_values(values)) as ArrayRef,
+                )
+            }))
             .unwrap();
         }
         group.bench_function(name, |b| {
             b.iter(|| {
                 let mut model = PartitionForest::with_defaults();
-                model.n_estimators = 5;
-                model.max_leaves = 31;
-                model.seed = Some(42);
-                model.x_split_backend = backend;
-                model.x_max_bins = 64;
+                model.params_mut().n_estimators = 5;
+                model.params_mut().max_leaves = 31;
+                model.params_mut().seed = Some(42);
+                model.params_mut().x_split_backend = backend;
+                model.params_mut().x_max_bins = 64;
                 criterion::black_box(model.fit(&x, &y, None).unwrap());
             })
         });

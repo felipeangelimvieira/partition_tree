@@ -245,8 +245,8 @@ class TestForestSeedDiversity:
         forest_a = _fit_forest(x_df, y_df, n_estimators=5, seed=1)
         forest_b = _fit_forest(x_df, y_df, n_estimators=5, seed=999)
 
-        preds_a = forest_a.predict(x_df)
-        preds_b = forest_b.predict(x_df)
+        preds_a = forest_a.predict(x_df).to_arrow()
+        preds_b = forest_b.predict(x_df).to_arrow()
 
         assert not preds_a.equals(
             preds_b
@@ -260,8 +260,8 @@ class TestForestSeedDiversity:
         forest_a = _fit_forest(x_df, y_df, n_estimators=5, seed=42)
         forest_b = _fit_forest(x_df, y_df, n_estimators=5, seed=42)
 
-        preds_a = forest_a.predict(x_df)
-        preds_b = forest_b.predict(x_df)
+        preds_a = forest_a.predict(x_df).to_arrow()
+        preds_b = forest_b.predict(x_df).to_arrow()
 
         assert preds_a.equals(
             preds_b
@@ -283,7 +283,7 @@ class TestEnsembleVsSingleTree:
         x_df, y_df = _to_polars_x_y(X, y)
 
         forest = _fit_forest(x_df, y_df, n_estimators=10)
-        ensemble_preds = forest.predict(x_df).to_series(0).to_numpy()
+        ensemble_preds = forest.predict(x_df).to_arrow().column(0).to_numpy()
 
         per_tree_means = _extract_per_tree_means(forest, x_df)
 

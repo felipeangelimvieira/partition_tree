@@ -358,11 +358,12 @@ impl ColumnSplitSearcher for ContinuousColumnSplitSearcher {
 mod tests {
     use super::*;
     use crate::conf::target_name;
-    use crate::dataset_view::PolarsDatasetView;
+    use crate::dataset_view::NativeDataset;
     use crate::loss::{CellStats, ConditionalLogLoss, LossFunc};
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
     use std::sync::Arc;
 
     #[derive(Debug)]
@@ -400,20 +401,23 @@ mod tests {
         }
     }
 
-    fn make_test_dataset() -> PolarsDatasetView {
+    fn make_test_dataset() -> NativeDataset {
         // Craft data so that an X-split at x1=2.5 is informative:
         // rows with x1<2.5 are associated with low target values,
         // rows with x1>2.5 with high target values.
         // This creates a non-uniform density w_xy/(w_x*vol) across children.
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[1.0_f64, 2.0, 3.0, 4.0, 5.0]),
-            Column::new(
-                target_name("y1").as_str().into(),
-                &[10.0_f64, 11.0, 40.0, 41.0, 42.0],
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![1.0_f64, 2.0, 3.0, 4.0, 5.0])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![10.0_f64, 11.0, 40.0, 41.0, 42.0])) as ArrayRef,
             ),
         ])
         .unwrap();
-        PolarsDatasetView::new(&df)
+        NativeDataset::presorted(&df, &Default::default()).unwrap()
     }
 
     fn make_root_node(dataset: &dyn DatasetView) -> Node {
@@ -584,12 +588,12 @@ mod tests {
         let right = 1.0_f64;
         let middle = right.next_down();
         let left = middle.next_down();
-        let frame = DataFrame::new(vec![Column::new(
-            target_name("y1").as_str().into(),
-            &[left, right],
+        let frame = PTFrame::from_columns([(
+            target_name("y1"),
+            Arc::new(Float64Array::from(vec![left, right])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let cell = Cell::new().with_rule(
             target_name("y1").as_str(),
             Box::new(ContinuousInterval::new(

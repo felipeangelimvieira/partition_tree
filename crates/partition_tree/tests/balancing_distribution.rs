@@ -1,7 +1,9 @@
+use arrow_array::{ArrayRef, Int64Array, record_batch};
+use estimators::PTFrame;
 use estimators::api::Estimator;
 use partition_tree::conf::target_name;
 use partition_tree::{BalancingPartitionForest, BalancingPartitionTree};
-use polars::prelude::*;
+use std::sync::Arc;
 
 use std::collections::HashMap;
 
@@ -75,14 +77,15 @@ fn close(actual: &[f64], expected: &[f64]) {
 
 #[test]
 fn weighted_empirical_cdf_retains_the_atoms_inside_one_leaf() {
-    let x = df!("x" => [0, 0, 0, 0]).unwrap();
-    let y = df!("y" => [8_i64, 2, 5, 2]).unwrap();
-    let weights = Float64Chunked::from_slice("w".into(), &[2., 1., 3., 2.]);
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0, 0, 0, 0])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("y", Int64, [8_i64, 2, 5, 2])).unwrap()).unwrap();
+    let weights = [2., 1., 3., 2.];
     let mut model = BalancingPartitionTree::default();
     model.max_leaves = Some(1);
     let model = model.fit(&x, &y, Some(&weights)).unwrap();
     let laws = model.predict_distribution(&x).unwrap();
-    let query = df!("y" => [2_i64, 4, 5, 8]).unwrap();
+    let query =
+        PTFrame::from_batch(record_batch!(("y", Int64, [2_i64, 4, 5, 8])).unwrap()).unwrap();
     close(&laws.density(&query).unwrap(), &[1., 0., 1., 1.]);
     close(
         &model.predict_density(&x, &query).unwrap(),
@@ -95,22 +98,42 @@ fn weighted_empirical_cdf_retains_the_atoms_inside_one_leaf() {
     close(&laws.cdf(&query).unwrap(), &[0.375, 0.375, 0.75, 1.]);
     let q = laws.quantile(&[0., 0.375, 0.5, 1.]).unwrap();
     assert_eq!(
-        q[0].i64().unwrap().into_no_null_iter().collect::<Vec<_>>(),
+        q.batch()
+            .column(0)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap()
+            .values()
+            .to_vec(),
         vec![2, 2, 5, 8]
     );
 }
 
 #[test]
 fn joint_reference_preserves_correlations_and_rejects_unseen_atoms() {
-    let x = df!("x" => [0, 0, 0, 0]).unwrap();
-    let y = df!("a" => [1_i64, 2, 2, 2], "b" => ["red", "blue", "blue", "blue"]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0, 0, 0, 0])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(
+        record_batch!(
+            ("a", Int64, [1_i64, 2, 2, 2]),
+            ("b", Utf8, ["red", "blue", "blue", "blue"])
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let mut forest = BalancingPartitionForest::default();
     forest.n_estimators = 3;
     forest.max_leaves = Some(1);
     forest.normalization = "xy".to_string();
     let model = forest.fit(&x, &y, None).unwrap();
     let laws = model.predict_distribution(&x).unwrap();
-    let query = df!("b" => ["red", "blue", "blue", "green"], "a" => [1_i64, 2, 1, 2]).unwrap();
+    let query = PTFrame::from_batch(
+        record_batch!(
+            ("b", Utf8, ["red", "blue", "blue", "green"]),
+            ("a", Int64, [1_i64, 2, 1, 2])
+        )
+        .unwrap(),
+    )
+    .unwrap();
     close(
         &laws.probability_mass(&query).unwrap(),
         &[0.25, 0.75, 0., 0.],
@@ -127,10 +150,10 @@ fn joint_reference_preserves_correlations_and_rejects_unseen_atoms() {
 
 #[test]
 fn conditional_derivative_multiplies_the_weight_of_each_atom() {
-    let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("y" => [0_i64, 1, 1, 1]).unwrap();
-    let qx = df!("x" => [0_i64, 0, 0, 0]).unwrap();
-    let qy = df!("y" => [0_i64, 1, 2, 1]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("y", Int64, [0_i64, 1, 1, 1])).unwrap()).unwrap();
+    let qx = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 0, 0])).unwrap()).unwrap();
+    let qy = PTFrame::from_batch(record_batch!(("y", Int64, [0_i64, 1, 2, 1])).unwrap()).unwrap();
     let mut model = BalancingPartitionTree::default();
     model.max_leaves = Some(4);
     model.seed = Some(17);
@@ -149,28 +172,40 @@ fn conditional_derivative_multiplies_the_weight_of_each_atom() {
 
 #[test]
 fn integer_cdf_accepts_real_thresholds_and_preserves_large_native_quantiles() {
-    let x = df!("x" => [0_i64; 3]).unwrap();
+    let x = PTFrame::from_columns([("x", Arc::new(Int64Array::from(vec![0_i64; 3])) as ArrayRef)])
+        .unwrap();
     let high = (1_i64 << 53) + 1;
-    let y = df!("y" => [2_i64, high, high + 1]).unwrap();
+    let y =
+        PTFrame::from_batch(record_batch!(("y", Int64, [2_i64, high, high + 1])).unwrap()).unwrap();
     let mut builder = BalancingPartitionTree::default();
     builder.max_leaves = Some(1);
     let fitted = builder.fit(&x, &y, None).unwrap();
     let law = fitted.predict_distribution(&x).unwrap();
-    let query = df!("y" => [1.9, 2.9, f64::INFINITY]).unwrap();
+    let query =
+        PTFrame::from_batch(record_batch!(("y", Float64, [1.9, 2.9, f64::INFINITY])).unwrap())
+            .unwrap();
     close(&law.cdf(&query).unwrap(), &[0., 1. / 3., 1.]);
     close(&law.probability_mass(&query).unwrap(), &[0.; 3]);
     close(&fitted.predict_density(&x, &query).unwrap(), &[0.; 3]);
     let q = law.quantile(&[0., 0.5, 1.]).unwrap();
     assert_eq!(
-        q[0].i64().unwrap().into_no_null_iter().collect::<Vec<_>>(),
+        q.batch()
+            .column(0)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap()
+            .values()
+            .to_vec(),
         vec![2, high, high + 1]
     );
 }
 
 #[test]
 fn quantized_atoms_use_the_fitted_lattice_representatives() {
-    let x = df!("x" => [0_i64; 4]).unwrap();
-    let y = df!("y" => [0.1, 0.4, 0.9, 1.1]).unwrap();
+    let x = PTFrame::from_columns([("x", Arc::new(Int64Array::from(vec![0_i64; 4])) as ArrayRef)])
+        .unwrap();
+    let y =
+        PTFrame::from_batch(record_batch!(("y", Float64, [0.1, 0.4, 0.9, 1.1])).unwrap()).unwrap();
     let mut builder = BalancingPartitionTree::default();
     builder.max_leaves = Some(1);
     builder.dtype_overrides.insert(
@@ -179,7 +214,8 @@ fn quantized_atoms_use_the_fitted_lattice_representatives() {
     );
     let fitted = builder.fit(&x, &y, None).unwrap();
     let law = fitted.predict_distribution(&x).unwrap();
-    let query = df!("y" => [-0.2, 0.8, 1., 2.]).unwrap();
+    let query =
+        PTFrame::from_batch(record_batch!(("y", Float64, [-0.2, 0.8, 1., 2.])).unwrap()).unwrap();
     close(&law.probability_mass(&query).unwrap(), &[0.5, 0.5, 0.5, 0.]);
     close(&law.cdf(&query).unwrap(), &[0., 0.5, 1., 1.]);
     close(&law.mean().unwrap(), &[0.5; 4]);
@@ -187,8 +223,15 @@ fn quantized_atoms_use_the_fitted_lattice_representatives() {
 
 #[test]
 fn categorical_treatment_batches_pair_original_names_through_selection_and_mixtures() {
-    let x = df!("feature" => [0_i64; 4]).unwrap();
-    let treatment = df!("treated" => ["False", "True", "True", "True"]).unwrap();
+    let x = PTFrame::from_columns([(
+        "feature",
+        Arc::new(Int64Array::from(vec![0_i64; 4])) as ArrayRef,
+    )])
+    .unwrap();
+    let treatment = PTFrame::from_batch(
+        record_batch!(("treated", Utf8, ["False", "True", "True", "True"])).unwrap(),
+    )
+    .unwrap();
     let mut tree = BalancingPartitionTree::default();
     tree.max_leaves = Some(1);
     let tree = tree.fit(&x, &treatment, None).unwrap();
@@ -205,7 +248,9 @@ fn categorical_treatment_batches_pair_original_names_through_selection_and_mixtu
             &law.probability_mass(&treatment).unwrap(),
             &[0.25, 0.75, 0.75, 0.75],
         );
-        let query = df!("treated" => ["True", "False"]).unwrap();
+        let query =
+            PTFrame::from_batch(record_batch!(("treated", Utf8, ["True", "False"])).unwrap())
+                .unwrap();
         let selected = law.take(&[3, 0]).unwrap();
         close(&selected.probability_mass(&query).unwrap(), &[0.75, 0.25]);
         let mixture = law
@@ -218,15 +263,23 @@ fn categorical_treatment_batches_pair_original_names_through_selection_and_mixtu
 
 #[test]
 fn empirical_treatment_quantiles_return_the_callers_column_name_and_integer_type() {
-    let x = df!("feature" => [0_i64; 4]).unwrap();
-    let treatment = df!("dose" => [2_i64, 5, 5, 5]).unwrap();
+    let x = PTFrame::from_columns([(
+        "feature",
+        Arc::new(Int64Array::from(vec![0_i64; 4])) as ArrayRef,
+    )])
+    .unwrap();
+    let treatment =
+        PTFrame::from_batch(record_batch!(("dose", Int64, [2_i64, 5, 5, 5])).unwrap()).unwrap();
     let mut builder = BalancingPartitionTree::default();
     builder.max_leaves = Some(1);
     let model = builder.fit(&x, &treatment, None).unwrap();
     let law = model.predict_distribution(&x).unwrap();
     let quantiles = law.quantile(&[0., 0.5, 0.75, 1.]).unwrap();
-    assert_eq!(quantiles.get_column_names_str(), vec!["dose"]);
-    assert_eq!(quantiles[0].dtype(), &DataType::Int64);
+    assert_eq!(quantiles.column_names().collect::<Vec<_>>(), vec!["dose"]);
+    assert_eq!(
+        quantiles.batch().column(0).data_type(),
+        &arrow_schema::DataType::Int64
+    );
     close(
         &law.probability_mass(&quantiles).unwrap(),
         &[0.25, 0.75, 0.75, 0.75],

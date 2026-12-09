@@ -436,13 +436,14 @@ fn propagate_projected_y(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use crate::flow::test_frame::floats;
+    use estimators::PTFrame;
 
-    use polars::df;
+    use std::collections::HashMap;
 
     use super::*;
     use crate::cell::Cell;
-    use crate::flow::dataset::FlowFeatureView;
+    use crate::dataset_view::NativeDataset;
     use crate::flow::fiber_law::ProjectedLaw;
     use crate::flow::interval_state::ProjectedObservation;
     use crate::loss::{CellStats, LossFunc, SplitObjective};
@@ -466,8 +467,8 @@ mod tests {
     fn projected_y_routing_keeps_crossing_laws_in_both_children() {
         #[cfg(feature = "flow-fit-telemetry")]
         let counters = Arc::new(crate::flow::telemetry::RoundCounters::default());
-        let x = df!["x" => [50.0, 10.0, 40.0, 20.0, 30.0]].unwrap();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let x = PTFrame::from_columns([("x", floats([50.0, 10.0, 40.0, 20.0, 30.0]))]).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let laws = vec![
             ProjectedLaw::from_observation(ProjectedObservation::new(0.1, 0.4).unwrap()).unwrap(),
             ProjectedLaw::from_observation(ProjectedObservation::new(0.6, 0.9).unwrap()).unwrap(),
@@ -609,8 +610,8 @@ mod tests {
 
     #[test]
     fn projected_builder_emits_additive_target_children() {
-        let x = df!["x" => [0.0, 0.0, 0.0, 0.0]].unwrap();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 0.0, 0.0, 0.0]))]).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let laws = vec![
             ProjectedLaw::from_observation(ProjectedObservation::new(0.1, 0.5).unwrap()).unwrap(),
             ProjectedLaw::from_observation(ProjectedObservation::new(0.3, 0.7).unwrap()).unwrap(),
@@ -674,8 +675,8 @@ mod tests {
 
     #[test]
     fn projected_builder_rejects_zero_gain_at_positive_threshold() {
-        let x = df!["x" => [0.0, 0.0, 0.0, 0.0]].unwrap();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 0.0, 0.0, 0.0]))]).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let laws = vec![
             ProjectedLaw::from_observation(ProjectedObservation::new(0.1, 0.2).unwrap()).unwrap(),
             ProjectedLaw::from_observation(ProjectedObservation::new(0.3, 0.4).unwrap()).unwrap(),
@@ -714,8 +715,9 @@ mod tests {
 
     #[test]
     fn projected_builder_split_budgets_disable_only_the_capped_side() {
-        let x = df!["x" => [0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0]].unwrap();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0]))])
+            .unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let observations = [0.05, 0.15, 0.30, 0.40, 0.60, 0.70, 0.85, 0.95];
         let laws = observations
             .into_iter()
@@ -771,8 +773,9 @@ mod tests {
 
     #[test]
     fn projected_builder_split_budgets_are_global_per_kind() {
-        let x = df!["x" => [0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0]].unwrap();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0]))])
+            .unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let observations = [0.05, 0.15, 0.30, 0.40, 0.60, 0.70, 0.85, 0.95];
         let laws = observations
             .into_iter()

@@ -22,7 +22,7 @@ def test_conditional_laws_preserve_pairing_and_support(estimator, params):
     np.testing.assert_allclose(model.predict_density(x, q), [0.0, 0.5, 0.5, 0.5, 0.0])
     np.testing.assert_allclose(law.density(q), model.predict_density(x, q))
     np.testing.assert_allclose(law.cdf(q), [0.0, 0.25, 0.5, 0.75, 1.0])
-    np.testing.assert_allclose(law.quantile([0, 0.25, 0.5, 0.75, 1]).to_series(), y.to_series())
+    np.testing.assert_allclose(law.quantile([0, 0.25, 0.5, 0.75, 1]).to_arrow().column(0), y.to_series())
     np.testing.assert_allclose(law.take([4, 0, 4]).mean(), [1.0] * 3)
     with pytest.raises(ValueError, match="row"):
         law.density(q.head(1))

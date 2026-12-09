@@ -1,8 +1,7 @@
 import numpy as np
 import pandas as pd
-import polars as pl
-from pyo3_partition_tree import PyPartitionForest, PyPartitionTree
-from skpro.regression.base import BaseProbaRegressor
+from pyo3_partition_tree import PTFrame, PyPartitionForest, PyPartitionTree
+from partition_tree.skpro._frame import FrameRegressor
 
 from partition_tree._sample_sizes import resolve_sample_size, resolve_split_limit
 from partition_tree._partition_pickle import PartitionArtifactMixin
@@ -11,9 +10,8 @@ from partition_tree.utils import (
     _prepare_marginal_features,
     _call_with_pyo3_panic_translation,
     _coerce_target_dataframe,
-    _convert_string_columns_to_categorical,
-    _ensure_numeric_float64,
     _prepare_regression_training_data,
+    _prepare_regression_features,
     _preprocess_X,
     _preprocess_y,
 )
@@ -21,14 +19,8 @@ from partition_tree.skpro._marginal import ReferenceMarginalMixin
 from partition_tree.skpro.distribution import IntervalDistribution
 
 
-def _regression_features(X, metadata):
-    X_pol = pl.DataFrame(_ensure_numeric_float64(_preprocess_X(X, metadata)))
-    X_pol = _convert_string_columns_to_categorical(X_pol, categories_map=metadata)
-    return _ensure_numeric_float64(X_pol)
-
-
 class _OrdinaryRegressor(
-    ReferenceMarginalMixin, PartitionArtifactMixin, BaseProbaRegressor
+    ReferenceMarginalMixin, PartitionArtifactMixin, FrameRegressor
 ):
     def _check_X(self, X, return_metadata=False):
         return super()._check_X(_in_fitted_column_order(X, self), return_metadata=return_metadata)
@@ -50,7 +42,7 @@ class _OrdinaryRegressor(
             raise ValueError("reference_sample_weights requires a reference")
         self.check_is_fitted()
         features, index, over = _prepare_marginal_features(
-            X, over, getattr(self, "_categorical_metadata", None), _regression_features
+            X, over, getattr(self, "_categorical_metadata", None), _prepare_regression_features
         )
         backend = getattr(self, self._artifact_backend)
         batch = backend._predict_marginal_interval_batch(features, over=over)
@@ -237,18 +229,18 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             Fitted estimator.
         """
         (
-            X_pol,
-            y_pol,
+            features,
+            targets,
             self._y_columns,
             self._categorical_metadata,
             resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, self.dtype_overrides)
 
-        self.partition_tree_ = self._make_backend(X_pol.height, resolved_dtype_overrides)
+        self.partition_tree_ = self._make_backend(features.height, resolved_dtype_overrides)
 
         try:
             _call_with_pyo3_panic_translation(
-                self.partition_tree_.fit, X_pol, y_pol, None
+                self.partition_tree_.fit, features, targets, None
             )
         except ValueError:
             raise
@@ -259,11 +251,13 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
     def _predict(self, X):
         """Predict mean responses from the fitted tree as a DataFrame."""
         self.check_is_fitted()
-        X_pol = _regression_features(X, getattr(self, "_categorical_metadata", None))
+        features = _prepare_regression_features(X, getattr(self, "_categorical_metadata", None))
         preds = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict, X_pol
+            self.partition_tree_.predict, features
         )
-        return pd.DataFrame(preds, columns=self._y_columns, index=X.index)
+        result = preds.to_arrow().to_pandas()
+        result.columns, result.index = self._y_columns, getattr(X, "index", pd.RangeIndex(len(X)))
+        return result
 
     def _predict_proba(self, X):
         """Predict per-row piecewise-constant distributions.
@@ -273,15 +267,15 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         IntervalDistribution
             Piecewise-constant predictive distribution for each row.
         """
-        batch = self.partition_tree_.predict_interval_batch(self._features_to_polars(X))
+        batch = self.partition_tree_.predict_interval_batch(self._features(X))
         return IntervalDistribution.from_native(
-            batch, index=X.index, columns=self._y_columns
+            batch, index=getattr(X, "index", pd.RangeIndex(len(X))), columns=self._y_columns
         )
 
-    def _features_to_polars(self, X):
+    def _features(self, X):
         """Encode features the way ``fit`` did."""
         features, _, _ = _prepare_marginal_features(
-            X, (), getattr(self, "_categorical_metadata", None), _regression_features
+            X, (), getattr(self, "_categorical_metadata", None), _prepare_regression_features
         )
         return features
 
@@ -291,8 +285,8 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         A tree that splits on the target reaches one leaf per target-space
         region, so each row maps to a list of leaf indices rather than one.
         """
-        X_pol = self._features_to_polars(X)
-        return _call_with_pyo3_panic_translation(self.partition_tree_.apply_x, X_pol)
+        features = self._features(X)
+        return _call_with_pyo3_panic_translation(self.partition_tree_.apply_x, features)
 
     def apply_xy(self, X, y):
         """Return the leaf each ``(X, y)`` pair lands in.
@@ -303,7 +297,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         Series or ndarray would otherwise coerce to the placeholder name
         ``target`` and fail to match the fitted target column.
         """
-        X_pol = self._features_to_polars(X)
+        features = self._features(X)
         y_df = _coerce_target_dataframe(y)
         if len(y_df.columns) != len(self._y_columns):
             raise ValueError(
@@ -312,9 +306,9 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             )
         y_df.columns = self._y_columns
         y_processed, _ = _preprocess_y(y_df)
-        y_pol = pl.DataFrame(y_processed).cast(pl.Float64)
+        targets = PTFrame.from_data(y_processed.astype(float))
         return _call_with_pyo3_panic_translation(
-            self.partition_tree_.apply_xy, X_pol, y_pol
+            self.partition_tree_.apply_xy, features, targets
         )
 
     def get_leaves_info(self):
@@ -535,36 +529,39 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             Continuous target(s).
         """
         (
-            X_pol,
-            y_pol,
+            features,
+            targets,
             self._y_columns,
             self._categorical_metadata,
             resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, self.dtype_overrides)
 
-        self.partition_forest_ = self._make_backend(X_pol.height, resolved_dtype_overrides)
+        self.partition_forest_ = self._make_backend(features.height, resolved_dtype_overrides)
 
         _call_with_pyo3_panic_translation(
-            self.partition_forest_.fit, X_pol, y_pol, None
+            self.partition_forest_.fit, features, targets, None
         )
         return self
 
     def _predict(self, X):
         """Predict ensemble-mean response as a DataFrame."""
 
-        X_pol = _regression_features(X, getattr(self, "_categorical_metadata", None))
+        features = _prepare_regression_features(X, getattr(self, "_categorical_metadata", None))
         preds = _call_with_pyo3_panic_translation(
-            self.partition_forest_.predict, X_pol
+            self.partition_forest_.predict, features
         )
-        return pd.DataFrame(preds, columns=self._y_columns, index=X.index)
+        result = preds.select(list(map(str, self._y_columns))).to_arrow().to_pandas()
+        result.columns = self._y_columns
+        result.index = getattr(X, "index", pd.RangeIndex(len(X)))
+        return result
 
     def _predict_proba(self, X):
         """Return the forest mixture as disjoint physical intervals."""
         self.check_is_fitted()
-        X_pol = _regression_features(X, getattr(self, "_categorical_metadata", None))
-        batch = self.partition_forest_.predict_interval_batch(X_pol)
+        features = _prepare_regression_features(X, getattr(self, "_categorical_metadata", None))
+        batch = self.partition_forest_.predict_interval_batch(features)
         return IntervalDistribution.from_native(
-            batch, index=X.index, columns=self._y_columns
+            batch, index=getattr(X, "index", pd.RangeIndex(len(X))), columns=self._y_columns
         )
 
     @classmethod

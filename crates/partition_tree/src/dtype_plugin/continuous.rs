@@ -126,14 +126,19 @@ impl DTypePlugin for ContinuousPlugin {
 mod tests {
     use super::*;
     use crate::conf::target_name;
-    use crate::dataset_view::{DatasetView, PolarsDatasetView};
+    use crate::dataset_view::{DatasetView, NativeDataset};
     use crate::rules::ContinuousInterval;
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
 
     #[test]
     fn continuous_plugin_creates_unbounded_feature_rule() {
-        let df = DataFrame::new(vec![Column::new("x1".into(), &[1.0_f64, 2.0, 3.0])]).unwrap();
-        let view = PolarsDatasetView::new(&df);
+        let df = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![1.0_f64, 2.0, 3.0])) as ArrayRef,
+        )])
+        .unwrap();
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let col = view.column("x1").unwrap();
 
         let plugin = ContinuousPlugin::new();
@@ -149,12 +154,12 @@ mod tests {
 
     #[test]
     fn continuous_plugin_creates_bounded_target_rule() {
-        let df = DataFrame::new(vec![Column::new(
-            target_name("y1").as_str().into(),
-            &[10.0_f64, 20.0, 30.0],
+        let df = PTFrame::from_columns([(
+            target_name("y1"),
+            Arc::new(Float64Array::from(vec![10.0_f64, 20.0, 30.0])) as ArrayRef,
         )])
         .unwrap();
-        let view = PolarsDatasetView::new(&df);
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let col = view.column(target_name("y1").as_str()).unwrap();
 
         let plugin = ContinuousPlugin::new();

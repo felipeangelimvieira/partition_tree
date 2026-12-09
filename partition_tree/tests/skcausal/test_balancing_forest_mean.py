@@ -33,7 +33,7 @@ def test_forest_mean_matches_members_and_piecewise_predictions(mean, normalizati
     np.testing.assert_allclose(model.predict_density(X, t).ravel(), expected, atol=1e-12)
     for i, distribution in enumerate(model.predict_proba(X)):
         cells = distribution.cells()
-        matched = membership(cells, tp.slice(i, 1)).ravel()
+        matched = membership(cells, t.iloc[[i]]).ravel()
         actual = sum(cell["normalized_ratio"] for cell, keep in zip(cells, matched) if keep)
         assert actual == pytest.approx(expected[i])
     with np.errstate(divide="ignore"):

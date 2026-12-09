@@ -360,28 +360,28 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
             self.dtype_overrides, X, y
         )
         (
-            X_pol,
-            y_pol,
+            features,
+            targets,
             y_columns,
             categorical_metadata,
             resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, self.dtype_overrides)
         _validate_flow_resolved_dtype_overrides(
-            resolved_dtype_overrides, X_pol, y_pol
+            resolved_dtype_overrides, features, targets
         )
 
         validation = {}
         if X_val is not None or y_val is not None:
-            vx, vy = _prepare_regression_validation_data(X_val, y_val, y_pol.columns, categorical_metadata)
+            vx, vy = _prepare_regression_validation_data(X_val, y_val, targets.columns, categorical_metadata)
             validation = {"X_val": vx, "y_val": vy}
         backend = self._build_backend(
-            dtype_overrides=resolved_dtype_overrides, n_samples=X_pol.height,
+            dtype_overrides=resolved_dtype_overrides, n_samples=features.height,
             explicit_validation=bool(validation),
         )
-        _call_with_pyo3_panic_translation(backend.fit, X_pol, y_pol, **validation)
+        _call_with_pyo3_panic_translation(backend.fit, features, targets, **validation)
         self._y_columns = y_columns
         self._public_target_names = dict(zip(
-            y_pol.columns, _target_override_names(y, y_columns), strict=True
+            targets.columns, _target_override_names(y, y_columns), strict=True
         ))
         self._categorical_metadata = categorical_metadata
         self._set_native_backend(backend)
@@ -399,10 +399,9 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
         X = validate_data(
             self, X, accept_sparse=False, reset=False, skip_check_array=True
         )
-        X_pol = self._features(X)
-        preds = _call_with_pyo3_panic_translation(self.partition_tree_.predict, X_pol)
-        df = pd.DataFrame(preds, columns=self._y_columns)
-        return df.iloc[:, 0].to_numpy()
+        features = self._features(X)
+        preds = _call_with_pyo3_panic_translation(self.partition_tree_.predict, features)
+        return preds.to_arrow().column(0).to_numpy()
 
     def predict_quantiles(self, X, alphas):
         """Predict per-row quantiles at the given ``alphas``.
@@ -415,9 +414,9 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
         X = validate_data(
             self, X, accept_sparse=False, reset=False, skip_check_array=True
         )
-        X_pol = self._features(X)
+        features = self._features(X)
         q = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_quantiles, X_pol, list(alphas)
+            self.partition_tree_.predict_quantiles, features, list(alphas)
         )
         return np.asarray(q, dtype=np.float64)
 
@@ -437,10 +436,10 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
                 f"{backend_method_name} requires one value per query row; "
                 f"got {len(X)} rows and shape {values.shape}"
             )
-        X_pol = self._features(X)
+        features = self._features(X)
         method = getattr(self.partition_tree_, backend_method_name)
         return np.asarray(
-            _call_with_pyo3_panic_translation(method, X_pol, values.tolist()),
+            _call_with_pyo3_panic_translation(method, features, values.tolist()),
             dtype=np.float64,
         )
 
@@ -469,8 +468,8 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
         X = validate_data(
             self, X, accept_sparse=False, reset=False, skip_check_array=True
         )
-        X_pol = self._features(X)
+        features = self._features(X)
         laws = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_proba, X_pol
+            self.partition_tree_.predict_proba, features
         )
         return [PiecewiseDistribution(law, self._public_target_names) for law in laws]

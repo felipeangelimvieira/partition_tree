@@ -11,14 +11,16 @@
 //! class held. With `k` classes and `min_samples_y >= k / 2` the target
 //! partition was never split, leaving an exactly uniform density.
 
+use arrow_array::{ArrayRef, Float64Array, StringArray};
+use estimators::PTFrame;
 use estimators::api::Estimator;
 use partition_tree::estimators::PartitionTree;
-use polars::prelude::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// `n_per_class` rows for each of `k` classes; feature `x` is perfectly
 /// informative, so a working tree must split the target.
-fn synthetic(k: usize, n_per_class: usize) -> (DataFrame, DataFrame) {
+fn synthetic(k: usize, n_per_class: usize) -> (PTFrame, PTFrame) {
     let labels: Vec<String> = (0..k).map(|c| format!("c{c}")).collect();
     let mut xs: Vec<f64> = Vec::new();
     let mut ys: Vec<&str> = Vec::new();
@@ -29,18 +31,14 @@ fn synthetic(k: usize, n_per_class: usize) -> (DataFrame, DataFrame) {
         }
     }
 
-    let x = DataFrame::new(vec![Column::new("x".into(), xs)]).unwrap();
+    let x = PTFrame::from_columns([("x", Arc::new(Float64Array::from(xs)) as ArrayRef)]).unwrap();
 
-    let cats = FrozenCategories::new(labels.iter().map(|s| s.as_str())).unwrap();
-    let y_cat: Series = Series::new("label".into(), ys)
-        .cast(&DataType::from_frozen_categories(cats))
-        .unwrap();
-    let y = DataFrame::new(vec![y_cat.into()]).unwrap();
-
+    let y =
+        PTFrame::from_columns([("label", Arc::new(StringArray::from(ys)) as ArrayRef)]).unwrap();
     (x, y)
 }
 
-fn fit(k: usize, n_per_class: usize, min_samples_y: f64) -> (PartitionTree, DataFrame) {
+fn fit(k: usize, n_per_class: usize, min_samples_y: f64) -> (PartitionTree, PTFrame) {
     let (x, y) = synthetic(k, n_per_class);
     let mut est = PartitionTree::new(
         /* max_leaves */ 101,
@@ -65,7 +63,7 @@ fn fit(k: usize, n_per_class: usize, min_samples_y: f64) -> (PartitionTree, Data
 
 /// Largest spread of any class probability across rows.
 /// `0.0` means every row got the same (uniform) distribution.
-fn proba_spread(fitted: &PartitionTree, x: &DataFrame) -> f64 {
+fn proba_spread(fitted: &PartitionTree, x: &PTFrame) -> f64 {
     let dists = fitted.predict_proba(x).unwrap();
     let per_row: Vec<Vec<f64>> = dists
         .iter()

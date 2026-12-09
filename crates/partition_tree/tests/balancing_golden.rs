@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
+use estimators::PTFrame;
 use estimators::api::Estimator;
 use partition_tree::cell::Cell;
 use partition_tree::conf::original_target_name;
@@ -20,8 +22,8 @@ use partition_tree::rules::{
 };
 use partition_tree::tree::FittedNode;
 use partition_tree::{BalancingPartitionForest, BalancingPartitionTree, Tree};
-use polars::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Snapshot {
@@ -235,35 +237,42 @@ fn stream(seed: u64) -> impl FnMut() -> f64 {
     }
 }
 
-fn continuous_frames(n: usize, d: usize, seed: u64) -> (DataFrame, DataFrame) {
+fn continuous_frames(n: usize, d: usize, seed: u64) -> (PTFrame, PTFrame) {
     let mut next = stream(seed);
     let features: Vec<Vec<f64>> = (0..d).map(|_| (0..n).map(|_| next()).collect()).collect();
     let target: Vec<f64> = (0..n)
         .map(|i| 2.0 * features[0][i] + features[d - 1][i] + 0.3 * next())
         .collect();
-    let x = DataFrame::new(
-        features
-            .into_iter()
-            .enumerate()
-            .map(|(j, values)| Column::new(format!("x{j}").into(), values))
-            .collect(),
-    )
+    let x = PTFrame::from_columns(features.into_iter().enumerate().map(|(j, values)| {
+        (
+            format!("x{j}"),
+            Arc::new(Float64Array::from(values)) as ArrayRef,
+        )
+    }))
     .unwrap();
-    let y = DataFrame::new(vec![Column::new("t".into(), target)]).unwrap();
+    let y = PTFrame::from_columns(vec![(
+        "t",
+        Arc::new(Float64Array::from(target)) as ArrayRef,
+    )])
+    .unwrap();
     (x, y)
 }
 
-fn integer_frames(n: usize, seed: u64) -> (DataFrame, DataFrame) {
+fn integer_frames(n: usize, seed: u64) -> (PTFrame, PTFrame) {
     let mut next = stream(seed);
     let a: Vec<i64> = (0..n).map(|_| (next() * 7.0) as i64).collect();
     let b: Vec<i64> = (0..n).map(|_| (next() * 4.0) as i64).collect();
     let t: Vec<i64> = a.iter().zip(&b).map(|(a, b)| (a + b) % 5).collect();
-    let x = DataFrame::new(vec![Column::new("a".into(), a), Column::new("b".into(), b)]).unwrap();
-    let y = DataFrame::new(vec![Column::new("t".into(), t)]).unwrap();
+    let x = PTFrame::from_columns(vec![
+        ("a", Arc::new(Int64Array::from(a)) as ArrayRef),
+        ("b", Arc::new(Int64Array::from(b)) as ArrayRef),
+    ])
+    .unwrap();
+    let y = PTFrame::from_columns(vec![("t", Arc::new(Int64Array::from(t)) as ArrayRef)]).unwrap();
     (x, y)
 }
 
-fn categorical_frames(n: usize, seed: u64) -> (DataFrame, DataFrame) {
+fn categorical_frames(n: usize, seed: u64) -> (PTFrame, PTFrame) {
     let mut next = stream(seed);
     let levels = ["a", "b", "c", "d"];
     let labels = ["no", "yes"];
@@ -281,26 +290,14 @@ fn categorical_frames(n: usize, seed: u64) -> (DataFrame, DataFrame) {
             labels[usize::from(next() < bias)]
         })
         .collect();
-    let feature_dtype = DataType::from_frozen_categories(FrozenCategories::new(levels).unwrap());
-    let target_dtype = DataType::from_frozen_categories(FrozenCategories::new(labels).unwrap());
-    let x = DataFrame::new(vec![
-        Series::new("g".into(), feature)
-            .cast(&feature_dtype)
-            .unwrap()
-            .into(),
-    ])
-    .unwrap();
-    let y = DataFrame::new(vec![
-        Series::new("t".into(), target)
-            .cast(&target_dtype)
-            .unwrap()
-            .into(),
-    ])
-    .unwrap();
+    let x =
+        PTFrame::from_columns([("g", Arc::new(StringArray::from(feature)) as ArrayRef)]).unwrap();
+    let y =
+        PTFrame::from_columns([("t", Arc::new(StringArray::from(target)) as ArrayRef)]).unwrap();
     (x, y)
 }
 
-fn mixed_with_nulls(n: usize, seed: u64) -> (DataFrame, DataFrame) {
+fn mixed_with_nulls(n: usize, seed: u64) -> (PTFrame, PTFrame) {
     let mut next = stream(seed);
     let levels = ["p", "q", "r"];
     let numeric: Vec<Option<f64>> = (0..n)
@@ -321,24 +318,24 @@ fn mixed_with_nulls(n: usize, seed: u64) -> (DataFrame, DataFrame) {
     let target: Vec<f64> = (0..n)
         .map(|i| numeric[i].unwrap_or(0.0) + counts[i].unwrap_or(0) as f64 * 0.1 + next() * 0.2)
         .collect();
-    let group_dtype = DataType::from_frozen_categories(FrozenCategories::new(levels).unwrap());
-    let x = DataFrame::new(vec![
-        Column::new("num".into(), numeric),
-        Column::new("cnt".into(), counts),
-        Series::new("grp".into(), group)
-            .cast(&group_dtype)
-            .unwrap()
-            .into(),
+    let x = PTFrame::from_columns(vec![
+        ("num", Arc::new(Float64Array::from(numeric)) as ArrayRef),
+        ("cnt", Arc::new(Int64Array::from(counts)) as ArrayRef),
+        ("grp", Arc::new(StringArray::from(group)) as ArrayRef),
     ])
     .unwrap();
-    let y = DataFrame::new(vec![Column::new("t".into(), target)]).unwrap();
+    let y = PTFrame::from_columns(vec![(
+        "t",
+        Arc::new(Float64Array::from(target)) as ArrayRef,
+    )])
+    .unwrap();
     (x, y)
 }
 
 fn fit_tree(
-    x: &DataFrame,
-    y: &DataFrame,
-    weights: Option<&Float64Chunked>,
+    x: &PTFrame,
+    y: &PTFrame,
+    weights: Option<&[f64]>,
     configure: impl Fn(&mut BalancingPartitionTree),
 ) -> Snapshot {
     let mut estimator = BalancingPartitionTree::with_defaults();
@@ -429,7 +426,7 @@ fn balancing_tree_fixtures_match_golden() {
 
     let mut next = stream(99);
     let weight_values: Vec<f64> = (0..400).map(|_| 0.25 + next()).collect();
-    let weights = Float64Chunked::from_vec("w".into(), weight_values);
+    let weights = weight_values;
     actual.insert(
         "tree/continuous_weighted".into(),
         fit_tree(&x, &y, Some(&weights), |_| {}),

@@ -1,8 +1,8 @@
 //! Batch operations on Rust conditional laws.
+use crate::frame::PyPTFrame;
 use partition_tree::ConditionalDistributions;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3_polars::PyDataFrame;
 
 /// Match named observed features and return positions in the original reference.
 #[pyfunction]
@@ -13,12 +13,15 @@ pub(crate) fn _marginal_reference(
     over: Vec<String>,
     reference: &Bound<'_, PyAny>,
     reference_sample_weights: Option<Vec<f64>>,
-) -> PyResult<(Vec<polars::prelude::IdxSize>, Vec<Vec<(usize, f64)>>, Vec<usize>)> {
-    let x = super::observed_features(x)?;
-    let reference = super::observed_features(reference)?;
+) -> PyResult<(Vec<usize>, Vec<Vec<(usize, f64)>>, Vec<usize>)> {
+    let x = PyPTFrame::from_data(x)?;
+    let reference = PyPTFrame::from_data(reference)?;
     py.allow_threads(|| {
         partition_tree::predict::MarginalReference::match_rows(
-            &x, &over, &reference, reference_sample_weights.as_deref(),
+            &x.inner,
+            &over,
+            &reference.inner,
+            reference_sample_weights.as_deref(),
         )
     })
     .map_err(|e| PyValueError::new_err(e.to_string()))
@@ -46,12 +49,18 @@ impl PyConditionalDistributions {
     }
 
     fn weighted_mixture(
-        &self, py: Python<'_>, groups: Vec<Vec<(usize, f64)>>, query_groups: Vec<usize>,
+        &self,
+        py: Python<'_>,
+        groups: Vec<Vec<(usize, f64)>>,
+        query_groups: Vec<usize>,
     ) -> PyResult<Self> {
-        py.allow_threads(|| self.0.take(&(0..self.0.len()).collect::<Vec<_>>())?
-            .weighted_mixture(groups, query_groups))
-            .map(Self::from)
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+        py.allow_threads(|| {
+            self.0
+                .take(&(0..self.0.len()).collect::<Vec<_>>())?
+                .weighted_mixture(groups, query_groups)
+        })
+        .map(Self::from)
+        .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     fn mean(&self, py: Python<'_>) -> PyResult<Vec<f64>> {
@@ -59,24 +68,27 @@ impl PyConditionalDistributions {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn density(&self, py: Python<'_>, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        py.allow_threads(|| self.0.density(&y.0))
+    fn density(&self, py: Python<'_>, y: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+        let y = PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.0.density(&y.inner))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn probability_mass(&self, py: Python<'_>, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        py.allow_threads(|| self.0.probability_mass(&y.0))
+    fn probability_mass(&self, py: Python<'_>, y: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+        let y = PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.0.probability_mass(&y.inner))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn cdf(&self, py: Python<'_>, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        py.allow_threads(|| self.0.cdf(&y.0))
+    fn cdf(&self, py: Python<'_>, y: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+        let y = PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.0.cdf(&y.inner))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn quantile(&self, py: Python<'_>, probabilities: Vec<f64>) -> PyResult<PyDataFrame> {
+    fn quantile(&self, py: Python<'_>, probabilities: Vec<f64>) -> PyResult<PyPTFrame> {
         py.allow_threads(|| self.0.quantile(&probabilities))
-            .map(PyDataFrame)
+            .map(PyPTFrame::from)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 }

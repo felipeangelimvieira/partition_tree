@@ -6,7 +6,7 @@ use estimators::api::PredictError;
 use crate::dataset_view::QuantizedContinuousSpec;
 use crate::rules::QuantizedContinuousInterval;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct QuantizedMassRun {
     low_idx: i64,
     high_idx: i64,
@@ -39,7 +39,7 @@ impl QuantizedMassRun {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct QuantizedRunDistribution {
     target_column: String,
     resolution: f64,

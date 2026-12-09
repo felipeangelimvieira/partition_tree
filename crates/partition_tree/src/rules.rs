@@ -463,7 +463,6 @@ impl fmt::Display for BelongsToGeneric<usize> {
 // Alias for usize-coded categories.
 pub type BelongsTo = BelongsToGeneric<usize>;
 
-// Convenience aliases for common Polars physical types
 pub type BelongsToU8 = BelongsToGeneric<u8>;
 pub type BelongsToU16 = BelongsToGeneric<u16>;
 pub type BelongsToU32 = BelongsToGeneric<u32>;

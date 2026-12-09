@@ -128,27 +128,13 @@ def test_treatment_schema_checks_survive_conversion(estimators):
         model.predict_density(X, pl.DataFrame({"dose": [0, 1]}).cast({"dose": pl.Datetime}))
 
 
-def test_unsigned_polars_integer_input_reports_unsupported_dtype(estimators):
+def test_nullable_unsigned_integer_inputs_match_signed_inputs(estimators):
     model, _ = estimators
     unsigned = pl.DataFrame({"id": [2**54, 2**54 + 1, None]}, schema={"id": pl.UInt64})
-    numeric = pl.DataFrame({"dose": [0.0, 1.0, 0.0]})
-
-    with pytest.raises(ValueError, match="Int32 or Int64"):
-        model.fit(unsigned, numeric)
-    with pytest.raises(ValueError, match="Int32 or Int64"):
-        model.fit(numeric, unsigned)
-
-
-@pytest.mark.parametrize("dtype", [pl.Int16, pl.UInt64])
-def test_marginal_rejects_unsupported_reference_integer_dtype(estimators, dtype):
-    model, _ = estimators
-    X = pl.DataFrame({"site": [0, 1], "group": ["a", "b"]})
-    t = pl.DataFrame({"dose": [0.0, 1.0]})
-    model.fit(X, t)
-
-    reference = X.cast({"site": dtype})
-    with pytest.raises(ValueError, match="Int32 or Int64.*site"):
-        model.predict_marginal(X.select("group"), over=["site"], reference=reference)
+    signed = unsigned.cast(pl.Int64)
+    t = pl.DataFrame({"dose": [0.0, 1.0, 0.0]})
+    expected = model.fit(signed, t).predict_density(signed, t)
+    np.testing.assert_allclose(model.fit(unsigned, t).predict_density(unsigned, t), expected)
 
 
 def test_predictions_require_fitted_estimator(estimators):
@@ -224,3 +210,50 @@ def test_marginal_treatment_laws_accept_original_boolean_queries(estimators, dty
     selected = query[[0, 1]] if backend == "polars" else query.iloc[[0, 1]]
     np.testing.assert_allclose(mixture.density(selected), [1.0, 1.0])
     np.testing.assert_allclose(mixture.probability_mass(selected), mass[:2])
+
+
+def test_native_frames_retain_treatment_resolution_and_reference_metadata(estimators):
+    from partition_tree import PTFrame
+
+    model, native = estimators
+    x = PTFrame.from_data({"x": [0.0, 0.0, 1.0, 1.0] * 4})
+    y = PTFrame.from_data({"dose": [0.1, 0.4, 1.0, 1.3] * 4}).with_field(
+        "dose", logical_dtype="quantized_continuous", resolution=0.5
+    )
+    native.fit(x, y)
+    model.fit(x, y)
+    np.testing.assert_allclose(model.predict_density(x, y).ravel(), native.predict_density_ratio(x, y))
+    law = model.predict_marginal(x.select([]), over=["x"], reference=x)
+    queries = PTFrame.from_data({"dose": [0.0, 0.5, 1.0, 1.5] * 4})
+    expected = native.predict_marginal(x.select([]), over=["x"], reference=x).probability_mass(queries)
+    np.testing.assert_allclose(law.probability_mass(queries), expected)
+    assert np.all(np.asarray(expected) > 0)
+    unsupported = x.with_field("x", reference_measure="lebesgue_plus_zero_atom", atom_weight=0.5)
+    with pytest.raises(ValueError, match="reference"):
+        model.predict_proba(unsupported)
+
+
+@pytest.mark.parametrize("native_fit", [False, True])
+def test_boolean_treatment_atoms_match_across_frame_types(estimators, native_fit):
+    from partition_tree import PTFrame
+
+    model, _ = estimators
+    x = pd.DataFrame({"x": [1.0] * 4})
+    y = pd.DataFrame({"treated": pd.array([False, True, True, None], dtype="boolean")})
+    native_y = PTFrame.from_data(y)
+    model.set_params(max_leaves=1).fit(x, native_y if native_fit else y)
+    law = model.predict_marginal(x, over=[], reference=x)
+    np.testing.assert_allclose(law.probability_mass(y if native_fit else native_y), [.25, .5, .5, .25])
+
+
+@pytest.mark.parametrize("classifier", [False, True])
+def test_class_label_extraction_checks_declared_reference_measure(classifier):
+    from partition_tree import PTFrame, skcausal, sklearn
+
+    x = PTFrame.from_data({"x": [1., 2., 3., 4.]})
+    t = PTFrame.from_data({"class": ["a", "b", "a", "b"]}).with_field(
+        "class", reference_measure="lebesgue_plus_zero_atom", atom_weight=0.25
+    )
+    model = sklearn.PartitionTreeClassifier() if classifier else skcausal.PartitionTreeDensity()
+    with pytest.raises(ValueError, match="reference"):
+        model.fit(x, t)

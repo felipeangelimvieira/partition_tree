@@ -1,7 +1,7 @@
 //! Scalar piecewise-linear monotone maps on `[0,1] → [0,1]`.
 //!
 //! Used to represent a layer's conditional CDF `Φ_t(·|x)`, its damped form
-//! `Ψ_t`, and composed maps. Pure numeric code — no tree or Polars deps.
+//! `Ψ_t`, and composed maps.
 
 #[path = "precise_transport.rs"]
 mod precise;

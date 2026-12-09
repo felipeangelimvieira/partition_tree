@@ -10,7 +10,7 @@ use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
 use estimators::api::PredictError;
-use polars::prelude::{DataFrame, NamedFrom, PlSmallStr, Series};
+
 use rayon::prelude::*;
 
 use crate::artifact::{LoadError, LoadOptions, SaveError};
@@ -20,6 +20,11 @@ use crate::predict::{
     OutcomeRegion, PiecewiseConstantDistribution, PredictionSchema,
 };
 use crate::tree::{FittedNode, LeafInfo, SplitRecord, Tree};
+
+enum PointValues {
+    Numeric(Vec<f64>),
+    Labels(Vec<String>),
+}
 
 /// Prediction-sufficient payload for one partition-tree leaf.
 ///
@@ -295,19 +300,37 @@ impl PartitionTreePredictor {
             .collect())
     }
 
-    /// Predicts point summaries using only compact state and recreates the
-    /// established Polars output convention for every target dtype.
-    pub fn predict_mean(&self, dataset: &dyn DatasetView) -> Result<DataFrame, PredictError> {
-        let means = self.predict_mean_vectors(dataset)?;
-        self.mean_vectors_to_dataframe(&means)
+    pub fn predict_frame(
+        &self,
+        dataset: &dyn DatasetView,
+    ) -> Result<estimators::PTFrame, PredictError> {
+        self.mean_vectors_to_frame(&self.predict_mean_vectors(dataset)?)
     }
 
-    /// Converts already-computed mean vectors into deterministic target
-    /// columns. Forest prediction reuses this after ensemble merging.
-    pub fn mean_vectors_to_dataframe(
+    pub fn mean_vectors_to_frame(
+        &self,
+        means: &[MeanVector],
+    ) -> Result<estimators::PTFrame, PredictError> {
+        use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray};
+        let columns = self
+            .point_columns(means)?
+            .into_iter()
+            .map(|(name, values)| {
+                let array: ArrayRef = match values {
+                    PointValues::Numeric(values) => Arc::new(Float64Array::from(values)),
+                    PointValues::Labels(values) => Arc::new(StringArray::from(values)),
+                };
+                (crate::conf::original_target_name(name), array)
+            });
+        let batch = RecordBatch::try_from_iter(columns)
+            .map_err(|error| invalid_prediction(error.to_string()))?;
+        estimators::PTFrame::from_batch(batch).map_err(invalid_prediction)
+    }
+
+    fn point_columns(
         &self,
         mean_vectors: &[MeanVector],
-    ) -> Result<DataFrame, PredictError> {
+    ) -> Result<Vec<(&str, PointValues)>, PredictError> {
         let mut targets = self
             .schema()
             .axes()
@@ -339,7 +362,7 @@ impl PartitionTreePredictor {
                                 .unwrap_or(f64::NAN)
                         })
                         .collect::<Vec<_>>();
-                    columns.push(Series::new(PlSmallStr::from_str(&axis.name), values).into());
+                    columns.push((&*axis.name, PointValues::Numeric(values)));
                 }
                 LogicalDType::Categorical => {
                     let rule = canonical_root_rule(&self.root_rules, axis_id)?;
@@ -366,13 +389,11 @@ impl PartitionTreePredictor {
                             _ => "unknown".to_string(),
                         })
                         .collect::<Vec<_>>();
-                    columns.push(Series::new(PlSmallStr::from_str(&axis.name), values).into());
+                    columns.push((&*axis.name, PointValues::Labels(values)));
                 }
             }
         }
-        DataFrame::new(columns).map_err(|error| {
-            invalid_prediction(format!("failed to build prediction DataFrame: {error}"))
-        })
+        Ok(columns)
     }
 
     /// Target metadata in the same deterministic name order as [`Tree`].
@@ -2223,15 +2244,6 @@ where
                         ),
                     ));
                 }
-            }
-            None if matches!(axis.dtype, LogicalDType::QuantizedContinuous(_)) => {
-                // Quantization is a configured interpretation rather than an
-                // inferable physical dtype. Reconstruction must retain the
-                // exact override that defined the fitted lattice.
-                return Err(invalid_artifact(
-                    format!("params.dtype_overrides.{}", axis.name),
-                    "quantized-continuous fitted axes require their defining dtype override",
-                ));
             }
             None => {}
         }

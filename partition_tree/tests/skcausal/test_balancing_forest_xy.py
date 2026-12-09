@@ -28,7 +28,7 @@ def test_forest_xy_normalizes_final_weights(mean, categorical, weighted):
     weights = np.arange(len(X), dtype=float) if weighted else np.ones(len(X))
     if weighted:
         for estimator in (raw, model):
-            estimator.estimator_.fit(xp, tp, pl.DataFrame({"sample_weights": weights}))
+            estimator.estimator_.fit(xp, tp, weights)
     raw_ratio = raw.predict_density(X, t).ravel()
     ratio = model.predict_density(X, t).ravel()
     assert np.average(1 / ratio, weights=weights) == pytest.approx(1.0)
@@ -36,7 +36,7 @@ def test_forest_xy_normalizes_final_weights(mean, categorical, weighted):
     np.testing.assert_allclose(model.predict_density(X.iloc[:1], t.iloc[:1]).ravel(), ratio[:1])
     for i, distribution in enumerate(model.predict_proba(X)):
         cells = distribution.cells()
-        matched = membership(cells, tp.slice(i, 1)).ravel()
+        matched = membership(cells, t.iloc[[i]]).ravel()
         actual = sum(cell["normalized_ratio"] for cell, keep in zip(cells, matched) if keep)
         assert actual == pytest.approx(ratio[i])
     assert model.estimator_.mutual_information() == pytest.approx(

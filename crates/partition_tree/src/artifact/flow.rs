@@ -26,7 +26,6 @@ use crate::{
     predict::{AxisRole, AxisSpec, CompactRule, PredictionSchema},
     split_result::SplitKind,
 };
-use polars::prelude::{DataType, Schema};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
 
@@ -340,100 +339,6 @@ impl Base {
     }
 }
 
-// Physical input dtypes preserve the fitted Polars schema, independently of logical overrides.
-#[derive(Serialize, Deserialize)]
-enum Physical {
-    Null,
-    F32,
-    F64,
-    I32,
-    I64,
-    String,
-    Categorical {
-        name: WireString,
-        namespace: WireString,
-        bits: u8,
-    },
-    Enum(WireVec<WireString>),
-}
-impl Physical {
-    fn encode(dtype: &DataType) -> Result<Self, SaveError> {
-        use polars::prelude::CategoricalPhysical;
-        Ok(match dtype {
-            DataType::Null => Self::Null,
-            DataType::Float32 => Self::F32,
-            DataType::Float64 => Self::F64,
-            DataType::Int32 => Self::I32,
-            DataType::Int64 => Self::I64,
-            DataType::String => Self::String,
-            DataType::Categorical(c, _) => Self::Categorical {
-                name: c.name().to_string().into(),
-                namespace: c.namespace().to_string().into(),
-                bits: match c.physical() {
-                    CategoricalPhysical::U8 => 8,
-                    CategoricalPhysical::U16 => 16,
-                    CategoricalPhysical::U32 => 32,
-                },
-            },
-            DataType::Enum(c, _) => Self::Enum(
-                c.categories()
-                    .values_iter()
-                    .map(WireString::from)
-                    .collect::<Vec<_>>()
-                    .into(),
-            ),
-            other => {
-                return Err(SaveError::not_representable(format!(
-                    "unsupported Flow feature dtype {other}"
-                )));
-            }
-        })
-    }
-    fn decode(self, budget: &mut LoadBudget) -> Result<DataType, LoadError> {
-        use polars::prelude::{CategoricalPhysical, Categories, FrozenCategories};
-        Ok(match self {
-            Self::Null => DataType::Null,
-            Self::F32 => DataType::Float32,
-            Self::F64 => DataType::Float64,
-            Self::I32 => DataType::Int32,
-            Self::I64 => DataType::Int64,
-            Self::String => DataType::String,
-            Self::Categorical {
-                name,
-                namespace,
-                bits,
-            } => {
-                budget.charge_bytes(512 + name.len() as u64 + namespace.len() as u64)?;
-                let physical = match bits {
-                    8 => CategoricalPhysical::U8,
-                    16 => CategoricalPhysical::U16,
-                    32 => CategoricalPhysical::U32,
-                    _ => {
-                        return Err(invalid_artifact(
-                            "schema.physical",
-                            "invalid categorical index width",
-                        ));
-                    }
-                };
-                DataType::from_categories(Categories::new(
-                    name.into_inner().into(),
-                    namespace.into_inner().into(),
-                    physical,
-                ))
-            }
-            Self::Enum(names) => {
-                for name in names.iter() {
-                    budget.charge_bytes(256 + 2 * name.len() as u64)?;
-                }
-                DataType::from_frozen_categories(
-                    FrozenCategories::new(names.iter().map(|n| n.as_ref()))
-                        .map_err(|e| invalid_artifact("schema.physical", e.to_string()))?,
-                )
-            }
-        })
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct RootRule {
     axis: u32,
@@ -457,7 +362,6 @@ struct Fitted {
     base: Base,
     target: WireString,
     axes: PredictionSchemaV0,
-    physical: WireVec<Physical>,
     roots: WireVec<RootRule>,
     members: WireVec<Member>,
 }
@@ -470,7 +374,7 @@ struct Artifact {
     col_subsample_per_tree: Option<f64>,
 }
 
-fn fitted_schema(m: &FlowPartitionTree) -> Result<(PredictionSchema, Vec<Physical>), SaveError> {
+fn fitted_schema(m: &FlowPartitionTree) -> Result<PredictionSchema, SaveError> {
     let schema = m
         .feature_schema
         .as_ref()
@@ -480,24 +384,11 @@ fn fitted_schema(m: &FlowPartitionTree) -> Result<(PredictionSchema, Vec<Physica
         .as_ref()
         .ok_or_else(|| SaveError::not_representable("missing categorical dictionaries"))?;
     let mut axes = Vec::new();
-    let mut physical = Vec::new();
-    for (name, dtype) in schema.iter() {
-        physical.push(Physical::encode(dtype)?);
-        let logical = m
-            .dtype_overrides
-            .get(name.as_str())
-            .copied()
-            .unwrap_or_else(|| match dtype {
-                DataType::Categorical(_, _) | DataType::Enum(_, _) | DataType::String => {
-                    LogicalDType::Categorical
-                }
-                DataType::Int32 | DataType::Int64 => LogicalDType::Integer,
-                _ => LogicalDType::Continuous,
-            });
+    for (name, logical) in schema {
         axes.push(AxisSpec {
             name: name.to_string(),
             role: AxisRole::Feature,
-            dtype: logical,
+            dtype: *logical,
             categories: labels
                 .get(name.as_str())
                 .cloned()
@@ -511,11 +402,8 @@ fn fitted_schema(m: &FlowPartitionTree) -> Result<(PredictionSchema, Vec<Physica
         dtype: LogicalDType::Continuous,
         categories: Box::default(),
     });
-    Ok((
-        PredictionSchema::try_from_axes(axes, &LoadOptions::default())
-            .map_err(SaveError::not_representable)?,
-        physical,
-    ))
+    PredictionSchema::try_from_axes(axes, &LoadOptions::default())
+        .map_err(SaveError::not_representable)
 }
 
 impl Fitted {
@@ -539,7 +427,7 @@ impl Fitted {
             .y_col
             .clone()
             .ok_or_else(|| SaveError::not_representable("missing fitted outcome name"))?;
-        let (axes, physical) = fitted_schema(m)?;
+        let axes = fitted_schema(m)?;
         let ids = axes
             .axes()
             .iter()
@@ -599,7 +487,6 @@ impl Fitted {
             base: Base::encode(base),
             target: target.into(),
             axes: PredictionSchemaV0::try_from_runtime(&axes)?,
-            physical: physical.into(),
             roots: roots.into(),
             members: members.into(),
         }))
@@ -639,7 +526,7 @@ impl Fitted {
             ));
         }
         let axes = self.axes.into_runtime_with_budget(o, budget)?;
-        let features = self.physical.len();
+        let features = axes.axes().len().saturating_sub(1);
         if axes.axes().len() != features + 1
             || !axes.axes()[..features]
                 .iter()
@@ -656,8 +543,8 @@ impl Fitted {
             ));
         }
         let mut labels = HashMap::new();
-        let mut physical = Schema::default();
-        for (a, p) in axes.axes().iter().zip(self.physical.into_inner()) {
+        let mut feature_schema = Vec::with_capacity(features);
+        for a in &axes.axes()[..features] {
             let cost = a
                 .categories
                 .iter()
@@ -668,7 +555,7 @@ impl Fitted {
             if a.dtype == LogicalDType::Categorical {
                 labels.insert(a.name.clone(), a.categories.to_vec());
             }
-            physical.insert(a.name.as_str().into(), p.decode(budget)?);
+            feature_schema.push((a.name.clone(), a.dtype));
         }
 
         let base = self.base.decode()?;
@@ -782,13 +669,13 @@ impl Fitted {
         m.target_kind = Some(kind);
         m.y_col = Some(self.target.into_inner());
         m.members = members;
-        m.feature_schema = Some(physical);
+        m.feature_schema = Some(feature_schema);
         m.feature_category_labels = Some(labels);
         Ok(())
     }
 }
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 impl ModelPersistence for FlowPartitionTree {
     const MODEL_KIND: ModelKind = ModelKind::FlowPartitionTree;

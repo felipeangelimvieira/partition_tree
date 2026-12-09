@@ -5,14 +5,19 @@ from sklearn.base import clone
 from skcausal.density.base import BaseDensityEstimator
 from skcausal.density.sklearn import SklearnCategoricalDensity
 
-from partition_tree import sklearn, skpro
+from partition_tree import PTFrame, sklearn, skpro
+from partition_tree.skcausal._native_input import NativeDensityInputs, treatment_dataframe
 from partition_tree.utils import (
     _prepare_density_prediction_data,
     _prepare_density_training_data,
 )
 
 
-class _ConditionalTreatmentDensity(BaseDensityEstimator):
+class _CategoricalDensity(NativeDensityInputs, SklearnCategoricalDensity):
+    pass
+
+
+class _ConditionalTreatmentDensity(NativeDensityInputs, BaseDensityEstimator):
     """Evaluate the fitted treatment law at each observed treatment.
 
     Pass an unfitted `estimator` to configure the model. Use a probabilistic
@@ -33,7 +38,7 @@ class _ConditionalTreatmentDensity(BaseDensityEstimator):
         X, t = super()._check_and_transform(X, t, is_fit=is_fit)
         if len(X) != len(t):
             raise ValueError("Covariates and treatments must have the same number of rows.")
-        return X, t.set_axis(X.index)
+        return X, t if isinstance(t, PTFrame) or isinstance(X, PTFrame) else t.set_axis(X.index)
 
     def _fit(self, X, t):
         treatment_type = next(iter(self._t_metadata["t_column_types"].values()))
@@ -42,7 +47,8 @@ class _ConditionalTreatmentDensity(BaseDensityEstimator):
         if self._is_categorical:
             if estimator is None:
                 estimator = self._classifier()
-            fitted = SklearnCategoricalDensity(classifier=estimator).fit(X, t)
+            labels = treatment_dataframe(t) if isinstance(t, PTFrame) else t
+            fitted = _CategoricalDensity(classifier=estimator).fit(X, labels)
         else:
             fitted = self._regressor() if estimator is None else clone(estimator)
             fitted.fit(X, t)
@@ -51,6 +57,8 @@ class _ConditionalTreatmentDensity(BaseDensityEstimator):
         return self
 
     def _predict_density(self, X, t):
+        if isinstance(t, PTFrame):
+            t = treatment_dataframe(t)
         if self._is_categorical:
             return self.estimator_.predict_density(X, t)
         law = self.estimator_.predict_proba(X)

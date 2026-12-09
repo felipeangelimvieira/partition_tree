@@ -346,13 +346,14 @@ mod tests {
     use crate::binning::{BinBoundary, MISSING_BIN};
     use crate::cell::Cell;
     use crate::conf::target_name;
-    use crate::dataset_view::{DatasetView, LogicalDType, PolarsDatasetView};
+    use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
     use crate::dtype_plugin::DTypeRegistry;
     use crate::loss::{CellStats, ConditionalLogLoss, LossFunc};
     use crate::node::Node;
     use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions};
     use crate::split_searcher::{SplitSearcher, XSplitStrategy};
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
+    use estimators::PTFrame;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use std::collections::HashMap;
@@ -406,18 +407,20 @@ mod tests {
         Quantized,
     }
 
-    fn numeric_dataset(case: NumericCase, include_missing: bool) -> PolarsDatasetView {
-        let target = Column::new(
-            target_name("y").as_str().into(),
-            &[10.0_f64, 12.0, 11.0, 45.0, 40.0, 42.0, 43.0, 44.0],
+    fn numeric_dataset(case: NumericCase, include_missing: bool) -> NativeDataset {
+        let target = (
+            target_name("y"),
+            Arc::new(Float64Array::from(vec![
+                10.0_f64, 12.0, 11.0, 45.0, 40.0, 42.0, 43.0, 44.0,
+            ])) as ArrayRef,
         );
 
         match case {
             NumericCase::Continuous => {
                 let x = if include_missing {
-                    Column::new(
-                        "x".into(),
-                        &[
+                    (
+                        "x".to_owned(),
+                        Arc::new(Float64Array::from(vec![
                             Some(1.0_f64),
                             Some(2.0),
                             Some(2.0),
@@ -426,18 +429,27 @@ mod tests {
                             Some(5.0),
                             Some(6.0),
                             Some(6.0),
-                        ],
+                        ])) as ArrayRef,
                     )
                 } else {
-                    Column::new("x".into(), &[1.0_f64, 2.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+                    (
+                        "x".to_owned(),
+                        Arc::new(Float64Array::from(vec![
+                            1.0_f64, 2.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0,
+                        ])) as ArrayRef,
+                    )
                 };
-                PolarsDatasetView::new(&DataFrame::new(vec![x, target]).unwrap())
+                NativeDataset::presorted(
+                    &PTFrame::from_columns([x, target]).unwrap(),
+                    &Default::default(),
+                )
+                .unwrap()
             }
             NumericCase::Integer => {
                 let x = if include_missing {
-                    Column::new(
-                        "x".into(),
-                        &[
+                    (
+                        "x".to_owned(),
+                        Arc::new(Int64Array::from(vec![
                             Some(1_i64),
                             Some(2),
                             Some(2),
@@ -446,18 +458,25 @@ mod tests {
                             Some(5),
                             Some(6),
                             Some(6),
-                        ],
+                        ])) as ArrayRef,
                     )
                 } else {
-                    Column::new("x".into(), &[1_i64, 2, 2, 3, 4, 5, 6, 7])
+                    (
+                        "x".to_owned(),
+                        Arc::new(Int64Array::from(vec![1_i64, 2, 2, 3, 4, 5, 6, 7])) as ArrayRef,
+                    )
                 };
-                PolarsDatasetView::new(&DataFrame::new(vec![x, target]).unwrap())
+                NativeDataset::presorted(
+                    &PTFrame::from_columns([x, target]).unwrap(),
+                    &Default::default(),
+                )
+                .unwrap()
             }
             NumericCase::Quantized => {
                 let x = if include_missing {
-                    Column::new(
-                        "x".into(),
-                        &[
+                    (
+                        "x".to_owned(),
+                        Arc::new(Float64Array::from(vec![
                             Some(0.5_f64),
                             Some(1.0),
                             Some(1.0),
@@ -466,18 +485,23 @@ mod tests {
                             Some(2.5),
                             Some(3.0),
                             Some(3.0),
-                        ],
+                        ])) as ArrayRef,
                     )
                 } else {
-                    Column::new("x".into(), &[0.5_f64, 1.0, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5])
+                    (
+                        "x".to_owned(),
+                        Arc::new(Float64Array::from(vec![
+                            0.5_f64, 1.0, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5,
+                        ])) as ArrayRef,
+                    )
                 };
-                let df = DataFrame::new(vec![x, target]).unwrap();
+                let df = PTFrame::from_columns([x, target]).unwrap();
                 let mut overrides = HashMap::new();
                 overrides.insert(
                     "x".to_string(),
                     LogicalDType::quantized_continuous(0.5).unwrap(),
                 );
-                PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap()
+                NativeDataset::presorted(&df, &overrides).unwrap()
             }
         }
     }
@@ -637,13 +661,25 @@ mod tests {
 
     #[test]
     fn approximate_histogram_candidates_stop_at_bin_edges() {
-        let dataset = PolarsDatasetView::new(
-            &df![
-                "x" => (0..8).map(f64::from).collect::<Vec<_>>(),
-                target_name("y").as_str() => vec![0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-            ]
+        let dataset = NativeDataset::presorted(
+            &PTFrame::from_columns([
+                (
+                    "x".to_owned(),
+                    Arc::new(Float64Array::from(
+                        (0..8).map(f64::from).collect::<Vec<_>>(),
+                    )) as ArrayRef,
+                ),
+                (
+                    target_name("y"),
+                    Arc::new(Float64Array::from(vec![
+                        0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0,
+                    ])) as ArrayRef,
+                ),
+            ])
             .unwrap(),
-        );
+            &Default::default(),
+        )
+        .unwrap();
         let node = Node::root(&dataset, root_cell(&dataset));
         let strategy = HistogramXSplitStrategy::fit(&dataset, 3).unwrap();
         let feature = strategy.bins.column("x").unwrap();
@@ -686,13 +722,25 @@ mod tests {
 
     #[test]
     fn histogram_candidate_cap_clips_retained_boundaries() {
-        let dataset = PolarsDatasetView::new(
-            &df![
-                "x" => (0..8).map(f64::from).collect::<Vec<_>>(),
-                target_name("y").as_str() => vec![0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-            ]
+        let dataset = NativeDataset::presorted(
+            &PTFrame::from_columns([
+                (
+                    "x".to_owned(),
+                    Arc::new(Float64Array::from(
+                        (0..8).map(f64::from).collect::<Vec<_>>(),
+                    )) as ArrayRef,
+                ),
+                (
+                    target_name("y"),
+                    Arc::new(Float64Array::from(vec![
+                        0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0,
+                    ])) as ArrayRef,
+                ),
+            ])
             .unwrap(),
-        );
+            &Default::default(),
+        )
+        .unwrap();
         let node = Node::root(&dataset, root_cell(&dataset));
         let strategy = HistogramXSplitStrategy::fit(&dataset, 8).unwrap();
         let loss = PreferredLeftMassLoss { preferred: 1.0 };
@@ -724,13 +772,25 @@ mod tests {
 
     #[test]
     fn histogram_enforces_child_restrictions_and_gain_floor() {
-        let dataset = PolarsDatasetView::new(
-            &df![
-                "x" => (0..8).map(f64::from).collect::<Vec<_>>(),
-                target_name("y").as_str() => vec![0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-            ]
+        let dataset = NativeDataset::presorted(
+            &PTFrame::from_columns([
+                (
+                    "x".to_owned(),
+                    Arc::new(Float64Array::from(
+                        (0..8).map(f64::from).collect::<Vec<_>>(),
+                    )) as ArrayRef,
+                ),
+                (
+                    target_name("y"),
+                    Arc::new(Float64Array::from(vec![
+                        0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0,
+                    ])) as ArrayRef,
+                ),
+            ])
             .unwrap(),
-        );
+            &Default::default(),
+        )
+        .unwrap();
         let node = Node::root(&dataset, root_cell(&dataset));
         let strategy = HistogramXSplitStrategy::fit(&dataset, 8).unwrap();
         let loss = PreferredLeftMassLoss { preferred: 4.0 };
@@ -831,16 +891,32 @@ mod tests {
 
     #[test]
     fn histogram_can_uniquely_route_missing_values_right() {
-        let dataset = PolarsDatasetView::new(
-            &df![
-                "x" => &[
-                    Some(0.0), Some(0.0), Some(1.0), Some(1.0),
-                    Some(2.0), Some(2.0), None, None,
-                ],
-                target_name("y").as_str() => &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-            ]
+        let dataset = NativeDataset::presorted(
+            &PTFrame::from_columns([
+                (
+                    "x".to_owned(),
+                    Arc::new(Float64Array::from(vec![
+                        Some(0.0),
+                        Some(0.0),
+                        Some(1.0),
+                        Some(1.0),
+                        Some(2.0),
+                        Some(2.0),
+                        None,
+                        None,
+                    ])) as ArrayRef,
+                ),
+                (
+                    target_name("y"),
+                    Arc::new(Float64Array::from(vec![
+                        0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+                    ])) as ArrayRef,
+                ),
+            ])
             .unwrap(),
-        );
+            &Default::default(),
+        )
+        .unwrap();
         let node = target_left_child(&dataset, 0.5);
         let strategy = HistogramXSplitStrategy::fit(&dataset, 8).unwrap();
         let split = histogram_x_candidate(&strategy, &dataset, &node);
@@ -885,14 +961,31 @@ mod tests {
 
     #[test]
     fn histogram_multi_column_winner_is_deterministic() {
-        let dataset = PolarsDatasetView::new(
-            &df![
-                "x_signal" => &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-                "x_noise" => &[0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0],
-                target_name("y").as_str() => &[0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0],
-            ]
+        let dataset = NativeDataset::presorted(
+            &PTFrame::from_columns([
+                (
+                    "x_signal".to_owned(),
+                    Arc::new(Float64Array::from(vec![
+                        0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0,
+                    ])) as ArrayRef,
+                ),
+                (
+                    "x_noise".to_owned(),
+                    Arc::new(Float64Array::from(vec![
+                        0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0,
+                    ])) as ArrayRef,
+                ),
+                (
+                    target_name("y"),
+                    Arc::new(Float64Array::from(vec![
+                        0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0,
+                    ])) as ArrayRef,
+                ),
+            ])
             .unwrap(),
-        );
+            &Default::default(),
+        )
+        .unwrap();
         let node = target_left_child(&dataset, 0.5);
         let strategy = HistogramXSplitStrategy::fit(&dataset, 8).unwrap();
         let searcher = SplitSearcher::new(Arc::new(DTypeRegistry::default()));
@@ -948,20 +1041,28 @@ mod tests {
 
     #[test]
     fn integer_feature_candidates_route_the_midpoint_right() {
-        let frame = df![
-            "x" => [0_i64, 0, 10, 10],
-            target_name("y").as_str() => [0.0, 0.1, 1.0, 1.1],
-        ]
+        let frame = PTFrame::from_columns([
+            (
+                "x".to_owned(),
+                Arc::new(Int64Array::from(vec![0_i64, 0, 10, 10])) as ArrayRef,
+            ),
+            (
+                target_name("y"),
+                Arc::new(Float64Array::from(vec![0.0, 0.1, 1.0, 1.1])) as ArrayRef,
+            ),
+        ])
         .unwrap();
-        let dataset = PolarsDatasetView::try_with_dtype_overrides(
-            &frame,
-            &[("x".to_owned(), LogicalDType::Integer)].into(),
-        )
-        .unwrap();
+        let dataset =
+            NativeDataset::presorted(&frame, &[("x".to_owned(), LogicalDType::Integer)].into())
+                .unwrap();
         let node = Node::root(&dataset, root_cell(&dataset));
         let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
-        let probe_frame = df!["x" => [0_i64, 4, 5, 9, 10]].unwrap();
-        let probes = PolarsDatasetView::try_with_dtype_overrides(
+        let probe_frame = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Int64Array::from(vec![0_i64, 4, 5, 9, 10])) as ArrayRef,
+        )])
+        .unwrap();
+        let probes = NativeDataset::presorted(
             &probe_frame,
             &[("x".to_owned(), LogicalDType::Integer)].into(),
         )
@@ -1003,12 +1104,18 @@ mod tests {
 
     #[test]
     fn histogram_rejects_sub_epsilon_continuous_boundary_like_exact() {
-        let df = DataFrame::new(vec![
-            Column::new("x".into(), &[0.0_f64, f64::EPSILON / 2.0]),
-            Column::new(target_name("y").as_str().into(), &[0.0_f64, 1.0]),
+        let df = PTFrame::from_columns([
+            (
+                "x".to_owned(),
+                Arc::new(Float64Array::from(vec![0.0_f64, f64::EPSILON / 2.0])) as ArrayRef,
+            ),
+            (
+                target_name("y"),
+                Arc::new(Float64Array::from(vec![0.0_f64, 1.0])) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let node = Node::root(&dataset, root_cell(&dataset));
         let strategy = HistogramXSplitStrategy::fit(&dataset, 4).unwrap();
         assert_eq!(strategy.bins.column("x").unwrap().n_bins(), 2);
@@ -1126,16 +1233,19 @@ mod tests {
 
     #[test]
     fn categorical_only_features_need_no_histogram_strategy_state() {
-        let labels = FrozenCategories::new(["a", "b"]).unwrap();
-        let x = Series::new("x".into(), ["a", "b", "a", "b"])
-            .cast(&DataType::from_frozen_categories(labels))
-            .unwrap();
-        let frame = DataFrame::new(vec![
+        let x = (
+            "x".to_owned(),
+            Arc::new(StringArray::from(vec!["a", "b", "a", "b"])) as ArrayRef,
+        );
+        let frame = PTFrame::from_columns([
             x.into(),
-            Column::new(target_name("y").as_str().into(), [0.0_f64, 1.0, 2.0, 3.0]),
+            (
+                target_name("y"),
+                Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 3.0])) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
         for kind in [SplitKind::XSplit, SplitKind::YSplit] {
             assert!(strategy.for_children(kind).is_none());
@@ -1220,12 +1330,18 @@ mod tests {
 
     #[test]
     fn fit_for_rows_excludes_ineligible_values_from_boundaries() {
-        let df = DataFrame::new(vec![
-            Column::new("x".into(), &[0.0_f64, 1.0, 2.0, 1000.0]),
-            Column::new(target_name("y").as_str().into(), &[0.0_f64, 1.0, 2.0, 3.0]),
+        let df = PTFrame::from_columns([
+            (
+                "x".to_owned(),
+                Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 1000.0])) as ArrayRef,
+            ),
+            (
+                target_name("y"),
+                Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 3.0])) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
 
         let strategy = HistogramXSplitStrategy::fit_for_rows(&dataset, 2, &[0, 1, 2]).unwrap();
 

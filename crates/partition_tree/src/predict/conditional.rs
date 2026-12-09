@@ -1,13 +1,15 @@
 //! Row-aligned conditional probability queries for geometric outcome measures.
 use std::sync::Arc;
 
+use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, UInt64Array};
+use arrow_schema::DataType;
+use estimators::PTFrame;
 use estimators::api::PredictError;
-use polars::prelude::*;
 use rayon::prelude::*;
 
 use super::{AxisRole, CompactRule, PiecewiseConstantDistribution, PredictionSchema};
-use crate::conf::{TARGET_PREFIX, original_target_name, target_name};
-use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, PolarsColumnView};
+use crate::conf::{original_target_name, target_name};
+use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, NativeColumn};
 use crate::estimators::PartitionTreePredictor;
 use crate::estimators::target_join::align_target_columns;
 use crate::parallelism::WorkerBudget;
@@ -26,10 +28,10 @@ pub(crate) trait ConditionalBatch: Send + Sync {
     }
     fn take(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError>;
     fn len(&self) -> usize;
-    fn density(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError>;
-    fn probability_mass(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError>;
-    fn cdf(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError>;
-    fn quantile(&self, probabilities: &[f64]) -> Result<DataFrame, PredictError>;
+    fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;
+    fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;
+    fn cdf(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;
+    fn quantile(&self, probabilities: &[f64]) -> Result<PTFrame, PredictError>;
 }
 
 struct GeometricDistributions {
@@ -38,53 +40,14 @@ struct GeometricDistributions {
     workers: WorkerBudget,
 }
 
-/// Convert a paired query to the fitted numerical representation. Null integer
-/// values mark observations outside the counting measure's support.
-pub(crate) fn density_query_column(column: &Column, dtype: LogicalDType) -> Result<Column, String> {
-    let physical = column.dtype();
-    let cast = |dtype: &DataType| column.cast(dtype).map_err(|e| e.to_string());
-    match dtype {
-        LogicalDType::Integer if physical.is_float() => {
-            let floats = cast(&DataType::Float64)?;
-            let atoms: Int64Chunked = floats
-                .f64()
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .map(|v| {
-                    v.and_then(|v| {
-                        (v.fract() == 0. && v >= i64::MIN as f64 && v < -(i64::MIN as f64))
-                            .then_some(v as i64)
-                    })
-                })
-                .collect();
-            Ok(atoms.into_column().with_name(column.name().clone()))
-        }
-        LogicalDType::Integer if physical.is_integer() => cast(&DataType::Int64),
-        LogicalDType::Continuous | LogicalDType::QuantizedContinuous(_)
-            if physical.is_integer() =>
-        {
-            let floats = cast(&DataType::Float64)?;
-            let exact = floats
-                .strict_cast(physical)
-                .is_ok_and(|back| back.equals_missing(column));
-            if !exact {
-                return Err(format!(
-                    "target '{}' cannot be represented exactly as Float64",
-                    column.name()
-                ));
-            }
-            Ok(floats)
-        }
-        _ => Ok(column.clone()),
-    }
-}
-
+/// Prepare outcome coordinates in fitted order. At a fractional integer
+/// query the CDF uses the floor and the point probability is zero.
 pub(crate) fn target_columns(
     schema: &PredictionSchema,
-    y: &DataFrame,
+    y: &PTFrame,
     rows: usize,
     cdf: bool,
-) -> Result<Vec<PolarsColumnView>, PredictError> {
+) -> Result<Vec<NativeColumn>, PredictError> {
     let axes = schema
         .axes()
         .iter()
@@ -95,47 +58,61 @@ pub(crate) fn target_columns(
             axes.count()
         )));
     }
-    let names = axes.clone().map(|axis| axis.name.clone()).collect::<Vec<_>>();
+    let names = axes
+        .clone()
+        .map(|axis| axis.name.clone())
+        .collect::<Vec<_>>();
     let y = align_target_columns(y, &names)?;
-    axes.map(|axis| {
-        let column = y
-            .column(&axis.name)
-            .map_err(|_| PredictError::InvalidInput(format!("missing target '{}'", axis.name)))?;
-        let (column, dtype) = if cdf
-            && axis.dtype == LogicalDType::Integer
-            && column.dtype().is_float()
-        {
-            (column.clone(), LogicalDType::Continuous)
-        } else if cdf && axis.dtype == LogicalDType::Integer && column.dtype() == &DataType::UInt64
-        {
-            let values: Int64Chunked = column
-                .u64()
-                .map_err(|e| PredictError::InvalidInput(e.to_string()))?
-                .into_iter()
-                .map(|v| v.map(|v| v.min(i64::MAX as u64) as i64))
-                .collect();
-            (values.into_column(), axis.dtype)
-        } else {
-            (
-                density_query_column(column, axis.dtype).map_err(PredictError::InvalidInput)?,
-                axis.dtype,
+    axes.enumerate()
+        .map(|(index, axis)| {
+            let field = y.batch().schema_ref().field(index);
+            let normalized = NativeColumn::scalar_array(field, y.batch().column(index))
+                .map_err(PredictError::InvalidInput)?;
+            let source = &normalized;
+            let mut dtype = axis.dtype;
+            let mut data = source.clone();
+            if dtype == LogicalDType::Integer && source.data_type().is_floating() {
+                if cdf {
+                    dtype = LogicalDType::Continuous;
+                } else {
+                    let floats = arrow_cast::cast(source, &DataType::Float64)
+                        .map_err(|error| PredictError::InvalidInput(error.to_string()))?;
+                    let floats = floats.as_any().downcast_ref::<Float64Array>().unwrap();
+                    data = Arc::new(Int64Array::from_iter(floats.iter().map(|v| {
+                        v.and_then(|v| {
+                            (v.fract() == 0. && v >= i64::MIN as f64 && v < -(i64::MIN as f64))
+                                .then_some(v as i64)
+                        })
+                    })));
+                }
+            } else if cdf
+                && dtype == LogicalDType::Integer
+                && source.data_type() == &DataType::UInt64
+            {
+                let unsigned = source.as_any().downcast_ref::<UInt64Array>().unwrap();
+                data = Arc::new(Int64Array::from_iter(
+                    unsigned
+                        .iter()
+                        .map(|v| v.map(|v| v.min(i64::MAX as u64) as i64)),
+                ));
+            }
+            let field = field.clone().with_data_type(data.data_type().clone());
+            NativeColumn::from_scalar_array(
+                axis.name.clone(),
+                &field,
+                &data,
+                Some(dtype),
+                Some(&axis.categories),
             )
-        };
-        let mut series = column.take_materialized_series();
-        series.rename(axis.name.as_str().into());
-        PolarsColumnView::try_from_series_with_dtype_and_labels(
-            &series,
-            dtype,
-            Some(&axis.categories),
-        )
-        .map_err(PredictError::InvalidInput)
-    })
-    .collect()
+            .map_err(|error| PredictError::InvalidInput(format!("target '{}': {error}", axis.name)))
+        })
+        .collect()
 }
 
 pub(crate) fn query_outcomes(
     target: &str,
-    y: &DataFrame,
+    dtype: LogicalDType,
+    y: &PTFrame,
     rows: usize,
     allow_null: bool,
     query: impl FnOnce(&[f64]) -> Result<Vec<f64>, PredictError>,
@@ -145,28 +122,24 @@ pub(crate) fn query_outcomes(
             "expected {rows} rows for scalar target '{target}'"
         )));
     }
-    let column = y
-        .column(target)
-        .or_else(|_| match target.strip_prefix(TARGET_PREFIX) {
-            Some(original) => y.column(original),
-            None => y.column(&target_name(target)),
-        })
-        .map_err(|_| PredictError::InvalidInput(format!("missing target '{target}'")))?;
-    if !column.dtype().is_primitive_numeric() && column.dtype() != &DataType::Null {
+    let field = y.batch().schema_ref().field(0);
+    if field.name() != target && target_name(field.name()) != target_name(target) {
         return Err(PredictError::InvalidInput(format!(
-            "expected a numeric target '{target}'"
+            "missing target '{target}'"
         )));
     }
-    let numeric = column
-        .cast(&DataType::Float64)
-        .map_err(|e| PredictError::InvalidInput(e.to_string()))?;
-    let values = numeric
-        .f64()
-        .map_err(|e| PredictError::InvalidInput(e.to_string()))?;
+    let column = NativeColumn::new(
+        field.name().clone(),
+        field,
+        y.batch().column(0),
+        Some(dtype),
+        None,
+    )
+    .map_err(PredictError::InvalidInput)?;
     let mut inputs = Vec::with_capacity(rows);
     let mut missing = Vec::new();
-    for (row, value) in values.into_iter().enumerate() {
-        match value {
+    for row in 0..rows {
+        match column.get_f64(row) {
             Some(value) if value.is_finite() => inputs.push(value),
             None if allow_null => {
                 missing.push(row);
@@ -222,19 +195,19 @@ impl ConditionalDistributions {
         self.0.mean()
     }
     /// Evaluate each law's density against its fitted reference measure.
-    pub fn density(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    pub fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.0.density(y)
     }
     /// Point probabilities for atomic outcome tuples.
-    pub fn probability_mass(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    pub fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.0.probability_mass(y)
     }
     /// Cumulative probabilities for ordered scalar outcomes.
-    pub fn cdf(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    pub fn cdf(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.0.cdf(y)
     }
     /// Row-aligned scalar quantiles in the outcome's native dtype.
-    pub fn quantile(&self, probabilities: &[f64]) -> Result<DataFrame, PredictError> {
+    pub fn quantile(&self, probabilities: &[f64]) -> Result<PTFrame, PredictError> {
         self.0.quantile(probabilities)
     }
 }
@@ -284,7 +257,7 @@ impl ConditionalBatch for GeometricDistributions {
     }
 
     /// Density against Lebesgue, counting, or quantized bin-width measure on each axis.
-    fn density(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.workers.install(PredictError::InvalidInput, || {
             let columns = target_columns(&self.schema, y, self.len(), false)?;
             if let [column] = columns.as_slice()
@@ -317,7 +290,7 @@ impl ConditionalBatch for GeometricDistributions {
     }
 
     /// Point probability for an atomic target tuple.
-    fn probability_mass(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         let mut atom_volume = 1.;
         for axis in self
             .schema
@@ -343,7 +316,7 @@ impl ConditionalBatch for GeometricDistributions {
     }
 
     /// Cumulative probability at each paired scalar target.
-    fn cdf(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn cdf(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         let (name, dtype) = self.ordered_target()?;
         let columns = target_columns(&self.schema, y, self.len(), true)?;
         let col = &columns[0];
@@ -355,7 +328,9 @@ impl ConditionalBatch for GeometricDistributions {
                     let missing =
                         || PredictError::InvalidInput(format!("missing target at row {row}"));
                     match dtype {
-                        LogicalDType::Integer if col.logical_dtype() == LogicalDType::Continuous => {
+                        LogicalDType::Integer
+                            if col.logical_dtype() == LogicalDType::Continuous =>
+                        {
                             let y = col.get_f64(row).ok_or_else(missing)?;
                             if y.is_nan() {
                                 Err(PredictError::InvalidInput("CDF query is NaN".into()))
@@ -382,7 +357,7 @@ impl ConditionalBatch for GeometricDistributions {
     }
 
     /// Generalized inverse with one probability per row. Integer outputs retain i64 precision.
-    fn quantile(&self, probabilities: &[f64]) -> Result<DataFrame, PredictError> {
+    fn quantile(&self, probabilities: &[f64]) -> Result<PTFrame, PredictError> {
         let (name, dtype) = self.ordered_target()?;
         if probabilities.len() != self.len()
             || probabilities.iter().any(|p| !(0.0..=1.0).contains(p))
@@ -392,14 +367,14 @@ impl ConditionalBatch for GeometricDistributions {
             ));
         }
         self.workers.install(PredictError::InvalidInput, || {
-            let name_out = original_target_name(name).into();
+            let name_out = original_target_name(name);
             let pairs = self.laws.par_iter().zip(probabilities);
-            let col = match dtype {
+            let col: ArrayRef = match dtype {
                 LogicalDType::Integer => {
                     let values = pairs
                         .map(|(law, &p)| integer_quantile(law, name, p))
                         .collect::<Result<Vec<_>, PredictError>>()?;
-                    Column::new(name_out, values)
+                    Arc::new(Int64Array::from(values))
                 }
                 _ => {
                     let values = pairs
@@ -410,10 +385,10 @@ impl ConditionalBatch for GeometricDistributions {
                             _ => continuous_quantile(law, name, p),
                         })
                         .collect::<Result<Vec<_>, _>>()?;
-                    Column::new(name_out, values)
+                    Arc::new(Float64Array::from(values))
                 }
             };
-            DataFrame::new(vec![col]).map_err(|e| PredictError::InvalidInput(e.to_string()))
+            PTFrame::from_columns([(name_out, col)]).map_err(PredictError::InvalidInput)
         })
     }
 }
@@ -578,7 +553,7 @@ pub(crate) fn continuous_quantile(
 pub(crate) fn paired_density<'a>(
     members: impl Iterator<Item = &'a PartitionTreePredictor>,
     x: &dyn DatasetView,
-    y: &DataFrame,
+    y: &PTFrame,
     schema: &PredictionSchema,
 ) -> Result<Vec<f64>, PredictError> {
     let columns = target_columns(schema, y, x.n_rows(), false)?;

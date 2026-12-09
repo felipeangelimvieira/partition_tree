@@ -3,11 +3,14 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+use arrow_array::cast::AsArray;
+use arrow_array::{ArrayRef, Float64Array, Int64Array};
+use estimators::PTFrame;
 use estimators::api::Estimator;
-use partition_tree::conf::target_name;
 use partition_tree::artifact::{LoadError, LoadOptions, SaveError};
 use partition_tree::cell::Cell;
-use partition_tree::dataset_view::{ColumnView, DatasetView, LogicalDType, PolarsDatasetView};
+use partition_tree::conf::target_name;
+use partition_tree::dataset_view::{ColumnView, DatasetView, LogicalDType, NativeDataset};
 use partition_tree::dtype_plugin::DTypeRegistry;
 use partition_tree::estimators::partition_state::{
     FeatureImportances, PartitionLeaf, PartitionResearchDiagnostics, PartitionTreeDiagnostics,
@@ -28,7 +31,6 @@ use partition_tree::{
     PartitionForest, PartitionForestFittedState, PartitionTree, PartitionTreeFittedState,
     TreeBuilder, TreeBuilderConfig,
 };
-use polars::prelude::*;
 use serde::Serialize;
 
 fn node(
@@ -137,13 +139,19 @@ fn continuous_xy_tree() -> Tree {
     }
 }
 
-fn continuous_training() -> (PolarsDatasetView, PredictionSchema) {
-    let frame = df!(
-        "x" => [0.25_f64, 0.75, 1.25, 1.75],
-        target_name("y") => [2.0_f64, 8.0, 2.0, 8.0],
-    )
+fn continuous_training() -> (NativeDataset, PredictionSchema) {
+    let frame = PTFrame::from_columns([
+        (
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![0.25_f64, 0.75, 1.25, 1.75])) as ArrayRef,
+        ),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(vec![2.0_f64, 8.0, 2.0, 8.0])) as ArrayRef,
+        ),
+    ])
     .unwrap();
-    let dataset = PolarsDatasetView::new(&frame);
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let overrides = HashMap::from([("x".to_string(), LogicalDType::Continuous)]);
     let schema = PredictionSchema::from_training(&dataset, &overrides, &HashMap::new()).unwrap();
     (dataset, schema)
@@ -157,6 +165,18 @@ fn compact_continuous_tree() -> (Tree, CompactTree<u32>, PredictionSchema) {
     })
     .unwrap();
     (tree, compact, schema)
+}
+
+fn string_dictionary(domain: &[&str], values: &[&str]) -> ArrayRef {
+    let keys = values
+        .iter()
+        .map(|value| domain.iter().position(|label| label == value).unwrap() as i32);
+    let keys = arrow_array::Int32Array::from_iter_values(keys);
+    let values = Arc::new(arrow_array::StringArray::from(domain.to_vec()));
+    Arc::new(
+        arrow_array::DictionaryArray::<arrow_array::types::Int32Type>::try_new(keys, values)
+            .unwrap(),
+    )
 }
 
 #[test]
@@ -191,8 +211,12 @@ fn continuous_routing_preserves_x_y_splits_and_arena_node_ids() {
 #[test]
 fn missing_column_routing_still_explores_both_subtrees() {
     let (tree, compact, schema) = compact_continuous_tree();
-    let target_only = df!(target_name("y") => [2.0_f64, 8.0]).unwrap();
-    let dataset = PolarsDatasetView::new(&target_only);
+    let target_only = PTFrame::from_columns([(
+        target_name("y"),
+        Arc::new(Float64Array::from(vec![2.0_f64, 8.0])) as ArrayRef,
+    )])
+    .unwrap();
+    let dataset = NativeDataset::presorted(&target_only, &Default::default()).unwrap();
 
     assert_eq!(
         compact.predict_leaves_xy(&schema, &dataset).unwrap(),
@@ -207,12 +231,18 @@ fn missing_column_routing_still_explores_both_subtrees() {
 #[test]
 fn null_routing_preserves_accept_none_on_feature_and_target_splits() {
     let (tree, compact, schema) = compact_continuous_tree();
-    let query = DataFrame::new(vec![
-        Column::new("x".into(), [None::<f64>]),
-        Column::new(target_name("y").into(), [None::<f64>]),
+    let query = PTFrame::from_columns([
+        (
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![None::<f64>])) as ArrayRef,
+        ),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(vec![None::<f64>])) as ArrayRef,
+        ),
     ])
     .unwrap();
-    let dataset = PolarsDatasetView::new(&query);
+    let dataset = NativeDataset::presorted(&query, &Default::default()).unwrap();
 
     assert_eq!(tree.predict_leaves_xy(&dataset), vec![vec![4]]);
     assert_eq!(
@@ -458,19 +488,23 @@ fn permissive_builder_config(max_leaves: usize) -> TreeBuilderConfig {
     }
 }
 
-fn built_continuous_tree_fixture() -> (Tree, DataFrame, PredictionSchema) {
-    let frame = df!(
-        "x" => [
-            0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-            1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
-        ],
-        target_name("y") => [
-            0.0_f64, 0.1, 0.2, 0.3, 0.4, 0.5, 9.0, 9.2,
-            0.0, 0.2, 9.0, 9.1, 9.2, 9.3, 9.4, 9.5,
-        ],
-    )
+fn built_continuous_tree_fixture() -> (Tree, PTFrame, PredictionSchema) {
+    let frame = PTFrame::from_columns([
+        (
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![
+                0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+            ])) as ArrayRef,
+        ),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(vec![
+                0.0_f64, 0.1, 0.2, 0.3, 0.4, 0.5, 9.0, 9.2, 0.0, 0.2, 9.0, 9.1, 9.2, 9.3, 9.4, 9.5,
+            ])) as ArrayRef,
+        ),
+    ])
     .unwrap();
-    let training = PolarsDatasetView::new(&frame);
+    let training = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let schema =
         PredictionSchema::from_training(&training, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
@@ -783,7 +817,7 @@ fn assert_partition_predictor_parity(
 #[test]
 fn continuous_builder_predictor_preserves_distribution_mean_apply_schema_and_diagnostics() {
     let (tree, frame, schema) = built_continuous_tree_fixture();
-    let dataset = PolarsDatasetView::new(&frame);
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     assert_partition_predictor_parity(&tree, &dataset, schema);
 }
 
@@ -795,17 +829,23 @@ fn categorical_builder_predictor_preserves_distribution_mean_apply_schema_and_di
 
 #[test]
 fn predictor_root_rules_preserve_unsplit_continuous_and_gapped_categorical_axes() {
-    let categories = FrozenCategories::new(["a", "b", "c", "d", "e"]).unwrap();
-    let unused_category = Series::new("unused_category".into(), ["a", "c", "e", "a", "c", "e"])
-        .cast(&DataType::from_frozen_categories(categories))
-        .unwrap();
-    let frame = DataFrame::new(vec![
-        Column::new("unused_continuous".into(), [3.5_f64; 6]),
+    let unused_category = (
+        "unused_category".to_owned(),
+        string_dictionary(&["a", "b", "c", "d", "e"], &["a", "c", "e", "a", "c", "e"]),
+    );
+    let frame = PTFrame::from_columns([
+        (
+            "unused_continuous".to_owned(),
+            Arc::new(Float64Array::from(vec![3.5_f64; 6])) as ArrayRef,
+        ),
         unused_category.into(),
-        Column::new(target_name("y").into(), [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0]),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0])) as ArrayRef,
+        ),
     ])
     .unwrap();
-    let dataset = PolarsDatasetView::new(&frame);
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let schema =
         PredictionSchema::from_training(&dataset, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
@@ -839,12 +879,15 @@ fn predictor_root_rules_preserve_unsplit_continuous_and_gapped_categorical_axes(
 
 #[test]
 fn gapped_categorical_point_predictions_match_builder_domain_order_for_tree_and_forest() {
-    let categories = FrozenCategories::new(["a", "b", "c", "d", "e"]).unwrap();
-    let target = Series::new(target_name("class").into(), ["a", "c", "e", "a", "c", "e"])
-        .cast(&DataType::from_frozen_categories(categories))
-        .unwrap();
-    let frame = DataFrame::new(vec![
-        Column::new("x".into(), [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0]),
+    let target = (
+        target_name("class").to_owned(),
+        string_dictionary(&["a", "b", "c", "d", "e"], &["a", "c", "e", "a", "c", "e"]),
+    );
+    let frame = PTFrame::from_columns([
+        (
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0])) as ArrayRef,
+        ),
         target.into(),
     ])
     .unwrap();
@@ -855,7 +898,7 @@ fn gapped_categorical_point_predictions_match_builder_domain_order_for_tree_and_
             .map(str::to_string)
             .collect::<Vec<_>>(),
     )]);
-    let dataset = PolarsDatasetView::with_category_labels(&frame, &category_labels);
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let schema =
         PredictionSchema::from_training(&dataset, &HashMap::new(), &category_labels).unwrap();
     assert_eq!(
@@ -882,11 +925,13 @@ fn gapped_categorical_point_predictions_match_builder_domain_order_for_tree_and_
     let builder_prediction = tree.predict_mean(&dataset);
     assert_eq!(
         builder_prediction
-            .column(&target_name("class"))
+            .batch()
+            .column_by_name(&target_name("class"))
             .unwrap()
-            .str()
-            .unwrap()
-            .get(0),
+            .as_string::<i32>()
+            .iter()
+            .next()
+            .flatten(),
         Some("e")
     );
 
@@ -910,13 +955,17 @@ fn gapped_categorical_point_predictions_match_builder_domain_order_for_tree_and_
     let fitted_forest =
         PartitionForest::try_from_parts(forest_params, Some(forest_state), &LoadOptions::default())
             .unwrap();
-    let x = frame.select(["x"]).unwrap();
+    let x = frame.select(&["x"]).unwrap();
 
     for predictions in [
         fitted_tree.predict(&x).unwrap(),
         fitted_forest.predict(&x).unwrap(),
     ] {
-        let values = predictions.column("class").unwrap().str().unwrap();
+        let values = predictions
+            .batch()
+            .column_by_name("class")
+            .unwrap()
+            .as_string::<i32>();
         assert!(values.into_iter().all(|value| value == Some("e")));
     }
 
@@ -942,19 +991,34 @@ fn gapped_categorical_point_predictions_match_builder_domain_order_for_tree_and_
 
 #[test]
 fn late_multi_target_categorical_predictions_keep_gapped_domains_and_target_order() {
-    let alpha_categories = FrozenCategories::new(["a", "b", "c", "d", "e", "f"]).unwrap();
-    let alpha = Series::new(target_name("alpha").into(), ["b", "d", "f", "b", "d", "f"])
-        .cast(&DataType::from_frozen_categories(alpha_categories))
-        .unwrap();
-    let zeta_categories = FrozenCategories::new(["u", "v", "w", "x", "y"]).unwrap();
-    let zeta = Series::new(target_name("zeta").into(), ["u", "w", "y", "u", "w", "y"])
-        .cast(&DataType::from_frozen_categories(zeta_categories))
-        .unwrap();
-    let frame = DataFrame::new(vec![
-        Column::new("feature_0".into(), [0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0]),
-        Column::new("feature_1".into(), [5_i64, 4, 3, 2, 1, 0]),
-        Column::new("feature_2".into(), [1.0_f64; 6]),
-        Column::new("feature_3".into(), [2_i64; 6]),
+    let alpha = (
+        target_name("alpha").to_owned(),
+        string_dictionary(
+            &["a", "b", "c", "d", "e", "f"],
+            &["b", "d", "f", "b", "d", "f"],
+        ),
+    );
+    let zeta = (
+        target_name("zeta").to_owned(),
+        string_dictionary(&["u", "v", "w", "x", "y"], &["u", "w", "y", "u", "w", "y"]),
+    );
+    let frame = PTFrame::from_columns([
+        (
+            "feature_0".to_owned(),
+            Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0])) as ArrayRef,
+        ),
+        (
+            "feature_1".to_owned(),
+            Arc::new(Int64Array::from(vec![5_i64, 4, 3, 2, 1, 0])) as ArrayRef,
+        ),
+        (
+            "feature_2".to_owned(),
+            Arc::new(Float64Array::from(vec![1.0_f64; 6])) as ArrayRef,
+        ),
+        (
+            "feature_3".to_owned(),
+            Arc::new(Int64Array::from(vec![2_i64; 6])) as ArrayRef,
+        ),
         alpha.into(),
         zeta.into(),
     ])
@@ -975,7 +1039,7 @@ fn late_multi_target_categorical_predictions_keep_gapped_domains_and_target_orde
                 .collect::<Vec<_>>(),
         ),
     ]);
-    let dataset = PolarsDatasetView::with_category_labels(&frame, &category_labels);
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let schema =
         PredictionSchema::from_training(&dataset, &HashMap::new(), &category_labels).unwrap();
     assert_eq!(schema.axes()[4].name, target_name("alpha"));
@@ -1005,20 +1069,24 @@ fn late_multi_target_categorical_predictions_keep_gapped_domains_and_target_orde
     let builder_prediction = tree.predict_mean(&dataset);
     assert_eq!(
         builder_prediction
-            .column(&target_name("alpha"))
+            .batch()
+            .column_by_name(&target_name("alpha"))
             .unwrap()
-            .str()
-            .unwrap()
-            .get(0),
+            .as_string::<i32>()
+            .iter()
+            .next()
+            .flatten(),
         Some("f")
     );
     assert_eq!(
         builder_prediction
-            .column(&target_name("zeta"))
+            .batch()
+            .column_by_name(&target_name("zeta"))
             .unwrap()
-            .str()
-            .unwrap()
-            .get(0),
+            .as_string::<i32>()
+            .iter()
+            .next()
+            .flatten(),
         Some("y")
     );
 
@@ -1043,29 +1111,32 @@ fn late_multi_target_categorical_predictions_keep_gapped_domains_and_target_orde
         PartitionForest::try_from_parts(forest_params, Some(forest_state), &LoadOptions::default())
             .unwrap();
     let x = frame
-        .select(["feature_0", "feature_1", "feature_2", "feature_3"])
+        .select(&["feature_0", "feature_1", "feature_2", "feature_3"])
         .unwrap();
 
     for predictions in [
         fitted_tree.predict(&x).unwrap(),
         fitted_forest.predict(&x).unwrap(),
     ] {
-        assert_eq!(predictions.get_column_names(), &["alpha", "zeta"]);
+        assert_eq!(
+            predictions.column_names().collect::<Vec<_>>(),
+            &["alpha", "zeta"]
+        );
         assert!(
             predictions
-                .column("alpha")
+                .batch()
+                .column_by_name("alpha")
                 .unwrap()
-                .str()
-                .unwrap()
+                .as_string::<i32>()
                 .into_iter()
                 .all(|value| value == Some("f"))
         );
         assert!(
             predictions
-                .column("zeta")
+                .batch()
+                .column_by_name("zeta")
                 .unwrap()
-                .str()
-                .unwrap()
+                .as_string::<i32>()
                 .into_iter()
                 .all(|value| value == Some("y"))
         );
@@ -1426,14 +1497,19 @@ fn research_diagnostics_accept_large_weighted_builder_summation_drift() {
     let y = (0..ROWS)
         .map(|row| Y_PATTERN[row % Y_PATTERN.len()])
         .collect::<Vec<_>>();
-    let frame = df!("x" => x, target_name("y") => y).unwrap();
+    let frame = PTFrame::from_columns([
+        ("x".to_owned(), Arc::new(Float64Array::from(x)) as ArrayRef),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(y)) as ArrayRef,
+        ),
+    ])
+    .unwrap();
     let weights = vec![0.1; ROWS];
-    let training = PolarsDatasetView::with_weights(
-        &frame,
-        Some(weights.clone()),
-        Some(weights.clone()),
-        Some(weights),
-    );
+    let training = NativeDataset::presorted(&frame, &Default::default())
+        .unwrap()
+        .with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+        .unwrap();
     let schema =
         PredictionSchema::from_training(&training, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
@@ -1626,20 +1702,29 @@ fn compact_partition_predictor_preserves_missing_columns_and_null_routing() {
     let (tree, _, schema) = built_continuous_tree_fixture();
     let predictor = PartitionTreePredictor::try_from_tree(&tree, schema).unwrap();
 
-    let target_only =
-        DataFrame::new(vec![Column::new(target_name("y").into(), [Some(0.2_f64), None])]).unwrap();
-    let missing_feature = PolarsDatasetView::new(&target_only);
+    let target_only = PTFrame::from_columns([(
+        target_name("y"),
+        Arc::new(Float64Array::from(vec![Some(0.2_f64), None])) as ArrayRef,
+    )])
+    .unwrap();
+    let missing_feature = NativeDataset::presorted(&target_only, &Default::default()).unwrap();
     assert_eq!(
         predictor.predict_leaves_xy(&missing_feature).unwrap(),
         tree.predict_leaves_xy(&missing_feature)
     );
 
-    let nulls = DataFrame::new(vec![
-        Column::new("x".into(), [None::<f64>]),
-        Column::new(target_name("y").into(), [None::<f64>]),
+    let nulls = PTFrame::from_columns([
+        (
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![None::<f64>])) as ArrayRef,
+        ),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(vec![None::<f64>])) as ArrayRef,
+        ),
     ])
     .unwrap();
-    let null_dataset = PolarsDatasetView::new(&nulls);
+    let null_dataset = NativeDataset::presorted(&nulls, &Default::default()).unwrap();
     assert_eq!(
         predictor.predict_leaves_x(&null_dataset).unwrap(),
         tree.predict_leaves_x(&null_dataset)
@@ -1657,7 +1742,7 @@ fn compact_partition_predictor_preserves_missing_columns_and_null_routing() {
 #[test]
 fn compact_partition_runtime_constructors_reject_invalid_numeric_and_ordered_state() {
     let (_, frame, schema) = built_continuous_tree_fixture();
-    let dataset = PolarsDatasetView::new(&frame);
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let tree = TreeBuilder::new(
         permissive_builder_config(2),
         Box::new(ConditionalLogLoss),
@@ -1797,18 +1882,22 @@ fn builder_categorical_gapped_domain_converts_and_preserves_routing() {
 
 #[test]
 fn builder_continuous_x_y_tree_conversion_preserves_boundaries_nulls_and_ids() {
-    let frame = df!(
-        "x" => [
-            0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-            1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
-        ],
-        target_name("y") => [
-            0.0_f64, 0.1, 0.2, 0.3, 0.4, 0.5, 9.0, 9.2,
-            0.0, 0.2, 9.0, 9.1, 9.2, 9.3, 9.4, 9.5,
-        ],
-    )
+    let frame = PTFrame::from_columns([
+        (
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![
+                0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+            ])) as ArrayRef,
+        ),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(vec![
+                0.0_f64, 0.1, 0.2, 0.3, 0.4, 0.5, 9.0, 9.2, 0.0, 0.2, 9.0, 9.1, 9.2, 9.3, 9.4, 9.5,
+            ])) as ArrayRef,
+        ),
+    ])
     .unwrap();
-    let training = PolarsDatasetView::new(&frame);
+    let training = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let schema =
         PredictionSchema::from_training(&training, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
@@ -1900,12 +1989,18 @@ fn builder_continuous_x_y_tree_conversion_preserves_boundaries_nulls_and_ids() {
         .downcast_ref::<ContinuousInterval>()
         .unwrap()
         .high;
-    let query_frame = DataFrame::new(vec![
-        Column::new("x".into(), [Some(x_boundary), None]),
-        Column::new(target_name("y").into(), [Some(y_boundary), None]),
+    let query_frame = PTFrame::from_columns([
+        (
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![Some(x_boundary), None])) as ArrayRef,
+        ),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(vec![Some(y_boundary), None])) as ArrayRef,
+        ),
     ])
     .unwrap();
-    let query = PolarsDatasetView::new(&query_frame);
+    let query = NativeDataset::presorted(&query_frame, &Default::default()).unwrap();
     assert_eq!(
         compact.predict_leaves_x(&schema, &query).unwrap(),
         tree.predict_leaves_x(&query)
@@ -2247,12 +2342,19 @@ fn compact_stump(rule: CompactRule, schema: &PredictionSchema) -> CompactTree<&'
 
 #[test]
 fn integer_and_quantized_rules_route_with_original_boundary_semantics() {
-    let integer_frame = DataFrame::new(vec![Column::new(
-        "integer".into(),
-        [Some(-3_i64), Some(-2), Some(0), Some(2), Some(3), None],
+    let integer_frame = PTFrame::from_columns([(
+        "integer".to_owned(),
+        Arc::new(Int64Array::from(vec![
+            Some(-3_i64),
+            Some(-2),
+            Some(0),
+            Some(2),
+            Some(3),
+            None,
+        ])) as ArrayRef,
     )])
     .unwrap();
-    let integer_dataset = PolarsDatasetView::new(&integer_frame);
+    let integer_dataset = NativeDataset::presorted(&integer_frame, &Default::default()).unwrap();
     let integer_schema =
         PredictionSchema::from_training(&integer_dataset, &HashMap::new(), &HashMap::new())
             .unwrap();
@@ -2273,15 +2375,20 @@ fn integer_and_quantized_rules_route_with_original_boundary_semantics() {
         vec![vec![2], vec![1], vec![1], vec![1], vec![2], vec![1]]
     );
 
-    let quantized_frame = DataFrame::new(vec![Column::new(
-        "quantized".into(),
-        [Some(1.25_f64), Some(1.5), Some(2.25), Some(2.5), None],
+    let quantized_frame = PTFrame::from_columns([(
+        "quantized".to_owned(),
+        Arc::new(Float64Array::from(vec![
+            Some(1.25_f64),
+            Some(1.5),
+            Some(2.25),
+            Some(2.5),
+            None,
+        ])) as ArrayRef,
     )])
     .unwrap();
     let quantized_dtype = LogicalDType::quantized_continuous(0.5).unwrap();
     let overrides = HashMap::from([("quantized".to_string(), quantized_dtype)]);
-    let quantized_dataset =
-        PolarsDatasetView::try_with_dtype_overrides(&quantized_frame, &overrides).unwrap();
+    let quantized_dataset = NativeDataset::presorted(&quantized_frame, &overrides).unwrap();
     let quantized_schema =
         PredictionSchema::from_training(&quantized_dataset, &overrides, &HashMap::new()).unwrap();
     let quantized_tree = compact_stump(

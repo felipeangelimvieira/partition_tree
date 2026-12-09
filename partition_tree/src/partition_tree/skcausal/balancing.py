@@ -1,7 +1,8 @@
 """Stabilized treatment-density estimators backed by balancing trees and forests."""
 
 import sys
-from partition_tree import TARGET_PREFIX
+from partition_tree import PTFrame, TARGET_PREFIX
+from partition_tree.skcausal._native_input import NativeDensityInputs
 from partition_tree._distribution import PiecewiseDistribution, TreatmentDistributions
 from partition_tree._marginal import prepare_reference
 from partition_tree._sample_sizes import resolve_sample_size, resolve_split_limit
@@ -38,29 +39,18 @@ _DENSITY_TAGS = {
 }
 
 
-def _check_polars_integer_columns(frame):
-    unsupported = [
-        name
-        for name, dtype in frame.schema.items()
-        if dtype.is_integer() and dtype not in (pl.Int32, pl.Int64)
-    ]
-    if unsupported:
-        raise ValueError(f"Balancing density integer columns must be Int32 or Int64: {unsupported}")
-
-
 def _pandas_density_input(frame):
     if isinstance(frame, pl.DataFrame):
-        _check_polars_integer_columns(frame)
         # Preserve nullable integers and booleans; decode dictionaries as categories.
         return frame.to_pandas(
             types_mapper=lambda dtype: (
-                pd.ArrowDtype(dtype) if dtype in (pa.int32(), pa.int64(), pa.bool_()) else None
+                pd.ArrowDtype(dtype) if pa.types.is_integer(dtype) or pa.types.is_boolean(dtype) else None
             )
         )
     return frame
 
 
-class _BalancingDensityMixin:
+class _BalancingDensityMixin(NativeDensityInputs):
     """Shared input preparation and prediction for the balancing estimators."""
 
     def _check_backend_fitted(self):
@@ -82,23 +72,26 @@ class _BalancingDensityMixin:
     def _fit(self, X: pd.DataFrame, t: pd.DataFrame):
         self.min_samples_x_ = resolve_sample_size(self.min_samples_x, len(X), "min_samples_x")
         (
-            X_pol,
-            t_pol,
+            features,
+            treatments,
             x_categories,
             t_categories,
             resolved,
         ) = _prepare_density_training_data(X, t, self.dtype_overrides)
         estimator = self._make_backend(resolved, len(X))
-        estimator.fit(X_pol, t_pol, None)
+        estimator.fit(features, treatments, None)
         self._X_category_metadata = x_categories
         self._t_category_metadata = t_categories
         self._t_public_names = {TARGET_PREFIX + str(name): name for name in t.columns}
-        self._t_public_categories = {
-            TARGET_PREFIX + str(name): {
-                str(value): value for value in pd.Categorical(t[name]).categories
-            }
-            for name in t.columns if str(name) in t_categories
-        }
+        self._t_public_categories = {}
+        for name in t.columns:
+            if str(name) in t_categories:
+                native = isinstance(t, PTFrame)
+                labels = t_categories[name] if native else pd.Categorical(t[name]).categories
+                self._t_public_categories[TARGET_PREFIX + str(name)] = {
+                    (str(value).lower() if isinstance(value, (bool, np.bool_)) else str(value)): value
+                    for value in labels
+                }
         self.estimator_ = estimator
         self._is_fitted = True
         return self
@@ -109,15 +102,13 @@ class _BalancingDensityMixin:
         )
 
     def _predict_density(self, X: pd.DataFrame, t: pd.DataFrame) -> np.ndarray:
-        X_pol, t_pol = self._prepare_prediction_frames(X, t)
-        values = self.estimator_.predict_density_ratio(X_pol, t_pol)
+        features, treatments = self._prepare_prediction_frames(X, t)
+        values = self.estimator_.predict_density_ratio(features, treatments)
         return np.asarray(values, dtype=float).reshape(-1, 1)
 
     def predict_marginal(self, X, *, over, reference, reference_sample_weights=None):
         """Return normalized treatment laws for the supplied covariate reference."""
         self._check_backend_fitted()
-        if isinstance(reference, pl.DataFrame):
-            _check_polars_integer_columns(reference)
         full, groups, query_groups, _ = prepare_reference(X, over, reference, reference_sample_weights)
         features = _prepare_density_feature_prediction_data(full, self._X_category_metadata)
         batch = self.estimator_.predict_distribution(features).weighted_mixture(groups, query_groups)
@@ -127,12 +118,12 @@ class _BalancingDensityMixin:
         """Return one piecewise density-ratio distribution per feature row."""
         self._check_backend_fitted()
         X = self._check_and_transform_X(X, is_fit=False)
-        X_pol = _prepare_density_feature_prediction_data(
+        features = _prepare_density_feature_prediction_data(
             X, self._X_category_metadata
         )
         return [
             PiecewiseDistribution(law, self._t_public_names, self._t_public_categories)
-            for law in self.estimator_.predict_proba(X_pol)
+            for law in self.estimator_.predict_proba(features)
         ]
 
 

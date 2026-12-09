@@ -1,15 +1,17 @@
+use arrow_array::{ArrayRef, Float64Array};
+use estimators::PTFrame;
 use estimators::api::{Estimator, PredictError};
 use partition_tree::PartitionForest;
-use partition_tree::artifact::{LoadError, LoadOptions};
+use partition_tree::artifact::{ArtifactOptions, LoadOptions};
 use partition_tree::conf::target_name;
 use partition_tree::dataset_view::LogicalDType;
-use polars::prelude::*;
+use std::sync::Arc;
 
 fn fit_quantized_forest(
     target_values: Vec<f64>,
     resolution: f64,
     max_leaves: usize,
-) -> (PartitionForest, DataFrame) {
+) -> (PartitionForest, PTFrame) {
     fit_quantized_forest_with_sampling(target_values, resolution, max_leaves, None)
 }
 
@@ -18,20 +20,19 @@ fn fit_quantized_forest_with_sampling(
     resolution: f64,
     max_leaves: usize,
     row_subsampling_per_tree: Option<f64>,
-) -> (PartitionForest, DataFrame) {
+) -> (PartitionForest, PTFrame) {
     let n_rows = target_values.len();
-    let x = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("x"),
-        (0..n_rows)
-            .map(|i| i as f64 / (n_rows - 1) as f64)
-            .collect::<Vec<_>>(),
+    let x = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(
+            (0..n_rows)
+                .map(|i| i as f64 / (n_rows - 1) as f64)
+                .collect::<Vec<_>>(),
+        )) as ArrayRef,
     )])
     .unwrap();
-    let y = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("y"),
-        target_values,
-    )])
-    .unwrap();
+    let y = PTFrame::from_columns([("y", Arc::new(Float64Array::from(target_values)) as ArrayRef)])
+        .unwrap();
     let mut dtype_overrides = std::collections::HashMap::new();
     dtype_overrides.insert(
         target_name("y"),
@@ -60,20 +61,32 @@ fn fit_quantized_forest_with_sampling(
 }
 
 #[test]
-fn checked_reconstruction_requires_quantized_dtype_override_captured_by_fitted_schema() {
-    let (fitted_forest, _) = fit_quantized_forest(vec![0.0, 0.5, 1.0, 1.5], 0.5, 3);
-    let mut params = fitted_forest.params().clone();
-    assert!(params.dtype_overrides.remove(&target_name("y")).is_some());
-
-    let error = PartitionForest::try_from_parts(
-        params,
-        fitted_forest.fitted_state().cloned(),
-        &LoadOptions::default(),
+fn quantized_target_field_metadata_survives_forest_serialization() {
+    let y = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(vec![0., 0.5, 1., 1.5])) as ArrayRef,
+    )])
+    .unwrap()
+    .with_field_metadata(
+        "y",
+        std::collections::HashMap::from([
+            ("pt.logical_dtype".into(), "quantized_continuous".into()),
+            ("pt.resolution".into(), "0.5".into()),
+        ]),
     )
-    .err()
-    .expect("quantized fitted schema without its defining override must be rejected");
-
-    assert!(matches!(error, LoadError::InvalidArtifact { .. }));
+    .unwrap();
+    let x = y.select(&[]).unwrap();
+    let mut forest = PartitionForest::with_defaults();
+    forest.params_mut().n_estimators = 2;
+    let fitted = forest.fit(&x, &y, None).unwrap();
+    let bytes = fitted.to_bytes(ArtifactOptions::production()).unwrap();
+    let restored = PartitionForest::from_bytes(&bytes, LoadOptions::default()).unwrap();
+    let law = restored.predict_proba(&x).unwrap();
+    assert_eq!(law[0].quantized_resolution().unwrap(), 0.5);
+    assert_eq!(
+        restored.predict(&x).unwrap().batch(),
+        fitted.predict(&x).unwrap().batch()
+    );
 }
 
 #[test]
@@ -86,7 +99,7 @@ fn quantized_merged_segments_match_ensemble_distribution() {
         7,
         Some(1.0),
     );
-    let probe = x.head(Some(1));
+    let probe = x.take(&[0]).unwrap();
 
     let ensemble = fitted.predict_proba(&probe).unwrap();
     let expected = ensemble[0].checked_pdf_segments().unwrap();
@@ -132,7 +145,7 @@ fn quantized_merged_segments_average_tiny_finite_densities_without_overflow() {
     let (fitted, x) = fit_quantized_forest(vec![0.0; 24], resolution, 1);
 
     let (densities, lows, highs, offsets) = fitted
-        .predict_proba_merged_segments(&x.head(Some(1)))
+        .predict_proba_merged_segments(&x.take(&[0]).unwrap())
         .unwrap();
 
     assert_eq!(offsets, vec![0, 1]);
@@ -149,7 +162,7 @@ fn quantized_merged_segments_use_finite_midpoint_near_f64_max() {
     let (fitted, x) = fit_quantized_forest(vec![representative; 24], resolution, 1);
 
     let (densities, lows, highs, offsets) = fitted
-        .predict_proba_merged_segments(&x.head(Some(1)))
+        .predict_proba_merged_segments(&x.take(&[0]).unwrap())
         .unwrap();
 
     assert_eq!(offsets, vec![0, 1]);
@@ -170,7 +183,7 @@ fn quantized_merged_segments_preserve_sub_epsilon_bins() {
         resolution,
         7,
     );
-    let probe = x.head(Some(1));
+    let probe = x.take(&[0]).unwrap();
     let expected = fitted.predict_proba(&probe).unwrap()[0]
         .checked_pdf_segments()
         .unwrap();
@@ -216,7 +229,7 @@ fn quantized_merged_segments_report_unrepresentable_physical_bounds() {
     );
 
     let error = fitted
-        .predict_proba_merged_segments(&x.head(Some(1)))
+        .predict_proba_merged_segments(&x.take(&[0]).unwrap())
         .unwrap_err();
     match error {
         PredictError::InvalidInput(message) => {

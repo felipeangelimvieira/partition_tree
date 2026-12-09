@@ -2,10 +2,12 @@
 
 import polars as pl
 
+from partition_tree import PTFrame
+
 from partition_tree._marginal import _pandas_feature_dtype
 from partition_tree.utils import (
     _coerce_density_treatment_dataframe,
-    _pandas_to_polars_preserving_categories,
+    _density_frame,
 )
 
 
@@ -64,10 +66,12 @@ class TreatmentDistributions:
         return len(self._native)
 
     def _treatments(self, values):
+        if isinstance(values, PTFrame):
+            return values
         if isinstance(values, pl.DataFrame):
             values = values.to_pandas(types_mapper=_pandas_feature_dtype)
         values = _coerce_density_treatment_dataframe(values)
-        return _pandas_to_polars_preserving_categories(values, self._categories)[0]
+        return _density_frame(values, self._categories)[0]
 
     def density(self, values):
         return self._native.density(self._treatments(values))

@@ -15,9 +15,11 @@
 //! For `PartitionForest`, both return `Vec<Vec<Vec<usize>>>`:
 //!   outer = per-tree, middle = per-row, inner = leaf indices.
 
+use arrow_array::{ArrayRef, Float64Array};
+use estimators::PTFrame;
 use estimators::api::Estimator;
 use partition_tree::{PartitionForest, PartitionTree};
-use polars::prelude::*;
+use std::sync::Arc;
 
 fn main() {
     // ── 1. Build a dataset where the target depends on *both* x1 and x2 ─
@@ -32,13 +34,13 @@ fn main() {
         .map(|i| Some((i % 4 + 1) as f64 * 10.0 + ((i % 3 + 1) * 10) as f64))
         .collect();
 
-    let x = DataFrame::new(vec![
-        Column::new(PlSmallStr::from_static("x1"), x1),
-        Column::new(PlSmallStr::from_static("x2"), x2),
+    let x = PTFrame::from_columns([
+        ("x1", Arc::new(Float64Array::from(x1)) as ArrayRef),
+        ("x2", Arc::new(Float64Array::from(x2)) as ArrayRef),
     ])
     .unwrap();
 
-    let y_df = DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y)]).unwrap();
+    let y_df = PTFrame::from_columns([("y", Arc::new(Float64Array::from(y)) as ArrayRef)]).unwrap();
 
     // ── 2. Fit a PartitionTree ──────────────────────────────────────────
     let mut model = PartitionTree::new(
@@ -99,7 +101,7 @@ fn main() {
     // ── 4. apply_x with a subset of columns ─────────────────────────────
     // Drop "x1" so that any split on x1 cannot be evaluated either. The tree
     // explores both children at those splits too, widening the result further.
-    let x_subset = x.select(["x2"]).unwrap();
+    let x_subset = x.select(&["x2"]).unwrap();
 
     let leaf_indices_subset = fitted
         .apply_x(&x_subset)

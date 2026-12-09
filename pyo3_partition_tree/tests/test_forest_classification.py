@@ -13,7 +13,7 @@ def test_forest_predicts_categorical_labels_and_their_probabilities():
     forest.fit(X, colours.to_frame())
 
     query = pl.DataFrame({"x": [0.0, 1.0]})
-    assert forest.predict(query).to_series().to_list() == ["zinc", "amber"]
+    assert forest.predict(query).to_arrow().column(0).to_pylist() == ["zinc", "amber"]
 
     key = TARGET_PREFIX + "colour"
     expected = [{"zinc": 0.75, "amber": 0.25}, {"zinc": 0.25, "amber": 0.75}]

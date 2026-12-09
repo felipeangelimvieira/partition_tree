@@ -1,6 +1,6 @@
 use estimators::api::PredictError;
 
-use crate::dataset_view::{DatasetView, PolarsDatasetView};
+use crate::dataset_view::DatasetView;
 use crate::flow::base_cdf::BaseCdf;
 use crate::flow::member::FlowMember;
 use crate::flow::transport::PiecewiseLinearMap;
@@ -96,7 +96,7 @@ fn combine_scalar_batches(
 
 pub(super) fn ensemble_terminal_maps(
     members: &[FlowMember],
-    view: &PolarsDatasetView,
+    view: &dyn DatasetView,
 ) -> Result<Vec<PiecewiseLinearMap>, PredictError> {
     let serial_layer_composition = view.n_rows() <= members.len();
     reduce_members(
@@ -109,7 +109,7 @@ pub(super) fn ensemble_terminal_maps(
 
 pub(super) fn ensemble_transport_values(
     members: &[FlowMember],
-    view: &PolarsDatasetView,
+    view: &dyn DatasetView,
     initial_values: &[f64],
 ) -> Result<Vec<f64>, PredictError> {
     reduce_members(
@@ -122,7 +122,7 @@ pub(super) fn ensemble_transport_values(
 
 fn member_means(
     member: &FlowMember,
-    view: &PolarsDatasetView,
+    view: &dyn DatasetView,
     base: &BaseCdf,
     serial_layer_composition: bool,
 ) -> Result<Vec<f64>, PredictError> {
@@ -150,7 +150,7 @@ pub(super) fn terminal_map_mean(base: &BaseCdf, map: &PiecewiseLinearMap) -> f64
 
 pub(super) fn ensemble_means(
     members: &[FlowMember],
-    view: &PolarsDatasetView,
+    view: &dyn DatasetView,
     base: &BaseCdf,
 ) -> Result<Vec<f64>, PredictError> {
     let serial_layer_composition = view.n_rows() <= members.len();
@@ -166,7 +166,7 @@ pub(super) fn ensemble_means(
 pub(super) fn paired_continuous_density(
     base: &BaseCdf,
     members: &[FlowMember],
-    view: &PolarsDatasetView,
+    view: &dyn DatasetView,
     outcomes: &[f64],
 ) -> Result<Vec<f64>, PredictError> {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -222,7 +222,7 @@ pub(super) fn paired_continuous_density(
 pub(super) fn paired_quantized_density(
     base: &super::QuantizedFlowBase,
     members: &[FlowMember],
-    view: &PolarsDatasetView,
+    view: &dyn DatasetView,
     outcomes: &[f64],
 ) -> Result<Vec<f64>, PredictError> {
     use super::transport::Wide;

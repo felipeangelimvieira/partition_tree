@@ -385,11 +385,13 @@ mod tests {
     use crate::conf::target_name;
     use std::sync::Arc;
 
-    use polars::prelude::*;
+    use crate::dataset_view::NativeDataset;
+    use arrow_array::{ArrayRef, Float64Array, Int64Array};
+    use estimators::PTFrame;
 
     use super::*;
     use crate::balancing::{BalancingTreeBuilder, BalancingTreeBuilderConfig};
-    use crate::{BalancedLogLoss, DTypeRegistry, PolarsDatasetView};
+    use crate::{BalancedLogLoss, DTypeRegistry};
 
     /// Every node's summary equals the Y-weighted aggregate of the full
     /// training rows inside its target cell, divided by the total Y weight.
@@ -402,10 +404,23 @@ mod tests {
             .iter()
             .map(|&x| (x as i64 / 20) + (x as i64 % 2))
             .collect();
-        let frame =
-            df!("x" => x, target_name("y").as_str() => y, target_name("k").as_str() => k).unwrap();
+        let frame = PTFrame::from_columns([
+            ("x", Arc::new(Float64Array::from(x)) as ArrayRef),
+            (
+                target_name("y").as_str(),
+                Arc::new(Float64Array::from(y)) as ArrayRef,
+            ),
+            (
+                target_name("k").as_str(),
+                Arc::new(Int64Array::from(k)) as ArrayRef,
+            ),
+        ])
+        .unwrap();
         let weights_y: Vec<f64> = (0..n).map(|i| 0.5 + (i % 5) as f64 * 0.25).collect();
-        let dataset = PolarsDatasetView::with_weights(&frame, None, None, Some(weights_y.clone()));
+        let dataset = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([None, None, Some(weights_y.clone())])
+            .unwrap();
         let tree = BalancingTreeBuilder {
             config: BalancingTreeBuilderConfig {
                 max_leaves: Some(24),

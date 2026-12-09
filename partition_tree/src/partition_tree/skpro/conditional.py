@@ -2,7 +2,7 @@
 
 import numpy as np
 import pandas as pd
-import polars as pl
+from partition_tree import PTFrame
 from skpro.distributions.base import BaseDistribution
 
 
@@ -62,7 +62,7 @@ class ConditionalDistribution(BaseDistribution):
         return values.item() if self.scalar else values.reshape(-1, 1)
 
     def _query(self, method, x):
-        values = pl.DataFrame({self.target_name: self._values(x)})
+        values = PTFrame.from_data({self.target_name: self._values(x)})
         return self._output(getattr(self.batch, method)(values))
 
     def _pdf(self, x):
@@ -79,7 +79,7 @@ class ConditionalDistribution(BaseDistribution):
         return self._query("cdf", x)
 
     def _ppf(self, p):
-        return self._output(self.batch.quantile(self._values(p)).to_series().to_numpy())
+        return self._output(self.batch.quantile(self._values(p)).to_arrow().column(0).to_numpy())
 
     def _mean(self):
         return self._output(self.batch.mean() if self.means is None else self.means)

@@ -481,33 +481,30 @@ impl TreeBuilder {
 mod tests {
     use super::*;
     use crate::conf::target_name;
-    use crate::dataset_view::PolarsDatasetView;
+    use crate::dataset_view::NativeDataset;
     use crate::loss::ConditionalLogLoss;
     use crate::split_result::SplitKind;
     use crate::x_split::{XHistogramConfig, XSplitBackend};
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
 
-    fn make_dataset() -> PolarsDatasetView {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]),
-            Column::new(
-                target_name("y1").as_str().into(),
-                &[10.0_f64, 10.0, 10.0, 10.0, 50.0, 50.0, 50.0, 50.0],
+    fn make_dataset() -> NativeDataset {
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![
+                    1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0,
+                ])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![
+                    10.0_f64, 10.0, 10.0, 10.0, 50.0, 50.0, 50.0, 50.0,
+                ])) as ArrayRef,
             ),
         ])
         .unwrap();
-        PolarsDatasetView::new(&df)
-    }
-
-    fn make_ten_row_dataset() -> PolarsDatasetView {
-        let x: Vec<f64> = (0..10).map(f64::from).collect();
-        let target: Vec<f64> = (0..10).map(f64::from).collect();
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &x),
-            Column::new(target_name("y1").as_str().into(), &target),
-        ])
-        .unwrap();
-        PolarsDatasetView::new(&df)
+        NativeDataset::presorted(&df, &Default::default()).unwrap()
     }
 
     #[test]
@@ -640,15 +637,18 @@ mod tests {
 
     #[test]
     fn single_value_column_produces_no_split() {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[1.0_f64, 1.0, 1.0, 1.0]),
-            Column::new(
-                target_name("y1").as_str().into(),
-                &[10.0_f64, 10.0, 10.0, 10.0],
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![1.0_f64, 1.0, 1.0, 1.0])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![10.0_f64, 10.0, 10.0, 10.0])) as ArrayRef,
             ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
 
         let config = TreeBuilderConfig::default();
         let loss = Box::new(ConditionalLogLoss);
@@ -923,12 +923,18 @@ mod tests {
     }
 
     fn fit_scale(x0: &[f64], target: &[f64]) -> Tree {
-        let df = DataFrame::new(vec![
-            Column::new("x0".into(), x0),
-            Column::new(target_name("t").as_str().into(), target),
+        let df = PTFrame::from_columns([
+            (
+                "x0".to_owned(),
+                Arc::new(Float64Array::from(x0.to_vec())) as ArrayRef,
+            ),
+            (
+                target_name("t"),
+                Arc::new(Float64Array::from(target.to_vec())) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
 
         let config = TreeBuilderConfig {
             max_leaves: 12,
@@ -969,12 +975,18 @@ mod tests {
         max_x_splits: Option<usize>,
         max_y_splits: Option<usize>,
     ) -> Tree {
-        let df = DataFrame::new(vec![
-            Column::new("x0".into(), x0),
-            Column::new(target_name("t").as_str().into(), target),
+        let df = PTFrame::from_columns([
+            (
+                "x0".to_owned(),
+                Arc::new(Float64Array::from(x0.to_vec())) as ArrayRef,
+            ),
+            (
+                target_name("t"),
+                Arc::new(Float64Array::from(target.to_vec())) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let config = TreeBuilderConfig {
             max_leaves: 12,
             max_x_splits,
@@ -1089,24 +1101,26 @@ mod tests {
     }
     // ── Histogram X split backend ──────────────────────────────────────
 
-    fn make_step_dataset(n: usize, step_at: f64) -> DataFrame {
+    fn make_step_dataset(n: usize, step_at: f64) -> PTFrame {
         let x: Vec<f64> = (0..n).map(|i| i as f64).collect();
         let target: Vec<f64> = x
             .iter()
             .map(|&v| if v < step_at { 10.0 } else { 50.0 })
             .collect();
-        DataFrame::new(vec![
-            Column::new("x1".into(), &x),
-            Column::new(target_name("y1").as_str().into(), &target),
+        PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(x.to_vec())) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(target.to_vec())) as ArrayRef,
+            ),
         ])
         .unwrap()
     }
 
-    fn fit_with_backend(
-        dataset: &PolarsDatasetView,
-        backend: XSplitBackend,
-        max_bins: usize,
-    ) -> Tree {
+    fn fit_with_backend(dataset: &NativeDataset, backend: XSplitBackend, max_bins: usize) -> Tree {
         let config = TreeBuilderConfig {
             max_leaves: 8,
             seed: Some(7),
@@ -1125,7 +1139,7 @@ mod tests {
     #[test]
     fn histogram_backend_matches_exact_when_bins_cover_every_distinct_value() {
         let df = make_step_dataset(32, 10.0);
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
 
         let exact = fit_with_backend(&dataset, XSplitBackend::Exact, 256);
         let histogram = fit_with_backend(&dataset, XSplitBackend::Histogram, 256);
@@ -1149,7 +1163,7 @@ mod tests {
     #[test]
     fn coarse_max_bins_costs_gain_on_the_first_x_split() {
         let df = make_step_dataset(64, 10.0);
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
 
         let exact = fit_with_backend(&dataset, XSplitBackend::Exact, 256);
         let coarse = fit_with_backend(&dataset, XSplitBackend::Histogram, 2);

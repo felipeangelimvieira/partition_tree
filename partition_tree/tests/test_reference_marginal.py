@@ -1,9 +1,10 @@
 import numpy as np
 import pandas as pd
 import polars as pl
+import pyarrow as pa
 import pytest
 
-from partition_tree import sklearn
+from partition_tree import PTFrame, sklearn
 
 
 @pytest.fixture
@@ -143,6 +144,7 @@ def test_reference_matches_heterogeneous_category_labels_in_their_original_type(
     ref = rows.iloc[:2]
     full = model.predict(ref)
     for query, over, expected in [
+        (PTFrame.from_data({"group": [31]}), ["site"], full[[1]]),
         (pd.DataFrame({"group": [31, "fast"]}), ["site"], full[::-1]),
         (pd.DataFrame(index=[0]), ["site", "group"], [full.mean()]),
     ]:
@@ -152,3 +154,26 @@ def test_reference_matches_heterogeneous_category_labels_in_their_original_type(
         model.predict_marginal(
             pd.DataFrame({"group": ["31"]}), over=["site"], reference=ref
         )
+
+
+@pytest.mark.parametrize("pandas_query", [True, False])
+def test_mixed_reference_preserves_integer_dictionary_labels(pandas_query):
+    labels = [2**53, 2**53 + 1]
+    codes = [0, 1, None] * 8
+    groups = pa.DictionaryArray.from_arrays(codes, labels)
+    reference = PTFrame.from_data({"group": groups, "dose": [0., 1., 2.] * 8})
+    targets = np.tile([0., 10., 20.], 8)
+    model = sklearn.PartitionTreeRegressor(random_state=7).fit(reference, targets)
+    expected = model.predict(reference)[[1, 2, 0, 1]]
+    assert expected[0] != expected[2]
+    query = pd.DataFrame({
+        "group": pd.array([labels[1], None, labels[0], labels[1]], dtype="Int64"),
+    })
+    if not pandas_query:
+        query = PTFrame.from_data(query)
+        reference = pd.DataFrame({
+            "group": pd.Categorical.from_codes([0, 1, -1] * 8, categories=labels),
+            "dose": [0., 1., 2.] * 8,
+        })
+    actual = model.predict_marginal(query, over=["dose"], reference=reference)
+    np.testing.assert_allclose(actual.mean(), expected)

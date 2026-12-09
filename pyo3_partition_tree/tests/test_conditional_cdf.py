@@ -38,7 +38,7 @@ def test_conditional_cdf_boundaries(estimator, options):
         bounds = laws.quantile([0.0, 1.0])
         np.testing.assert_array_equal(laws.cdf(bounds), [0.0, 1.0])
         np.testing.assert_array_equal(
-            model.predict_cdf(query, bounds["y"].to_list()), [0.0, 1.0]
+            model.predict_cdf(query, bounds.to_arrow()["y"].to_pylist()), [0.0, 1.0]
         )
 
 
@@ -63,7 +63,7 @@ def test_flow_mean_is_finite_for_large_uniform_bounds(bounds, padding, expected_
     model.fit(x, y, None)
 
     query = x.head(1)
-    np.testing.assert_allclose(model.predict(query)["y"], [expected_mean])
+    np.testing.assert_allclose(model.predict(query).to_arrow()["y"], [expected_mean])
     np.testing.assert_allclose(model.predict_distribution(query).mean(), [expected_mean])
 
 
@@ -81,7 +81,7 @@ def test_flow_marginal_queries_on_a_wide_negative_to_positive_interval():
     np.testing.assert_allclose(laws.cdf(pl.DataFrame({"y": outcomes})), [5 / 19, 9 / 19])
     np.testing.assert_allclose(model.predict_cdf(query, outcomes), [5 / 19, 9 / 19])
     np.testing.assert_allclose(model.predict_pdf(query, outcomes), [0.25 / 9.5e307] * 2)
-    np.testing.assert_allclose(model.predict(query)["y"], [4.5e307] * 2)
+    np.testing.assert_allclose(model.predict(query).to_arrow()["y"], [4.5e307] * 2)
     np.testing.assert_allclose(laws.mean(), [4.5e307] * 2)
 
     segments = model.predict_proba(query)[0].pdf_segments()

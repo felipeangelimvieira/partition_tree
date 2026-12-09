@@ -10,6 +10,8 @@ with Balancing Partition Tree or Forest, use the skcausal density adapter.
 
 ## Input conventions
 
+The native Rust estimators accept reusable `PTFrame` inputs and return a `PTFrame` for tabular predictions. Call `to_arrow()` to access the result as a PyArrow record batch. See [native frame construction and field metadata](data.qmd#reuse-a-native-frame).
+
 Use a pandas DataFrame for `X` with one observation per row and one named
 column per covariate. Use the names and feature schema from fitting again at
 prediction. The sklearn adapters also accept array-like features. DataFrames
@@ -719,10 +721,13 @@ when evaluating several values or probabilities for the same feature rows.
 ```rust
 use estimators::api::Estimator;
 use partition_tree::PartitionTree;
-use polars::df;
+use arrow_array::{ArrayRef, Float64Array};
+use estimators::PTFrame;
+use std::sync::Arc;
 
-let x = df!("x" => [0.0, 0.0, 1.0, 1.0]).unwrap();
-let y = df!("y" => [0.1, 0.2, 1.0, 1.1]).unwrap();
+let column = |values| Arc::new(Float64Array::from(values)) as ArrayRef;
+let x = PTFrame::from_columns([("x", column(vec![0.0, 0.0, 1.0, 1.0]))]).unwrap();
+let y = PTFrame::from_columns([("y", column(vec![0.1, 0.2, 1.0, 1.1]))]).unwrap();
 let model = PartitionTree::with_defaults().fit(&x, &y, None).unwrap();
 let density = model.predict_density(&x, &y).unwrap();
 let laws = model.predict_distribution(&x).unwrap();
@@ -736,4 +741,4 @@ and bin width on quantized coordinates. Use `probability_mass` for the
 probability of an atomic tuple. CDFs and quantiles require one ordered
 coordinate. Flow exposes densities and quantiles in the outcome's original
 units. The native Python classes in `pyo3_partition_tree` expose the same two
-calls for Polars frames.
+calls for `PTFrame` inputs.

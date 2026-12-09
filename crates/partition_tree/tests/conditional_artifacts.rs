@@ -1,8 +1,10 @@
 //! Probability queries on stored fitted model fixtures.
+use arrow_array::{ArrayRef, Float64Array};
+use estimators::PTFrame;
 use partition_tree::{BalancingPartitionForest, BalancingPartitionTree, FlowPartitionTree};
-use polars::df;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Deserialize)]
 struct Expected {
@@ -21,8 +23,16 @@ fn assert_values(actual: &[f64], expected: &[f64]) {
 
 #[test]
 fn model_files_reproduce_their_conditional_laws() {
-    let x = df!("x" => [0., 2., 5., 7.]).unwrap();
-    let y = df!("y" => [0., 0.25, 1., 0.5]).unwrap();
+    let x = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(vec![0., 2., 5., 7.])) as ArrayRef,
+    )])
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(vec![0., 0.25, 1., 0.5])) as ArrayRef,
+    )])
+    .unwrap();
     let expected: HashMap<String, Expected> =
         serde_json::from_str(include_str!("data/artifact/conditional_outputs.json")).unwrap();
     macro_rules! check {
@@ -43,7 +53,15 @@ fn model_files_reproduce_their_conditional_laws() {
             assert_values(&laws.density(&y).unwrap(), &reference.density);
             assert_values(&laws.cdf(&y).unwrap(), &reference.cdf);
             let medians = laws.quantile(&[0.5; 4]).unwrap();
-            let values: Vec<_> = medians[0].f64().unwrap().into_no_null_iter().collect();
+            let values: Vec<_> = medians
+                .batch()
+                .column(0)
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+                .iter()
+                .flatten()
+                .collect();
             assert_values(&values, &reference.median);
         }};
     }

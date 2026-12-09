@@ -558,23 +558,28 @@ fn stable_partition(list: &[u32], predicate: &dyn Fn(u32) -> bool) -> (Vec<u32>,
 mod tests {
     use super::*;
     use crate::conf::target_name;
-    use crate::dataset_view::PolarsDatasetView;
+    use crate::dataset_view::NativeDataset;
     use crate::loss::CellStats;
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
     use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint};
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
+    use std::sync::Arc;
 
-    fn make_simple_dataset() -> (DataFrame, PolarsDatasetView) {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[1.0_f64, 3.0, 2.0, 5.0, 4.0]),
-            Column::new(
-                target_name("y1").as_str().into(),
-                &[10.0_f64, 30.0, 20.0, 50.0, 40.0],
+    fn make_simple_dataset() -> (PTFrame, NativeDataset) {
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![1.0_f64, 3.0, 2.0, 5.0, 4.0])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![10.0_f64, 30.0, 20.0, 50.0, 40.0])) as ArrayRef,
             ),
         ])
         .unwrap();
-        let view = PolarsDatasetView::new(&df);
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         (df, view)
     }
 
@@ -729,12 +734,10 @@ mod tests {
         use rand::SeedableRng;
         let (frame, _) = make_simple_dataset();
         let weights = vec![0.25, 1.0 / 3.0, 0.75, 1.25, 2.0];
-        let view = PolarsDatasetView::with_weights(
-            &frame,
-            Some(weights.clone()),
-            Some(weights.clone()),
-            Some(weights),
-        );
+        let view = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+            .unwrap();
         for (kind, name, threshold) in [
             (SplitKind::XSplit, "x1", 2.5),
             (SplitKind::YSplit, target_name("y1").as_str(), 25.0),

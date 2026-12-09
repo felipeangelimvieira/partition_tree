@@ -1,3 +1,5 @@
+use arrow_array::{ArrayRef, Float64Array};
+use estimators::PTFrame;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
@@ -5,7 +7,6 @@ use estimators::api::Estimator;
 use partition_tree::loss::{ConditionalLogLoss, LossFunc};
 use partition_tree::parallelism::WorkerBudget;
 use partition_tree::{CellStats, PartitionForest};
-use polars::df;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -30,8 +31,20 @@ impl LossFunc for ObserveSplitPool {
 
 #[test]
 fn concurrent_forests_use_their_own_workers_for_split_search() {
-    let x = df!("x" => (0..128).map(f64::from).collect::<Vec<_>>()).unwrap();
-    let y = df!("y" => (0..128).map(|i| f64::from(i % 3)).collect::<Vec<_>>()).unwrap();
+    let x = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(
+            (0..128).map(f64::from).collect::<Vec<_>>(),
+        )) as ArrayRef,
+    )])
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(
+            (0..128).map(|i| f64::from(i % 3)).collect::<Vec<_>>(),
+        )) as ArrayRef,
+    )])
+    .unwrap();
     let barrier = Barrier::new(2);
     std::thread::scope(|s| {
         for n in [1usize, 2] {

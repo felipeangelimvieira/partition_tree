@@ -1,4 +1,7 @@
+use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
+use estimators::PTFrame;
 use partition_tree::conf::target_name;
+use std::sync::Arc;
 use std::{any::TypeId, collections::HashMap};
 
 use estimators::api::Estimator;
@@ -7,12 +10,19 @@ use partition_tree::artifact::{
     LoadOptions, ModelKind, SaveError,
 };
 use partition_tree::{ConditionalLogLoss, PartitionForest, PartitionTree};
-use polars::prelude::*;
 
-fn continuous_fixture() -> (DataFrame, DataFrame) {
+fn continuous_fixture() -> (PTFrame, PTFrame) {
     (
-        polars::df!("x" => &[0.0_f64, 1.0, 2.0, 3.0]).unwrap(),
-        polars::df!("y" => &[0.0_f64, 0.0, 1.0, 1.0]).unwrap(),
+        PTFrame::from_columns([(
+            "x",
+            Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 3.0])) as ArrayRef,
+        )])
+        .unwrap(),
+        PTFrame::from_columns([(
+            "y",
+            Arc::new(Float64Array::from(vec![0.0_f64, 0.0, 1.0, 1.0])) as ArrayRef,
+        )])
+        .unwrap(),
     )
 }
 
@@ -20,16 +30,35 @@ fn continuous_fixture() -> (DataFrame, DataFrame) {
 fn joint_queries_preserve_overlapping_raw_target_names() {
     let first = target_name("a");
     let second = format!("{}{first}", partition_tree::conf::TARGET_PREFIX);
-    let x = polars::df!("x" => [0.; 4]).unwrap();
-    let y =
-        polars::df!(first.as_str() => [0., 1., 0., 1.], second.as_str() => [10., 10., 12., 12.])
-            .unwrap();
+    let x = PTFrame::from_columns([("x", Arc::new(Float64Array::from(vec![0.; 4])) as ArrayRef)])
+        .unwrap();
+    let y = PTFrame::from_columns([
+        (
+            first.as_str(),
+            Arc::new(Float64Array::from(vec![0., 1., 0., 1.])) as ArrayRef,
+        ),
+        (
+            second.as_str(),
+            Arc::new(Float64Array::from(vec![10., 10., 12., 12.])) as ArrayRef,
+        ),
+    ])
+    .unwrap();
     let mut model = PartitionTree::with_defaults();
     model.max_leaves = 1;
     model.boundaries_expansion_factor = 0.;
     let model = model.fit(&x, &y, None).unwrap();
-    let query_x = x.head(Some(2));
-    let query_y = polars::df!("a" => [0.25, 0.75], first.as_str() => [10.5, 11.5]).unwrap();
+    let query_x = x.slice(0, 2);
+    let query_y = PTFrame::from_columns([
+        (
+            "a",
+            Arc::new(Float64Array::from(vec![0.25, 0.75])) as ArrayRef,
+        ),
+        (
+            first.as_str(),
+            Arc::new(Float64Array::from(vec![10.5, 11.5])) as ArrayRef,
+        ),
+    ])
+    .unwrap();
     assert_eq!(
         model.predict_density(&query_x, &query_y).unwrap(),
         [0.5, 0.5]
@@ -48,7 +77,7 @@ fn joint_queries_preserve_overlapping_raw_target_names() {
     );
 }
 
-fn fitted_continuous_tree_fixture() -> (PartitionTree, DataFrame) {
+fn fitted_continuous_tree_fixture() -> (PartitionTree, PTFrame) {
     let (x, y) = continuous_fixture();
     let mut model = PartitionTree::with_defaults();
     model.params_mut().max_leaves = 3;
@@ -58,7 +87,7 @@ fn fitted_continuous_tree_fixture() -> (PartitionTree, DataFrame) {
     (fitted, x)
 }
 
-fn probability_bytes(model: &PartitionTree, query: &DataFrame) -> Vec<u8> {
+fn probability_bytes(model: &PartitionTree, query: &PTFrame) -> Vec<u8> {
     let snapshot = model
         .predict_proba(query)
         .unwrap()
@@ -526,15 +555,29 @@ fn all_tree_and_forest_parameters_round_trip_exactly() {
 
 #[test]
 fn integer_quantized_and_multitarget_predictions_survive_reordered_queries() {
-    let x = polars::df!(
-        "q" => &[0.0_f64, 0.25, 0.5, 0.75, 1.0, 1.25],
-        "i" => &[0_i64, 0, 1, 1, 2, 2],
-    )
+    let x = PTFrame::from_columns([
+        (
+            "q",
+            Arc::new(Float64Array::from(vec![
+                0.0_f64, 0.25, 0.5, 0.75, 1.0, 1.25,
+            ])) as ArrayRef,
+        ),
+        (
+            "i",
+            Arc::new(Int64Array::from(vec![0_i64, 0, 1, 1, 2, 2])) as ArrayRef,
+        ),
+    ])
     .unwrap();
-    let y = polars::df!(
-        "yi" => &[0_i64, 0, 1, 1, 2, 2],
-        "yq" => &[0.0_f64, 0.0, 0.5, 0.5, 1.0, 1.0],
-    )
+    let y = PTFrame::from_columns([
+        (
+            "yi",
+            Arc::new(Int64Array::from(vec![0_i64, 0, 1, 1, 2, 2])) as ArrayRef,
+        ),
+        (
+            "yq",
+            Arc::new(Float64Array::from(vec![0.0_f64, 0.0, 0.5, 0.5, 1.0, 1.0])) as ArrayRef,
+        ),
+    ])
     .unwrap();
     let mut model = PartitionTree::with_defaults();
     model.params_mut().max_leaves = 5;
@@ -550,10 +593,13 @@ fn integer_quantized_and_multitarget_predictions_survive_reordered_queries() {
         ),
     ]);
     let fitted = model.fit(&x, &y, None).unwrap();
-    let reordered = polars::df!(
-        "i" => &[0_i64, 2],
-        "q" => &[0.0_f64, 1.25],
-    )
+    let reordered = PTFrame::from_columns([
+        ("i", Arc::new(Int64Array::from(vec![0_i64, 2])) as ArrayRef),
+        (
+            "q",
+            Arc::new(Float64Array::from(vec![0.0_f64, 1.25])) as ArrayRef,
+        ),
+    ])
     .unwrap();
     let before = fitted.predict(&reordered).unwrap();
     let restored = PartitionTree::from_bytes(
@@ -571,47 +617,45 @@ fn integer_quantized_and_multitarget_predictions_survive_reordered_queries() {
 
 #[test]
 fn categorical_labels_nulls_and_missing_query_columns_round_trip() {
-    let categorical = DataType::from_categories(Categories::global());
-    let group = Series::new(
-        "group".into(),
-        &[
-            Some("red"),
-            Some("blue"),
-            None,
-            Some("green"),
-            Some("red"),
-            Some("green"),
-        ],
-    )
-    .cast(&categorical)
-    .unwrap();
-    let label = Series::new(
-        "label".into(),
-        &[
-            Some("low"),
-            Some("high"),
-            Some("low"),
-            Some("high"),
-            None,
-            Some("low"),
-        ],
-    )
-    .cast(&categorical)
-    .unwrap();
-    let x = DataFrame::new(vec![
-        group.into(),
-        Series::new("unused".into(), &[0.0_f64, 1.0, 2.0, 3.0, 4.0, 5.0]).into(),
+    let x = PTFrame::from_columns([
+        (
+            "group",
+            Arc::new(StringArray::from(vec![
+                Some("red"),
+                Some("blue"),
+                None,
+                Some("green"),
+                Some("red"),
+                Some("green"),
+            ])) as ArrayRef,
+        ),
+        (
+            "unused",
+            Arc::new(Float64Array::from(vec![0., 1., 2., 3., 4., 5.])) as ArrayRef,
+        ),
     ])
     .unwrap();
-    let y = DataFrame::new(vec![label.into()]).unwrap();
+    let y = PTFrame::from_columns([(
+        "label",
+        Arc::new(StringArray::from(vec![
+            Some("low"),
+            Some("high"),
+            Some("low"),
+            Some("high"),
+            None,
+            Some("low"),
+        ])) as ArrayRef,
+    )])
+    .unwrap();
     let mut model = PartitionTree::with_defaults();
     model.params_mut().max_leaves = 5;
     model.params_mut().loss = Some(Box::new(partition_tree::BalancedLogLoss));
     let fitted = model.fit(&x, &y, None).unwrap();
-    let query_group = Series::new("group".into(), &[Some("green"), None, Some("red")])
-        .cast(&categorical)
-        .unwrap();
-    let partial = DataFrame::new(vec![query_group.into()]).unwrap();
+    let partial = PTFrame::from_columns([(
+        "group",
+        Arc::new(StringArray::from(vec![Some("green"), None, Some("red")])) as ArrayRef,
+    )])
+    .unwrap();
     let over = ["unused".into()];
     let outcomes = y.slice(0, 3);
     let probabilities = |model: &PartitionTree| {
@@ -723,7 +767,7 @@ const PARTITION_FOREST_FIXTURE: &[u8] = include_bytes!("data/artifact/partition_
 
 fn continuous_probability_snapshot(
     model: &PartitionTree,
-    query: &DataFrame,
+    query: &PTFrame,
 ) -> Vec<(u64, Vec<(u64, u64, u64)>)> {
     model
         .predict_proba(query)
@@ -744,7 +788,7 @@ fn continuous_probability_snapshot(
 
 fn categorical_probability_snapshot(
     model: &PartitionForest,
-    query: &DataFrame,
+    query: &PTFrame,
 ) -> Vec<(Vec<String>, Vec<u64>)> {
     model
         .predict_proba(query)
@@ -918,8 +962,16 @@ fn partition_tree_fixture_preserves_predictions_and_metadata() {
             .as_slice(),
         PARTITION_TREE_FIXTURE
     );
-    let query = polars::df!("x" => &[0.5_f64, 2.5]).unwrap();
-    let target_query = polars::df!("y" => &[0.0_f64, 1.0]).unwrap();
+    let query = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(vec![0.5_f64, 2.5])) as ArrayRef,
+    )])
+    .unwrap();
+    let target_query = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(vec![0.0_f64, 1.0])) as ArrayRef,
+    )])
+    .unwrap();
 
     assert_eq!(PARTITION_TREE_FIXTURE.len(), 298);
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
@@ -935,11 +987,14 @@ fn partition_tree_fixture_preserves_predictions_and_metadata() {
         restored
             .predict(&query)
             .unwrap()
-            .column("y")
+            .batch()
+            .column_by_name("y")
             .unwrap()
-            .f64()
+            .as_any()
+            .downcast_ref::<Float64Array>()
             .unwrap()
-            .into_no_null_iter()
+            .iter()
+            .flatten()
             .map(f64::to_bits)
             .collect::<Vec<_>>(),
         vec![4_603_174_215_131_657_667; 2]
@@ -1026,17 +1081,16 @@ fn partition_forest_fixture_preserves_predictions_and_metadata() {
             .as_slice(),
         PARTITION_FOREST_FIXTURE
     );
-    let query = polars::df!("x" => &[-0.1_f64, 0.25, 2.25, 3.0]).unwrap();
-    let categories = FrozenCategories::new(["red", "green", "blue"]).unwrap();
-    let target_dtype = DataType::from_frozen_categories(categories);
-    let target_query = DataFrame::new(vec![
-        Series::new("class".into(), ["red", "red", "blue", "blue"])
-            .cast(&target_dtype)
-            .unwrap()
-            .into(),
-    ])
+    let query = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(vec![-0.1_f64, 0.25, 2.25, 3.0])) as ArrayRef,
+    )])
     .unwrap();
-
+    let target_query = PTFrame::from_columns([(
+        "class",
+        Arc::new(StringArray::from(vec!["red", "red", "blue", "blue"])) as ArrayRef,
+    )])
+    .unwrap();
     assert_eq!(PARTITION_FOREST_FIXTURE.len(), 504);
     assert_eq!(metadata.model_kind, ModelKind::PartitionForest);
     assert_eq!(metadata.model_schema_version, 1);
@@ -1051,11 +1105,14 @@ fn partition_forest_fixture_preserves_predictions_and_metadata() {
         restored
             .predict(&query)
             .unwrap()
-            .column("class")
+            .batch()
+            .column_by_name("class")
             .unwrap()
-            .str()
+            .as_any()
+            .downcast_ref::<StringArray>()
             .unwrap()
-            .into_no_null_iter()
+            .iter()
+            .flatten()
             .collect::<Vec<_>>(),
         vec!["red", "red", "blue", "blue"]
     );
@@ -1083,23 +1140,6 @@ fn partition_forest_fixture_preserves_predictions_and_metadata() {
     assert_eq!(
         restored.apply_x(&query).unwrap(),
         vec![vec![vec![7, 5], vec![8, 5], vec![4, 6], vec![4, 6]]; 3]
-    );
-    let DataType::Enum(categories, _) = target_query["class"].dtype() else {
-        panic!("joint target query must retain its Enum dtype")
-    };
-    assert_eq!(categories.physical(), CategoricalPhysical::U8);
-    assert_eq!(
-        categories.categories().values_iter().collect::<Vec<_>>(),
-        vec!["red", "green", "blue"]
-    );
-    assert_eq!(
-        target_query["class"]
-            .to_physical_repr()
-            .u8()
-            .unwrap()
-            .into_no_null_iter()
-            .collect::<Vec<_>>(),
-        vec![0, 0, 2, 2]
     );
     let restored_joint = restored.apply_xy(&query, &target_query).unwrap();
     assert_eq!(

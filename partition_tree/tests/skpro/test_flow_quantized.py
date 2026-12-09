@@ -272,7 +272,7 @@ def test_skpro_quantized_flow_mean_and_ppf_match_backend():
 
     np.testing.assert_allclose(
         distribution.mean().to_numpy().reshape(-1),
-        np.asarray(model.partition_tree_.predict(model._features(query))).reshape(-1),
+        model.partition_tree_.predict(model._features(query)).to_arrow().column(0).to_numpy(),
     )
     np.testing.assert_allclose(
         distribution.ppf(probabilities).to_numpy().reshape(-1),

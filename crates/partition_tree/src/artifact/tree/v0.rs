@@ -230,7 +230,10 @@ pub(crate) fn validate_partition_float_params(
     if !min_volume_fraction.is_finite() || !(0.0..=1.0).contains(&min_volume_fraction) {
         return Err("min_volume_fraction must be finite and lie in [0, 1]".into());
     }
-    for (name, value) in [("row_subsampling_per_tree", row_subsampling_per_tree), ("col_subsample_per_node", col_subsample_per_node)] {
+    for (name, value) in [
+        ("row_subsampling_per_tree", row_subsampling_per_tree),
+        ("col_subsample_per_node", col_subsample_per_node),
+    ] {
         if value.is_some_and(|value| !value.is_finite() || value <= 0.0 || value > 1.0) {
             return Err(format!("{name} must be finite and lie in (0, 1]"));
         }
@@ -1543,8 +1546,9 @@ mod tests {
         sync::Arc,
     };
 
+    use arrow_array::record_batch;
+    use estimators::PTFrame;
     use estimators::api::Estimator;
-    use polars::prelude::*;
 
     use crate::{
         PartitionTree,
@@ -1558,8 +1562,12 @@ mod tests {
     use super::*;
 
     fn fitted_state() -> PartitionTreeFittedState {
-        let x = df!("x" => &[0.0_f64, 1.0, 2.0, 3.0]).unwrap();
-        let y = df!("y" => &[0.0_f64, 0.0, 1.0, 1.0]).unwrap();
+        let x =
+            PTFrame::from_batch(record_batch!(("x", Float64, [0.0_f64, 1.0, 2.0, 3.0])).unwrap())
+                .unwrap();
+        let y =
+            PTFrame::from_batch(record_batch!(("y", Float64, [0.0_f64, 0.0, 1.0, 1.0])).unwrap())
+                .unwrap();
         let mut model = PartitionTree::with_defaults();
         model.params_mut().max_leaves = 3;
         model.params_mut().boundaries_expansion_factor = 0.0;

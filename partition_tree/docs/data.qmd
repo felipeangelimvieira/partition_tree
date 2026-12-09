@@ -32,6 +32,28 @@ X.dtypes
 
 For sklearn classification, pass a one-dimensional vector of class labels. For numeric regression, a Series is convenient; for skpro, a named outcome DataFrame makes the distribution's output columns explicit. Use a treatment DataFrame for `skcausal`, including multiple columns for a joint treatment.
 
+## Reuse a native frame
+
+`partition_tree.PTFrame` holds immutable, named Arrow columns in Rust. Construct one from pandas, NumPy, Polars, an Arrow table or record batch, or a mapping of names to columns. Construction snapshots external buffers. Passing the frame to another native call shares the snapshot. Arrow inputs preserve validity and physical widths, including the distinction between a valid NaN and a null. Pandas inputs follow pandas missing-value conventions. Nonstandard NumPy floating-point formats retain their source bytes and dtype in Arrow. Estimators can use them when every observed value converts exactly to binary64. A value that would lose precision produces an error identifying its field and row.
+
+```python
+from partition_tree import PTFrame
+from pyo3_partition_tree import PyPartitionTree
+
+features = PTFrame.from_data({"dose": [0.0, 0.5, None, 1.5]})
+targets = PTFrame.from_data({"score": [0.0, 1.0, 2.0, 3.0]})
+features = features.with_field(
+    "dose", logical_dtype="quantized_continuous", resolution=0.5
+)
+model = PyPartitionTree()
+model.fit(features, targets)
+means = model.predict(features).to_arrow().column("score")
+```
+
+Use `select` to project named columns, `rename` to change a name, and `take` to gather rows. Field metadata survives these operations. `with_field` returns a new frame and shares the value buffers. Supported logical dtypes are `continuous`, `integer`, `categorical` and `quantized_continuous`. Reference measures include `lebesgue`, `counting`, and `lebesgue_plus_zero_atom` with a positive finite `atom_weight`. Estimators check that they implement the declared measure before fitting.
+
+For uncertain observations, use `PTFrame.from_observations(name, kind, rows)`. A `range` records lower and upper bounds and whether each is closed. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. This release supports lossless storage and interchange of uncertain observations. Training and prediction require point-valued inputs.
+
 ## Distinguish categories from measurements
 
 In the sklearn/skpro feature preprocessing, strings and pandas categorical columns are categorical. An integer code such as `region=1` is numeric unless you explicitly make it categorical. Boolean feature columns are numeric 0/1 unless explicitly categorical. Do not independently turn categories into integer codes in training and prediction: the same code can otherwise mean different labels.

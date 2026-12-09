@@ -707,18 +707,20 @@ fn global_position(
 #[cfg(test)]
 mod tests {
     use crate::conf::target_name;
-    use polars::prelude::*;
+    use crate::dataset_view::NativeDataset;
+    use arrow_array::{ArrayRef, Float64Array, Int64Array};
+    use estimators::PTFrame;
     use rand::Rng;
 
     use super::*;
-    use crate::PolarsDatasetView;
+
     use crate::loss::{BalancedLogLoss, InverseWeightSquaredError};
     use crate::split_result::SplitRestrictions;
 
     /// Features: continuous with nulls, integer with nulls and few values,
     /// continuous with heavy ties. Target: continuous with nulls, or a 0/1
     /// integer like a binary treatment.
-    fn frame(n: usize, seed: u64, integer_target: bool) -> DataFrame {
+    fn frame(n: usize, seed: u64, integer_target: bool) -> PTFrame {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut x1 = Vec::with_capacity(n);
         let mut x2 = Vec::with_capacity(n);
@@ -737,15 +739,15 @@ mod tests {
             y_int.push(i64::from(signal + 0.2 * rng.random::<f64>() > 1.0));
         }
         let target = if integer_target {
-            Column::new(target_name("y").as_str().into(), y_int)
+            Arc::new(Int64Array::from(y_int)) as ArrayRef
         } else {
-            Column::new(target_name("y").as_str().into(), y_float)
+            Arc::new(Float64Array::from(y_float)) as ArrayRef
         };
-        DataFrame::new(vec![
-            Column::new("x1".into(), x1),
-            Column::new("x2".into(), x2),
-            Column::new("x3".into(), x3),
-            target,
+        PTFrame::from_columns(vec![
+            ("x1", Arc::new(Float64Array::from(x1)) as ArrayRef),
+            ("x2", Arc::new(Int64Array::from(x2)) as ArrayRef),
+            ("x3", Arc::new(Float64Array::from(x3)) as ArrayRef),
+            (target_name("y").as_str(), target),
         ])
         .unwrap()
     }
@@ -994,24 +996,28 @@ mod tests {
                     .map(|_| f64::from(rng.random_range(1..=3_u8)))
                     .collect::<Vec<_>>()
             };
-            let integer = PolarsDatasetView::with_weights(
-                &frame,
-                Some(integer_weights()),
-                Some(integer_weights()),
-                Some(integer_weights()),
-            );
+            let integer = NativeDataset::presorted(&frame, &Default::default())
+                .unwrap()
+                .with_measure_weights([
+                    Some(integer_weights()),
+                    Some(integer_weights()),
+                    Some(integer_weights()),
+                ])
+                .unwrap();
             let mut fractional_weights = || {
                 (0..n)
                     .map(|_| 0.25 + rng.random::<f64>())
                     .collect::<Vec<_>>()
             };
-            let fractional = PolarsDatasetView::with_weights(
-                &frame,
-                Some(fractional_weights()),
-                Some(fractional_weights()),
-                Some(fractional_weights()),
-            );
-            let unit = PolarsDatasetView::new(&frame);
+            let fractional = NativeDataset::presorted(&frame, &Default::default())
+                .unwrap()
+                .with_measure_weights([
+                    Some(fractional_weights()),
+                    Some(fractional_weights()),
+                    Some(fractional_weights()),
+                ])
+                .unwrap();
+            let unit = NativeDataset::presorted(&frame, &Default::default()).unwrap();
             for (weights, dataset, exact) in [
                 ("unit", &unit, true),
                 ("integer", &integer, true),
@@ -1066,7 +1072,7 @@ mod tests {
     #[test]
     fn integer_and_continuous_coordinates_take_histogram_growth() {
         let frame = frame(50, 1, true);
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let order = CoordinateOrder::interleaved(&dataset);
         let binned = BalancingHistogramCache::fit(&dataset, Some(1024), Some(1024)).unwrap();
         assert!(HistogramLayout::new(&order, &binned).is_some());

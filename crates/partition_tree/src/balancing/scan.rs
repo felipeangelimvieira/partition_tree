@@ -108,7 +108,7 @@ impl CoordinateScan {
         );
 
         Some(Self {
-            joint_rows,
+            joint_rows: joint_rows.to_vec(),
             prefix_joint,
             prefix_candidate,
             w_joint_null,
@@ -255,15 +255,17 @@ mod tests {
     use crate::conf::target_name;
     use std::sync::Arc;
 
-    use polars::prelude::*;
+    use crate::dataset_view::NativeDataset;
+    use arrow_array::{ArrayRef, Float64Array, Int64Array};
+    use estimators::PTFrame;
 
     use super::*;
-    use crate::PolarsDatasetView;
+
     use crate::cell::Cell;
     use crate::dtype_plugin::DTypeRegistry;
     use crate::split_result::{ContinuousSplitOp, IntegerSplitOp};
 
-    fn root(dataset: &PolarsDatasetView) -> Node {
+    fn root(dataset: &NativeDataset) -> Node {
         let registry = Arc::new(DTypeRegistry::default());
         let mut cell = Cell::new();
         for column in dataset.columns() {
@@ -421,17 +423,21 @@ mod tests {
             })
             .collect();
         let weights: Vec<f64> = (0..40).map(|i| 0.5 + (i % 5) as f64).collect();
-        let frame = DataFrame::new(vec![
-            Column::new("x".into(), x_values.clone()),
-            Column::new(target_name("t").as_str().into(), y_values.clone()),
+        let frame = PTFrame::from_columns(vec![
+            (
+                "x",
+                Arc::new(Float64Array::from(x_values.clone())) as ArrayRef,
+            ),
+            (
+                target_name("t").as_str(),
+                Arc::new(Float64Array::from(y_values.clone())) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::with_weights(
-            &frame,
-            Some(weights.clone()),
-            Some(weights.clone()),
-            Some(weights),
-        );
+        let dataset = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+            .unwrap();
         let node = root(&dataset);
 
         for (kind, column_name, values) in [
@@ -543,17 +549,18 @@ mod tests {
             .collect();
         let targets: Vec<f64> = (0..40).map(|i| (i % 7) as f64).collect();
         let weights: Vec<f64> = (0..40).map(|i| 0.5 + (i % 5) as f64).collect();
-        let frame = DataFrame::new(vec![
-            Column::new("x".into(), values.clone()),
-            Column::new(target_name("t").as_str().into(), targets),
+        let frame = PTFrame::from_columns(vec![
+            ("x", Arc::new(Int64Array::from(values.clone())) as ArrayRef),
+            (
+                target_name("t").as_str(),
+                Arc::new(Float64Array::from(targets)) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::with_weights(
-            &frame,
-            Some(weights.clone()),
-            Some(weights.clone()),
-            Some(weights),
-        );
+        let dataset = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+            .unwrap();
         let node = root(&dataset);
         let column = dataset.column("x").unwrap();
         let mut sorted_values: Vec<i64> = values.iter().filter_map(|v| *v).collect();
@@ -653,17 +660,21 @@ mod tests {
             .collect();
         let targets: Vec<f64> = (0..60).map(|i| (i % 5) as f64).collect();
         let weights: Vec<f64> = (0..60).map(|i| 0.25 + (i % 4) as f64).collect();
-        let frame = DataFrame::new(vec![
-            Column::new("x".into(), values.clone()),
-            Column::new(target_name("t").as_str().into(), targets),
+        let frame = PTFrame::from_columns(vec![
+            (
+                "x",
+                Arc::new(Float64Array::from(values.clone())) as ArrayRef,
+            ),
+            (
+                target_name("t").as_str(),
+                Arc::new(Float64Array::from(targets)) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::with_weights(
-            &frame,
-            Some(weights.clone()),
-            Some(weights.clone()),
-            Some(weights),
-        );
+        let dataset = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+            .unwrap();
         let node = root(&dataset);
         let column = dataset.column("x").unwrap();
         let cache = BalancingHistogramCache::fit(&dataset, Some(8), None).unwrap();
@@ -793,21 +804,22 @@ mod tests {
     /// Minimal fixture for the two `with_boundary` monotonicity tests below:
     /// four distinct, non-null "x" values is all the ascending-order guard
     /// needs to exercise.
-    fn tiny_monotonic_fixture() -> PolarsDatasetView {
+    fn tiny_monotonic_fixture() -> NativeDataset {
         let values: Vec<Option<f64>> = vec![Some(1.0), Some(2.0), Some(3.0), Some(4.0)];
         let targets: Vec<f64> = vec![0.0, 1.0, 0.0, 1.0];
         let weights: Vec<f64> = vec![1.0, 1.0, 1.0, 1.0];
-        let frame = DataFrame::new(vec![
-            Column::new("x".into(), values),
-            Column::new(target_name("t").as_str().into(), targets),
+        let frame = PTFrame::from_columns(vec![
+            ("x", Arc::new(Float64Array::from(values)) as ArrayRef),
+            (
+                target_name("t").as_str(),
+                Arc::new(Float64Array::from(targets)) as ArrayRef,
+            ),
         ])
         .unwrap();
-        PolarsDatasetView::with_weights(
-            &frame,
-            Some(weights.clone()),
-            Some(weights.clone()),
-            Some(weights),
-        )
+        NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+            .unwrap()
     }
 
     #[test]
@@ -815,8 +827,7 @@ mod tests {
         let dataset = tiny_monotonic_fixture();
         let node = root(&dataset);
         let column = dataset.column("x").unwrap();
-        let mut scan =
-            CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
+        let mut scan = CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
 
         // k=0, then k=0 again (repeat), then k=2: all non-decreasing, must
         // not panic even under debug_assert.
@@ -851,8 +862,7 @@ mod tests {
         let dataset = tiny_monotonic_fixture();
         let node = root(&dataset);
         let column = dataset.column("x").unwrap();
-        let mut scan =
-            CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
+        let mut scan = CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
 
         let op2 = ContinuousSplitOp {
             threshold: 3.5,

@@ -87,13 +87,14 @@ impl FlowLayer {
 
 #[cfg(test)]
 mod tests {
+    use crate::flow::test_frame::floats;
+    use estimators::PTFrame;
+
     use super::*;
 
     use std::sync::Arc;
 
-    use polars::df;
-
-    use crate::dataset_view::PolarsDatasetView;
+    use crate::dataset_view::NativeDataset;
     use crate::dtype_plugin::DTypeRegistry;
     use crate::loss::ConditionalLogLoss;
     use crate::rule::DynRule;
@@ -311,8 +312,8 @@ mod tests {
 
     #[test]
     fn smoothing_and_density_floor_are_independent_and_ordered() {
-        let x = df!["x" => [0.0_f64]].unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let x = PTFrame::from_columns([("x", floats([0.0_f64]))]).unwrap();
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
         let tree = smoothing_and_flooring_tree();
         let raw = FlowLayer::new(tree.clone(), 1.0, 0.0, 0.0);
         let smoothed = FlowLayer::new(tree.clone(), 1.0, 2.0, 0.0);
@@ -347,8 +348,8 @@ mod tests {
 
     #[test]
     fn zero_smoothing_floors_raw_mixed_x_y_densities_before_normalizing() {
-        let x = df!["x" => [2.0_f64, 8.0]].unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let x = PTFrame::from_columns([("x", floats([2.0_f64, 8.0]))]).unwrap();
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
         let tree = mixed_x_y_flooring_tree();
 
         let unsmoothed = FlowLayer::new(tree.clone(), 1.0, 0.0, 0.0);
@@ -368,12 +369,13 @@ mod tests {
 
     #[test]
     fn direct_damped_maps_match_generic_distribution_construction() {
-        let xy = df![
-            "x" => [0.0_f64, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0],
-            flow_target_name() => [0.1_f64, 0.8, 0.2, 0.7, 0.3, 0.9, 0.4, 0.6],
-        ]
+        let x = PTFrame::from_columns([("x", floats([0., 0., 1., 1., 2., 2., 3., 3.]))]).unwrap();
+        let y = PTFrame::from_columns([(
+            flow_target_name(),
+            floats([0.1, 0.8, 0.2, 0.7, 0.3, 0.9, 0.4, 0.6]),
+        )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&xy);
+        let dataset = NativeDataset::training(&x, &y, None, &Default::default()).unwrap();
         let mut config = TreeBuilderConfig::default();
         config.max_leaves = 6;
         config.restrictions.max_depth = 3;

@@ -1,25 +1,23 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use estimators::PTFrame;
 use estimators::api::{Estimator, FitError, PredictError};
-use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::balancing::{
     BalancingTreeBuilder, BalancingTreeBuilderConfig, CoordinateOrder, EmpiricalDistributions,
     ReferencePartitionSummary, TargetReference, fitted_reference, tree_leaf_density_ratios,
 };
-use crate::conf::{TARGET_PREFIX, target_name};
-use crate::dataset_view::{DatasetView, LogicalDType, PolarsDatasetView};
+
+use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::dtype_plugin::DTypeRegistry;
 use crate::estimators::target_join::{align_target_columns, join_targets};
 use crate::loss::{BalancedLogLoss, LossFunc};
 use crate::predict::{
-    DensityRatioCell, DensityRatioNormalization, MeanVector, PiecewiseDensityRatioDistribution,
+    DensityRatioCell, DensityRatioNormalization, PiecewiseDensityRatioDistribution,
 };
-use crate::rule::DynRule;
-use crate::rules::{BelongsTo, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval};
-use crate::serde::schema as schema_serde;
+
 use crate::split_result::SplitRestrictions;
 use crate::tree::{LeafInfo, Tree};
 
@@ -50,8 +48,7 @@ pub struct BalancingPartitionTree {
     pub tree: Option<Tree>,
     pub reference: Option<ReferencePartitionSummary>,
     pub empirical_mi: Option<f64>,
-    #[serde(with = "schema_serde")]
-    pub schema: Option<Schema>,
+    pub schema: Option<Vec<(String, LogicalDType)>>,
     pub cat_labels: Option<HashMap<String, Vec<String>>>,
     pub coordinate_order: Option<CoordinateOrder>,
     pub max_x_splits: Option<usize>,
@@ -152,216 +149,16 @@ impl BalancingPartitionTree {
         }
     }
 
-    pub(crate) fn prefix_targets(mut y: DataFrame) -> Result<DataFrame, String> {
-        let column_names: Vec<String> = y
-            .get_column_names()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        for column_name in column_names {
-            if !column_name.starts_with(TARGET_PREFIX) {
-                y.rename(&column_name, target_name(&column_name).into())
-                    .map_err(|error| error.to_string())?;
-            }
-        }
-        Ok(y)
-    }
-
-    /// Materialize plain string columns as fixed-domain categorical columns.
-    pub(crate) fn materialize_string_columns(
-        frame: &DataFrame,
-        fitted_labels: Option<&HashMap<String, Vec<String>>>,
-    ) -> Result<DataFrame, String> {
-        let columns = frame
-            .get_columns()
-            .iter()
-            .map(|column| {
-                let fitted = fitted_labels.and_then(|labels| labels.get(column.name().as_str()));
-                if column.dtype() != &DataType::String
-                    && !(column.dtype() == &DataType::Null && fitted.is_some())
-                {
-                    return Ok(column.clone());
-                }
-                let series = column.as_materialized_series();
-                let mut labels = fitted.cloned().unwrap_or_default();
-                if column.dtype() == &DataType::String {
-                    let values = series.str().map_err(|error| error.to_string())?;
-                    labels.extend(values.into_iter().flatten().map(ToString::to_string));
-                }
-                labels = labels
-                    .into_iter()
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect();
-                labels.sort();
-                if labels.is_empty() {
-                    return Err(format!(
-                        "categorical column '{}' has no non-null labels",
-                        column.name()
-                    ));
-                }
-                let categories = FrozenCategories::new(labels.iter().map(String::as_str))
-                    .map_err(|error| error.to_string())?;
-                series
-                    .cast(&DataType::from_frozen_categories(categories))
-                    .map(Column::from)
-                    .map_err(|error| error.to_string())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        DataFrame::new(columns).map_err(|error| error.to_string())
-    }
-
-    pub(crate) fn training_dataset<'a>(
-        &'a self,
-        xy: &'a DataFrame,
-        weights: Option<Vec<f64>>,
-    ) -> Result<PolarsDatasetView, String> {
-        match (weights, self.dtype_overrides.is_empty()) {
-            (Some(weights), true) => Ok(PolarsDatasetView::with_weights(
-                xy,
-                Some(weights.clone()),
-                Some(weights.clone()),
-                Some(weights),
-            )),
-            (Some(weights), false) => PolarsDatasetView::try_with_weights_and_dtype_overrides(
-                xy,
-                weights,
-                &self.dtype_overrides,
-            ),
-            (None, true) => Ok(PolarsDatasetView::new(xy)),
-            (None, false) => PolarsDatasetView::try_with_dtype_overrides(xy, &self.dtype_overrides),
-        }
-    }
-
-    pub(crate) fn prediction_dataset<'a>(
-        &'a self,
-        frame: &'a DataFrame,
-    ) -> Result<PolarsDatasetView, PredictError> {
+    fn prediction_dataset(&self, frame: &PTFrame) -> Result<NativeDataset, PredictError> {
         let labels = self.cat_labels.as_ref().ok_or(PredictError::NotFitted)?;
-        let frame = Self::materialize_string_columns(frame, Some(labels)).map_err(|error| {
-            PredictError::InvalidInput(format!("Failed to build prediction data: {error}"))
-        })?;
-        let overrides: HashMap<String, LogicalDType> = self
-            .dtype_overrides
+        let dtypes = self
+            .schema
+            .as_ref()
+            .ok_or(PredictError::NotFitted)?
             .iter()
-            .filter(|(name, _)| frame.column(name.as_str()).is_ok())
-            .map(|(name, dtype)| (name.clone(), *dtype))
+            .cloned()
             .collect();
-        if overrides.is_empty() {
-            Ok(PolarsDatasetView::with_category_labels(&frame, labels))
-        } else {
-            PolarsDatasetView::try_with_category_labels_and_dtype_overrides(
-                &frame, labels, &overrides,
-            )
-            .map_err(|error| PredictError::InvalidInput(error.to_string()))
-        }
-    }
-
-    pub(crate) fn rule_logical_dtype(rule: &dyn DynRule) -> Result<LogicalDType, PredictError> {
-        if rule.as_any().downcast_ref::<ContinuousInterval>().is_some() {
-            Ok(LogicalDType::Continuous)
-        } else if rule.as_any().downcast_ref::<IntegerInterval>().is_some() {
-            Ok(LogicalDType::Integer)
-        } else if let Some(rule) = rule.as_any().downcast_ref::<QuantizedContinuousInterval>() {
-            LogicalDType::quantized_continuous(rule.resolution).map_err(PredictError::InvalidInput)
-        } else if rule.as_any().downcast_ref::<BelongsTo>().is_some() {
-            Ok(LogicalDType::Categorical)
-        } else {
-            Err(PredictError::InvalidInput(format!(
-                "unsupported fitted rule {rule:?}"
-            )))
-        }
-    }
-
-    fn validate_exact_columns(
-        frame: &DataFrame,
-        expected: &HashSet<String>,
-        role: &str,
-    ) -> Result<(), PredictError> {
-        let actual: HashSet<String> = frame
-            .get_column_names()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        let mut missing: Vec<String> = expected.difference(&actual).cloned().collect();
-        let mut unexpected: Vec<String> = actual.difference(expected).cloned().collect();
-        missing.sort();
-        unexpected.sort();
-        if missing.is_empty() && unexpected.is_empty() {
-            return Ok(());
-        }
-        Err(PredictError::InvalidInput(format!(
-            "{role} columns do not match fitted schema; missing: [{}], unexpected: [{}]",
-            missing.join(", "),
-            unexpected.join(", ")
-        )))
-    }
-
-    pub(crate) fn validate_feature_columns(&self, x: &DataFrame) -> Result<(), PredictError> {
-        let expected: HashSet<String> = self
-            .fitted_parts()?
-            .0
-            .root()
-            .cell
-            .feature_rules()
-            .map(|(name, _)| name.clone())
-            .collect();
-        Self::validate_exact_columns(x, &expected, "prediction feature")
-    }
-
-    pub(crate) fn validate_target_columns(&self, y: &DataFrame) -> Result<(), PredictError> {
-        let expected: HashSet<String> = self
-            .fitted_parts()?
-            .0
-            .target_schema()
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect();
-        Self::validate_exact_columns(y, &expected, "prediction target")
-    }
-
-    pub(crate) fn validate_feature_schema(
-        &self,
-        dataset: &dyn DatasetView,
-    ) -> Result<(), PredictError> {
-        let tree = self.fitted_parts()?.0;
-        for (column_name, rule) in tree.root().cell.feature_rules() {
-            let expected = Self::rule_logical_dtype(rule)?;
-            let actual = dataset.column(column_name).ok_or_else(|| {
-                PredictError::InvalidInput(format!(
-                    "missing prediction feature column '{column_name}'"
-                ))
-            })?;
-            if actual.logical_dtype() != expected {
-                return Err(PredictError::InvalidInput(format!(
-                    "prediction feature '{column_name}' has logical dtype {:?}, expected {:?}",
-                    actual.logical_dtype(),
-                    expected
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate_target_schema(
-        &self,
-        dataset: &dyn DatasetView,
-    ) -> Result<(), PredictError> {
-        for (column_name, expected) in self.fitted_parts()?.0.target_schema() {
-            let actual = dataset.column(&column_name).ok_or_else(|| {
-                PredictError::InvalidInput(format!(
-                    "missing prediction target column '{column_name}'"
-                ))
-            })?;
-            if actual.logical_dtype() != expected {
-                return Err(PredictError::InvalidInput(format!(
-                    "prediction target '{column_name}' has logical dtype {:?}, expected {:?}",
-                    actual.logical_dtype(),
-                    expected
-                )));
-            }
-        }
-        Ok(())
+        NativeDataset::prediction(frame, labels, &dtypes).map_err(PredictError::InvalidInput)
     }
 
     fn empirical_mutual_information(tree: &Tree) -> f64 {
@@ -383,7 +180,7 @@ impl BalancingPartitionTree {
 
     pub fn predict_proba(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<PiecewiseDensityRatioDistribution>, PredictError> {
         self.n_jobs
             .install(PredictError::InvalidInput, || self.predict_proba_in_pool(x))
@@ -391,7 +188,7 @@ impl BalancingPartitionTree {
 
     fn predict_proba_in_pool(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<PiecewiseDensityRatioDistribution>, PredictError> {
         let normalization = self
             .normalization
@@ -402,13 +199,13 @@ impl BalancingPartitionTree {
 
     fn normalized_members(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         normalization: DensityRatioNormalization,
     ) -> Result<Vec<PiecewiseDensityRatioDistribution>, PredictError> {
         let (tree, reference) = self.fitted_parts()?;
-        self.validate_feature_columns(x)?;
+        crate::balancing::validate_feature_columns(x, self.schema.as_deref())?;
         let dataset = self.prediction_dataset(x)?;
-        self.validate_feature_schema(&dataset)?;
+
         let matched_leaves = tree.predict_leaves_x(&dataset);
 
         matched_leaves
@@ -436,41 +233,9 @@ impl BalancingPartitionTree {
             .map_err(PredictError::Numerical)
     }
 
-    pub(crate) fn unknown_target_categories(
-        &self,
-        y: &DataFrame,
-    ) -> Result<Vec<bool>, PredictError> {
-        let labels = self.cat_labels.as_ref().ok_or(PredictError::NotFitted)?;
-        let mut unknown = vec![false; y.height()];
-        for (column_name, known_labels) in labels
-            .iter()
-            .filter(|(column_name, _)| column_name.starts_with(TARGET_PREFIX))
-        {
-            let column = y.column(column_name).map_err(|_| {
-                PredictError::InvalidInput(format!(
-                    "missing prediction target column '{column_name}'"
-                ))
-            })?;
-            let strings = column
-                .as_materialized_series()
-                .cast(&DataType::String)
-                .map_err(|error| PredictError::InvalidInput(error.to_string()))?;
-            let strings = strings
-                .str()
-                .map_err(|error| PredictError::InvalidInput(error.to_string()))?;
-            let known: HashSet<&str> = known_labels.iter().map(String::as_str).collect();
-            for (row_index, value) in strings.into_iter().enumerate() {
-                if value.is_some_and(|value| !known.contains(value)) {
-                    unknown[row_index] = true;
-                }
-            }
-        }
-        Ok(unknown)
-    }
-
     /// Row-aligned conditional density relative to the fitted empirical marginal.
     /// The derivative is defined to be zero outside its observed joint support.
-    pub fn predict_density(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    pub fn predict_density(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.paired_ratios(x, y, true)
         })
@@ -478,7 +243,7 @@ impl BalancingPartitionTree {
 
     pub fn predict_distribution(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<crate::ConditionalDistributions, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.fitted_parts()?;
@@ -497,8 +262,8 @@ impl BalancingPartitionTree {
 
     pub fn predict_density_ratio(
         &self,
-        x: &DataFrame,
-        y: &DataFrame,
+        x: &PTFrame,
+        y: &PTFrame,
     ) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.paired_ratios(x, y, false)
@@ -507,8 +272,8 @@ impl BalancingPartitionTree {
 
     fn paired_ratios(
         &self,
-        x: &DataFrame,
-        y: &DataFrame,
+        x: &PTFrame,
+        y: &PTFrame,
         conditional_law: bool,
     ) -> Result<Vec<f64>, PredictError> {
         if x.height() != y.height() {
@@ -526,9 +291,9 @@ impl BalancingPartitionTree {
                 .map_err(PredictError::InvalidInput)?
         };
         let (tree, reference) = self.fitted_parts()?;
-        self.validate_feature_columns(x)?;
+        crate::balancing::validate_feature_columns(x, self.schema.as_deref())?;
         let feature_dataset = self.prediction_dataset(x)?;
-        self.validate_feature_schema(&feature_dataset)?;
+
         let (y, outside) = if conditional_law {
             fitted_reference(self.target_reference.as_ref())?.query_frame(y, x.height(), false)?
         } else {
@@ -541,13 +306,13 @@ impl BalancingPartitionTree {
                 (align_target_columns(y, &targets)?, Vec::new())
             }
         };
-        self.validate_target_columns(&y)?;
-        let mut unknown = self.unknown_target_categories(&y)?;
+        let target_dataset = self.prediction_dataset(&y)?;
+        let mut unknown =
+            crate::balancing::distribution::unknown_target_categories(&y, &target_dataset);
         for (unknown, outside) in unknown.iter_mut().zip(outside) {
             *unknown |= outside;
         }
-        let target_dataset = self.prediction_dataset(&y)?;
-        self.validate_target_schema(&target_dataset)?;
+
         let mut ratios = evaluate_tree_pair_ratios(
             tree,
             reference,
@@ -579,16 +344,16 @@ impl BalancingPartitionTree {
 
     /// Leaf indices reachable by each row's **features alone**, for any target
     /// value — the set backing [`predict_proba`](Self::predict_proba).
-    pub fn apply_x(&self, x: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+    pub fn apply_x(&self, x: &PTFrame) -> Result<Vec<Vec<usize>>, PredictError> {
         self.n_jobs
             .install(PredictError::InvalidInput, || self.apply_x_in_pool(x))
     }
 
-    fn apply_x_in_pool(&self, x: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+    fn apply_x_in_pool(&self, x: &PTFrame) -> Result<Vec<Vec<usize>>, PredictError> {
         let tree = self.fitted_parts()?.0;
-        self.validate_feature_columns(x)?;
+        crate::balancing::validate_feature_columns(x, self.schema.as_deref())?;
         let dataset = self.prediction_dataset(x)?;
-        self.validate_feature_schema(&dataset)?;
+
         Ok(tree.predict_leaves_x(&dataset))
     }
 
@@ -597,18 +362,14 @@ impl BalancingPartitionTree {
     /// `y` uses the fit-time column names and uses the configured target prefix here.
     /// Null values route through the rules' `accept_none` flag rather than
     /// widening the result.
-    pub fn apply_xy(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+    pub fn apply_xy(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<Vec<usize>>, PredictError> {
         self.n_jobs
             .install(PredictError::InvalidInput, || self.apply_xy_in_pool(x, y))
     }
 
-    fn apply_xy_in_pool(
-        &self,
-        x: &DataFrame,
-        y: &DataFrame,
-    ) -> Result<Vec<Vec<usize>>, PredictError> {
+    fn apply_xy_in_pool(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<Vec<usize>>, PredictError> {
         let tree = self.fitted_parts()?.0;
-        self.validate_feature_columns(x)?;
+        crate::balancing::validate_feature_columns(x, self.schema.as_deref())?;
         let required: Vec<String> = tree
             .target_schema()
             .into_iter()
@@ -616,8 +377,7 @@ impl BalancingPartitionTree {
             .collect();
         let xy = join_targets(x, y, &required)?;
         let dataset = self.prediction_dataset(&xy)?;
-        self.validate_feature_schema(&dataset)?;
-        self.validate_target_schema(&dataset)?;
+
         Ok(tree.predict_leaves_xy(&dataset))
     }
 
@@ -627,67 +387,6 @@ impl BalancingPartitionTree {
 
     pub fn target_schema(&self) -> Result<Vec<(String, LogicalDType)>, PredictError> {
         Ok(self.fitted_parts()?.0.target_schema())
-    }
-
-    pub(crate) fn distributions_to_dataframe(
-        &self,
-        distributions: &[PiecewiseDensityRatioDistribution],
-    ) -> Result<DataFrame, PredictError> {
-        let target_schema = self.target_schema()?;
-        let labels = self.cat_labels.as_ref().ok_or(PredictError::NotFitted)?;
-        let means: Vec<MeanVector> = distributions
-            .iter()
-            .map(PiecewiseDensityRatioDistribution::mean_vector)
-            .collect();
-        let categorical: Vec<HashMap<String, Vec<f64>>> = distributions
-            .iter()
-            .map(PiecewiseDensityRatioDistribution::category_probabilities)
-            .collect();
-        let mut columns = Vec::with_capacity(target_schema.len());
-        for (column_name, dtype) in target_schema {
-            match dtype {
-                LogicalDType::Continuous
-                | LogicalDType::Integer
-                | LogicalDType::QuantizedContinuous(_) => {
-                    let values: Vec<f64> = means
-                        .iter()
-                        .map(|mean| {
-                            mean.get(&column_name)
-                                .and_then(|values| values.first())
-                                .copied()
-                                .unwrap_or(f64::NAN)
-                        })
-                        .collect();
-                    columns.push(Column::new(column_name.clone().into(), values));
-                }
-                LogicalDType::Categorical => {
-                    let domain = labels.get(&column_name).ok_or_else(|| {
-                        PredictError::InvalidInput(format!(
-                            "missing fitted labels for categorical target '{column_name}'"
-                        ))
-                    })?;
-                    let values: Vec<String> = categorical
-                        .iter()
-                        .map(|probabilities| {
-                            probabilities
-                                .get(&column_name)
-                                .and_then(|values| {
-                                    values
-                                        .iter()
-                                        .enumerate()
-                                        .max_by(|(_, left), (_, right)| left.total_cmp(right))
-                                        .map(|(index, _)| index)
-                                })
-                                .and_then(|index| domain.get(index))
-                                .cloned()
-                                .unwrap_or_else(|| "unknown".to_string())
-                        })
-                        .collect();
-                    columns.push(Column::new(column_name.clone().into(), values));
-                }
-            }
-        }
-        DataFrame::new(columns).map_err(|error| PredictError::InvalidInput(error.to_string()))
     }
 }
 
@@ -737,24 +436,26 @@ fn evaluate_tree_pair_ratios(
 }
 
 impl Estimator for BalancingPartitionTree {
-    fn fit(
-        &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        sample_weights: Option<&Float64Chunked>,
-    ) -> Result<Self, FitError> {
-        self.n_jobs.clone().install(FitError::InvalidInput, || {
-            self._fit_impl(x, y, sample_weights)
-        })
+    fn fit(&mut self, x: &PTFrame, y: &PTFrame, weights: Option<&[f64]>) -> Result<Self, FitError> {
+        self.n_jobs
+            .install(FitError::InvalidInput, || self.fit_in_pool(x, y, weights))
     }
 
-    fn _fit_impl(
-        &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        sample_weights: Option<&Float64Chunked>,
+    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
+        let distributions = self.predict_proba(x)?;
+        let labels = self.cat_labels.as_ref().ok_or(PredictError::NotFitted)?;
+        let targets = self.target_schema()?;
+        crate::balancing::distribution::point_predictions(&distributions, &targets, labels)
+    }
+}
+
+impl BalancingPartitionTree {
+    fn fit_in_pool(
+        &self,
+        x: &PTFrame,
+        y: &PTFrame,
+        weights: Option<&[f64]>,
     ) -> Result<Self, FitError> {
-        super::validate_feature_names(x)?;
         if x.height() != y.height() {
             return Err(FitError::InvalidInput(format!(
                 "X has {} rows but Y has {} rows",
@@ -769,15 +470,13 @@ impl Estimator for BalancingPartitionTree {
         self.build_config()
             .validate_with_loss(loss.as_ref())
             .map_err(FitError::InvalidInput)?;
-        let weights = super::sample_weight_values(sample_weights, x.height())?;
-        let y = Self::prefix_targets(y.clone()).map_err(FitError::InvalidInput)?;
-        let xy = polars::functions::concat_df_horizontal(&[x.clone(), y], true)
-            .map_err(|error| FitError::InvalidInput(error.to_string()))?;
-        let xy = Self::materialize_string_columns(&xy, None).map_err(FitError::InvalidInput)?;
-        let schema = xy.schema().as_ref().clone();
-        let dataset = self.training_dataset(&xy, weights).map_err(|error| {
-            FitError::InvalidInput(format!("Failed to build training data: {error}"))
-        })?;
+        let dataset = NativeDataset::training(x, y, weights, &self.dtype_overrides)
+            .map_err(FitError::InvalidInput)?;
+        let schema = dataset
+            .columns()
+            .iter()
+            .map(|col| (col.name().to_owned(), col.logical_dtype()))
+            .collect();
         let cat_labels = dataset.category_labels();
         let built = BalancingTreeBuilder {
             config: self.build_config(),
@@ -831,43 +530,27 @@ impl Estimator for BalancingPartitionTree {
             target_reference: Some(Arc::new(TargetReference::empirical(&dataset))),
         })
     }
-
-    fn _predict_impl(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
-        let distributions = self.predict_proba(x)?;
-        let mut output = self.distributions_to_dataframe(&distributions)?;
-        let names: Vec<String> = output
-            .get_column_names()
-            .iter()
-            .map(|name| {
-                name.as_str()
-                    .strip_prefix(TARGET_PREFIX)
-                    .unwrap_or(name.as_str())
-                    .to_string()
-            })
-            .collect();
-        output
-            .set_column_names(&names)
-            .map_err(|error| PredictError::InvalidInput(error.to_string()))?;
-        Ok(output)
-    }
 }
 
 #[cfg(test)]
 mod paired_prediction_tests {
     use super::*;
-    use polars::df;
+    use crate::conf::target_name;
+    use arrow_array::record_batch;
 
     #[test]
     fn paired_tree_prediction_never_materializes_batch_leaf_lists() {
-        let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-        let y = df!("t" => [0_i64, 1, 1, 0]).unwrap();
+        let x =
+            PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+        let y =
+            PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
         let mut model = BalancingPartitionTree::with_defaults();
         model.max_leaves = Some(4);
         let fitted = model.fit(&x, &y, None).unwrap();
         let tree = fitted.tree.as_ref().unwrap();
         let reference = fitted.reference.as_ref().unwrap();
         let feature_dataset = fitted.prediction_dataset(&x).unwrap();
-        let prefixed_y = BalancingPartitionTree::prefix_targets(y).unwrap();
+        let prefixed_y = align_target_columns(&y, &[target_name("t")]).unwrap();
         let target_dataset = fitted.prediction_dataset(&prefixed_y).unwrap();
         let unknown = vec![false; x.height()];
 
@@ -886,8 +569,10 @@ mod paired_prediction_tests {
 
     #[test]
     fn paired_tree_prediction_visits_each_feature_row_once() {
-        let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-        let y = df!("t" => [0_i64, 1, 1, 0]).unwrap();
+        let x =
+            PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+        let y =
+            PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
         let mut model = BalancingPartitionTree::with_defaults();
         model.max_leaves = Some(4);
         let fitted = model.fit(&x, &y, None).unwrap();

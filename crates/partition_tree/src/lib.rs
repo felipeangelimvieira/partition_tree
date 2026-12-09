@@ -17,7 +17,7 @@
 //! ## Architecture
 //!
 //! ```text
-//!   DatasetView (Polars impl)
+//!   DatasetView (native columns)
 //!        │
 //!        ▼
 //!   TreeBuilder ──► SplitSearcher ──► DTypeRegistry
@@ -36,11 +36,11 @@
 //! use std::sync::Arc;
 //! use partition_tree::{
 //!     TreeBuilder, TreeBuilderConfig, SplitRestrictions,
-//!     ConditionalLogLoss, DTypeRegistry, PolarsDatasetView,
+//!     ConditionalLogLoss, DTypeRegistry, NativeDataset,
 //! };
 //!
-//! // 1. Wrap your Polars DataFrame
-//! let dataset = PolarsDatasetView::new(&df);
+//! // 1. Prepare the training columns
+//! let dataset = NativeDataset::training(&x, &y, None, &Default::default())?;
 //!
 //! // 2. Configure and build
 //! let config = TreeBuilderConfig {
@@ -61,7 +61,6 @@
 pub mod artifact;
 pub mod balancing;
 mod binning;
-pub mod learning_rate;
 pub mod cell;
 pub mod column_split;
 pub mod conf;
@@ -70,6 +69,7 @@ pub mod dtype_plugin;
 pub mod estimators;
 pub mod flow;
 pub mod interaction;
+pub mod learning_rate;
 pub mod loss;
 pub mod node;
 pub mod outcome_base;
@@ -89,8 +89,8 @@ pub mod x_split;
 
 /// Loss function trait and built-in implementations.
 pub use loss::{
-    BalancedLogLoss, CellStats, ConditionalLogLoss, DensityRatioSquaredError, InverseWeightSquaredError, LossFunc,
-    MeanIntegratedSquaredError, SplitObjective,
+    BalancedLogLoss, CellStats, ConditionalLogLoss, DensityRatioSquaredError,
+    InverseWeightSquaredError, LossFunc, MeanIntegratedSquaredError, SplitObjective,
 };
 
 pub use balancing::{
@@ -114,9 +114,9 @@ pub use split_result::{
     QuantizedContinuousSplitOp, SplitKind, SplitOp, SplitPoint, SplitRestrictions,
 };
 
-/// Dataset abstraction and Polars-backed implementation.
+/// Dataset abstraction and native columnar implementation.
 pub use dataset_view::{
-    ColumnView, DatasetView, LogicalDType, LogicalDTypeKind, PolarsColumnView, PolarsDatasetView,
+    ColumnView, DatasetView, LogicalDType, LogicalDTypeKind, NativeColumn, NativeDataset,
     QuantizedContinuousSpec,
 };
 

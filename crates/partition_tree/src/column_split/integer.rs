@@ -1,6 +1,6 @@
 //! Integer column split searcher.
 //!
-//! Handles `Int32` and `Int64` Polars columns using a presorted scan
+//! Handles integer columns using a presorted scan
 //! analogous to the continuous searcher but with integer thresholds.
 use super::{ColumnSplitSearcher, clip_candidate_positions, cumsum, split_nulls};
 use crate::cell::Cell;

@@ -6,15 +6,16 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use polars::datatypes::FrozenCategories;
-use polars::prelude::*;
+use estimators::PTFrame;
+
+use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
 
 use super::*;
 use crate::dtype_plugin::DTypeRegistry;
 use crate::rule::{DynRule, DynValue};
 use crate::split_searcher::XSplitStrategy;
 use crate::x_split::histogram::HistogramXSplitStrategy;
-use crate::{ConditionalLogLoss, LogicalDType, PolarsDatasetView};
+use crate::{ConditionalLogLoss, LogicalDType, NativeDataset};
 
 #[derive(Clone, Debug)]
 struct CountedRule {
@@ -86,41 +87,48 @@ fn assert_same_split(actual: &SplitPoint, expected: &SplitPoint) {
 #[test]
 fn feature_search_evaluates_invariant_volumes_once() {
     let n = 96;
-    let cats = FrozenCategories::new(["a", "b", "c", "d", "e", "f", "g", "h"]).unwrap();
     let labels = ["a", "b", "c", "d", "e", "f", "g", "h"];
-    let categorical = Series::new(
-        "category".into(),
-        (0..n)
-            .map(|i| (i % 11 != 0).then_some(labels[i % 8]))
-            .collect::<Vec<_>>(),
-    )
-    .cast(&DataType::from_frozen_categories(cats))
-    .unwrap();
-    let frame = DataFrame::new(vec![
-        Column::new(
-            "continuous".into(),
+    let categorical = (
+        "category".to_owned(),
+        Arc::new(StringArray::from(
             (0..n)
-                .map(|i| (i % 11 != 0).then_some(i as f64))
+                .map(|i| (i % 11 != 0).then_some(labels[i % 8]))
                 .collect::<Vec<_>>(),
+        )) as ArrayRef,
+    );
+    let frame = PTFrame::from_columns([
+        (
+            "continuous".to_owned(),
+            Arc::new(Float64Array::from(
+                (0..n)
+                    .map(|i| (i % 11 != 0).then_some(i as f64))
+                    .collect::<Vec<_>>(),
+            )) as ArrayRef,
         ),
-        Column::new(
-            "integer".into(),
-            (0..n)
-                .map(|i| (i % 11 != 0).then_some(i as i64))
-                .collect::<Vec<_>>(),
+        (
+            "integer".to_owned(),
+            Arc::new(Int64Array::from(
+                (0..n)
+                    .map(|i| (i % 11 != 0).then_some(i as i64))
+                    .collect::<Vec<_>>(),
+            )) as ArrayRef,
         ),
-        Column::new(
-            "quantized".into(),
-            (0..n)
-                .map(|i| (i % 11 != 0).then_some(i as f64 * 0.5))
-                .collect::<Vec<_>>(),
+        (
+            "quantized".to_owned(),
+            Arc::new(Float64Array::from(
+                (0..n)
+                    .map(|i| (i % 11 != 0).then_some(i as f64 * 0.5))
+                    .collect::<Vec<_>>(),
+            )) as ArrayRef,
         ),
         categorical.into(),
-        Column::new(
-            target_name("y").as_str().into(),
-            (0..n)
-                .map(|i| (i % 8) as f64 + i as f64 / n as f64)
-                .collect::<Vec<_>>(),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(
+                (0..n)
+                    .map(|i| (i % 8) as f64 + i as f64 / n as f64)
+                    .collect::<Vec<_>>(),
+            )) as ArrayRef,
         ),
     ])
     .unwrap();
@@ -129,9 +137,11 @@ fn feature_search_evaluates_invariant_volumes_once() {
         LogicalDType::quantized_continuous(0.5).unwrap(),
     )]);
     let weights: Vec<f64> = (0..n).map(|i| 0.25 + (i % 7) as f64 / 7.0).collect();
-    let dataset =
-        PolarsDatasetView::try_with_weights_and_dtype_overrides(&frame, weights, &overrides)
-            .unwrap();
+    let dataset = NativeDataset::presorted(&frame, &overrides)
+        .and_then(|view| {
+            view.with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+        })
+        .unwrap();
     let registry = DTypeRegistry::default();
     let mut cell = Cell::new();
     for col in dataset.columns() {
@@ -202,6 +212,30 @@ fn feature_search_evaluates_invariant_volumes_once() {
                 "{name} binned={binned}: {} volume evaluations",
                 calls.load(Ordering::Relaxed)
             );
+        }
+    }
+}
+
+#[test]
+fn continuous_child_volumes_match_interval_lengths_at_boundaries() {
+    use crate::rules::ContinuousInterval;
+    use crate::split_result::{ContinuousSplitOp, SplitOp};
+
+    for (low, high, threshold, expected) in [
+        (2., 2., 2., (0., 0.)),
+        (-1., 3., -1., (0., 4.)),
+        (-1., 3., 3., (4., 0.)),
+        (f64::NEG_INFINITY, 3., 0., (f64::INFINITY, 3.)),
+        (-1., f64::INFINITY, 0., (1., f64::INFINITY)),
+    ] {
+        let parent = ContinuousInterval::new(low, high, true, false, None, true);
+        let split = ContinuousSplitOp {
+            threshold,
+            k_candidate: 0,
+            p_xy: 0,
+        };
+        for none_to_left in [true, false] {
+            assert_eq!(split.child_volumes(&parent, none_to_left), expected);
         }
     }
 }

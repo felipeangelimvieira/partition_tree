@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::dataset_view::ColumnView;
 use crate::loss::CellStats;
 use crate::rule::DynRule;
+use crate::rules::ContinuousInterval;
 
 /// Whether a split refines the feature space (X) or the target space (Y).
 ///
@@ -142,6 +143,20 @@ pub struct ContinuousSplitOp {
     pub p_xy: usize,
 }
 
+impl ContinuousSplitOp {
+    fn intervals(
+        &self,
+        rule: &dyn DynRule,
+        none_to_left: bool,
+    ) -> (ContinuousInterval, ContinuousInterval) {
+        let parent = rule
+            .as_any()
+            .downcast_ref::<ContinuousInterval>()
+            .expect("ContinuousSplitOp requires a ContinuousInterval rule");
+        crate::rules::Rule::split(parent, self.threshold, Some(none_to_left))
+    }
+}
+
 impl SplitOp for ContinuousSplitOp {
     fn go_left(&self, col: &dyn ColumnView, row_idx: usize, none_to_left: bool) -> bool {
         match col.get_f64(row_idx) {
@@ -155,17 +170,16 @@ impl SplitOp for ContinuousSplitOp {
         parent_rule: &dyn DynRule,
         none_to_left: bool,
     ) -> (Box<dyn DynRule>, Box<dyn DynRule>) {
-        let ci = parent_rule
-            .as_any()
-            .downcast_ref::<crate::rules::ContinuousInterval>()
-            .expect("ContinuousSplitOp requires a ContinuousInterval rule");
-
-        let (left, right) = <crate::rules::ContinuousInterval as crate::rules::Rule<f64>>::split(
-            ci,
-            self.threshold,
-            Some(none_to_left),
-        );
+        let (left, right) = self.intervals(parent_rule, none_to_left);
         (Box::new(left), Box::new(right))
+    }
+
+    fn child_volumes(&self, parent_rule: &dyn DynRule, none_to_left: bool) -> (f64, f64) {
+        let (left, right) = self.intervals(parent_rule, none_to_left);
+        (
+            crate::rules::Rule::volume(&left),
+            crate::rules::Rule::volume(&right),
+        )
     }
 
     fn clone_box(&self) -> Box<dyn SplitOp> {

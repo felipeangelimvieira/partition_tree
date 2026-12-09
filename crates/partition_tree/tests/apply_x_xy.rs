@@ -6,21 +6,23 @@
 //! deterministically on the target, including honouring `accept_none` when the
 //! caller deliberately supplies a null y.
 
+use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
+use estimators::PTFrame;
 use estimators::api::{Estimator, PredictError};
 use partition_tree::conf::target_name;
-use partition_tree::dataset_view::{DatasetView, PolarsDatasetView};
+use partition_tree::dataset_view::{DatasetView, NativeDataset};
 use partition_tree::predict::{AxisRole, CompactNode};
 use partition_tree::rule::DynValue;
 use partition_tree::{PartitionForest, PartitionTree};
-use polars::prelude::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 /// Deterministic pseudo-random continuous dataset with a real x→y signal.
-fn make_xy(n: usize) -> (DataFrame, DataFrame) {
+fn make_xy(n: usize) -> (PTFrame, PTFrame) {
     let mut state = 12_345_u64;
     let mut rnd = || {
         state = state
@@ -33,12 +35,12 @@ fn make_xy(n: usize) -> (DataFrame, DataFrame) {
     let x2: Vec<f64> = (0..n).map(|_| rnd()).collect();
     let y: Vec<f64> = (0..n).map(|i| 2.0 * x1[i] + 0.5 * rnd()).collect();
 
-    let x = DataFrame::new(vec![
-        Column::new(PlSmallStr::from_static("x1"), x1),
-        Column::new(PlSmallStr::from_static("x2"), x2),
+    let x = PTFrame::from_columns([
+        ("x1", Arc::new(Float64Array::from(x1)) as ArrayRef),
+        ("x2", Arc::new(Float64Array::from(x2)) as ArrayRef),
     ])
     .unwrap();
-    let y_df = DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y)]).unwrap();
+    let y_df = PTFrame::from_columns([("y", Arc::new(Float64Array::from(y)) as ArrayRef)]).unwrap();
     (x, y_df)
 }
 
@@ -63,7 +65,7 @@ fn tree_model(max_leaves: usize, max_depth: usize) -> PartitionTree {
 }
 
 /// Fit a tree that is guaranteed to contain target splits.
-fn fit_tree_with_y_splits() -> (PartitionTree, DataFrame, DataFrame) {
+fn fit_tree_with_y_splits() -> (PartitionTree, PTFrame, PTFrame) {
     let (x, y) = make_xy(400);
     let fitted = tree_model(32, 8).fit(&x, &y, None).expect("fit failed");
     assert!(
@@ -88,12 +90,15 @@ fn n_y_splits(fitted: &PartitionTree) -> usize {
         .count()
 }
 
-fn y_values(y: &DataFrame) -> Vec<f64> {
-    y.column("y")
+fn y_values(y: &PTFrame) -> Vec<f64> {
+    y.batch()
+        .column_by_name("y")
         .unwrap()
-        .f64()
+        .as_any()
+        .downcast_ref::<Float64Array>()
         .unwrap()
-        .into_no_null_iter()
+        .iter()
+        .flatten()
         .collect()
 }
 
@@ -149,8 +154,14 @@ fn apply_x_returns_multiple_leaves_when_tree_splits_on_target() {
 #[test]
 fn integer_observations_route_through_fitted_continuous_splits() {
     let (fitted, _, _) = fit_tree_with_y_splits();
-    let numeric = df!("x1" => [0.0, 1.0]).unwrap();
-    let integers = df!("x1" => [0_i64, 1]).unwrap();
+    let numeric = PTFrame::from_columns([(
+        "x1",
+        Arc::new(Float64Array::from(vec![0.0, 1.0])) as ArrayRef,
+    )])
+    .unwrap();
+    let integers =
+        PTFrame::from_columns([("x1", Arc::new(Int64Array::from(vec![0_i64, 1])) as ArrayRef)])
+            .unwrap();
     let expected = fitted.apply_x(&numeric).unwrap();
     assert_ne!(expected[0], expected[1]);
     assert_eq!(fitted.apply_x(&integers).unwrap(), expected);
@@ -159,21 +170,32 @@ fn integer_observations_route_through_fitted_continuous_splits() {
 #[test]
 fn string_observations_route_through_fitted_categorical_splits() {
     let (x, y) = make_xy(400);
-    let labels: Vec<_> = x["x1"]
-        .f64()
+    let labels: Vec<_> = x
+        .batch()
+        .column_by_name("x1")
         .unwrap()
-        .into_no_null_iter()
+        .as_any()
+        .downcast_ref::<Float64Array>()
+        .unwrap()
+        .iter()
+        .flatten()
         .map(|x| if x < 0.5 { "low" } else { "high" })
         .collect();
-    let enum_type =
-        DataType::from_frozen_categories(FrozenCategories::new(["low", "high"]).unwrap());
-    let category = Column::new("group".into(), labels)
-        .cast(&enum_type)
-        .unwrap();
-    let training = DataFrame::new(vec![category]).unwrap();
+    let dict = |labels: Vec<&str>| {
+        let data = labels
+            .into_iter()
+            .map(Some)
+            .collect::<arrow_array::DictionaryArray<arrow_array::types::Int32Type>>();
+        PTFrame::from_columns([("group", Arc::new(data) as ArrayRef)]).unwrap()
+    };
+    let training = dict(labels);
     let fitted = tree_model(32, 8).fit(&training, &y, None).unwrap();
-    let strings = df!("group" => ["high", "low"]).unwrap();
-    let categorical = DataFrame::new(vec![strings["group"].cast(&enum_type).unwrap()]).unwrap();
+    let strings = PTFrame::from_columns([(
+        "group",
+        Arc::new(StringArray::from(vec!["high", "low"])) as ArrayRef,
+    )])
+    .unwrap();
+    let categorical = dict(vec!["high", "low"]);
     let expected = fitted.apply_x(&categorical).unwrap();
     assert_ne!(expected[0], expected[1]);
     assert_eq!(fitted.apply_x(&strings).unwrap(), expected);
@@ -272,10 +294,10 @@ fn apply_xy_returns_exactly_one_leaf_when_x_and_y_are_complete() {
 // Null-y handling: deliberate nulls must stay routable
 // ---------------------------------------------------------------------------
 
-fn null_y(n: usize) -> DataFrame {
-    DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("y"),
-        vec![None::<f64>; n],
+fn null_y(n: usize) -> PTFrame {
+    PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(vec![None::<f64>; n])) as ArrayRef,
     )])
     .unwrap()
 }
@@ -350,11 +372,15 @@ fn apply_xy_with_null_y_follows_the_accept_none_flag() {
             let value = if axis.role == AxisRole::Target {
                 None
             } else {
-                x.column(&axis.name)
+                x.batch()
+                    .column_by_name(&axis.name)
                     .unwrap()
-                    .f64()
+                    .as_any()
+                    .downcast_ref::<Float64Array>()
                     .unwrap()
-                    .get(row)
+                    .iter()
+                    .nth(row)
+                    .flatten()
                     .map(DynValue::Continuous)
             };
             idx = usize::try_from(if rule.contains(value.as_ref()).unwrap() {
@@ -386,7 +412,8 @@ fn apply_xy_null_handling_is_row_level() {
         .enumerate()
         .map(|(i, &v)| if i % 2 == 0 { Some(v) } else { None })
         .collect();
-    let mixed_y = DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), mixed)]).unwrap();
+    let mixed_y =
+        PTFrame::from_columns([("y", Arc::new(Float64Array::from(mixed)) as ArrayRef)]).unwrap();
 
     let full = fitted.apply_xy(&x, &y).expect("apply_xy full");
     let nulls = fitted.apply_xy(&x, &null_y(n)).expect("apply_xy null");
@@ -438,7 +465,7 @@ fn both_entrypoints_agree_when_the_frame_has_no_target_column() {
     let tree = predictor.tree();
 
     // An x-only frame contains feature columns.
-    let dataset = PolarsDatasetView::new(&x);
+    let dataset = NativeDataset::prediction(&x, &HashMap::new(), &HashMap::new()).unwrap();
     assert_eq!(
         dataset.columns().len(),
         dataset.feature_columns().len(),
@@ -459,8 +486,7 @@ fn both_entrypoints_agree_when_the_frame_has_no_target_column() {
 fn prediction_reports_unknown_and_omitted_feature_names() {
     let (forest, x, y) = fit_forest(2);
     let tree = tree_model(8, 4).fit(&x, &y, None).unwrap();
-    let mut query = x.clone();
-    query.rename("x1", "typo".into()).unwrap();
+    let query = x.rename("x1", "typo").unwrap();
 
     for result in [
         tree.predict_proba(&query).map(|_| ()),
@@ -482,14 +508,14 @@ fn prediction_reports_unknown_and_omitted_feature_names() {
 fn ordinary_prediction_requires_all_fitted_features_in_any_order() {
     let (forest, x, y) = fit_forest(2);
     let tree = tree_model(8, 4).fit(&x, &y, None).unwrap();
-    let reordered = x.select(["x2", "x1"]).unwrap();
+    let reordered = x.select(&["x2", "x1"]).unwrap();
     assert_eq!(tree.predict(&reordered).unwrap(), tree.predict(&x).unwrap());
     assert_eq!(
         forest.predict(&reordered).unwrap(),
         forest.predict(&x).unwrap()
     );
 
-    let partial = x.select(["x2"]).unwrap();
+    let partial = x.select(&["x2"]).unwrap();
     for result in [
         tree.predict(&partial).map(|_| ()),
         tree.predict_distribution(&partial).map(|_| ()),
@@ -513,7 +539,7 @@ fn ordinary_prediction_requires_all_fitted_features_in_any_order() {
 #[test]
 fn missing_feature_column_widens_both_entrypoints() {
     let (fitted, x, y) = fit_tree_with_y_splits();
-    let x_subset = x.select(["x2"]).unwrap();
+    let x_subset = x.select(&["x2"]).unwrap();
 
     let full_x = fitted.apply_x(&x).expect("apply_x full");
     let subset_x = fitted.apply_x(&x_subset).expect("apply_x subset");
@@ -557,9 +583,9 @@ fn missing_feature_column_widens_both_entrypoints() {
 #[test]
 fn apply_xy_rejects_a_missing_target_column() {
     let (fitted, x, _) = fit_tree_with_y_splits();
-    let wrong = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("not_the_target"),
-        vec![0.0_f64; x.height()],
+    let wrong = PTFrame::from_columns([(
+        "not_the_target",
+        Arc::new(Float64Array::from(vec![0.0_f64; x.height()])) as ArrayRef,
     )])
     .unwrap();
 
@@ -577,9 +603,9 @@ fn apply_xy_rejects_a_missing_target_column() {
 #[test]
 fn apply_xy_rejects_a_row_count_mismatch() {
     let (fitted, x, _) = fit_tree_with_y_splits();
-    let short = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("y"),
-        vec![0.0_f64; x.height() - 1],
+    let short = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(vec![0.0_f64; x.height() - 1])) as ArrayRef,
     )])
     .unwrap();
 
@@ -601,9 +627,11 @@ fn apply_xy_rejects_a_row_count_mismatch() {
 #[test]
 fn apply_xy_rejects_a_target_of_the_wrong_dtype() {
     let (x, y) = make_xy(300);
-    let integer_y = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("y"),
-        y_values(&y).iter().map(|v| *v as i64).collect::<Vec<i64>>(),
+    let integer_y = PTFrame::from_columns([(
+        "y",
+        Arc::new(Int64Array::from(
+            y_values(&y).iter().map(|v| *v as i64).collect::<Vec<i64>>(),
+        )) as ArrayRef,
     )])
     .unwrap();
 
@@ -611,12 +639,14 @@ fn apply_xy_rejects_a_target_of_the_wrong_dtype() {
     let fitted = tree_model(24, 6)
         .fit(&x, &integer_y, None)
         .expect("fit failed");
-    let float_y = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("y"),
-        y_values(&y)
-            .iter()
-            .map(|v| *v as i64 as f64)
-            .collect::<Vec<f64>>(),
+    let float_y = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(
+            y_values(&y)
+                .iter()
+                .map(|v| *v as i64 as f64)
+                .collect::<Vec<f64>>(),
+        )) as ArrayRef,
     )])
     .unwrap();
 
@@ -637,9 +667,9 @@ fn apply_xy_rejects_a_target_of_the_wrong_dtype() {
 #[test]
 fn forest_apply_xy_rejects_a_target_of_the_wrong_dtype() {
     let (fitted, x, _) = fit_forest(3);
-    let wrong = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("y"),
-        vec![0_i64; x.height()],
+    let wrong = PTFrame::from_columns([(
+        "y",
+        Arc::new(Int64Array::from(vec![0_i64; x.height()])) as ArrayRef,
     )])
     .unwrap();
 
@@ -655,9 +685,9 @@ fn forest_apply_xy_rejects_a_target_of_the_wrong_dtype() {
 #[test]
 fn forest_apply_xy_rejects_a_missing_target_column() {
     let (fitted, x, _) = fit_forest(3);
-    let wrong = DataFrame::new(vec![Column::new(
-        PlSmallStr::from_static("not_the_target"),
-        vec![0.0_f64; x.height()],
+    let wrong = PTFrame::from_columns([(
+        "not_the_target",
+        Arc::new(Float64Array::from(vec![0.0_f64; x.height()])) as ArrayRef,
     )])
     .unwrap();
 
@@ -685,7 +715,7 @@ fn both_entrypoints_require_a_fitted_tree() {
 // Forest
 // ---------------------------------------------------------------------------
 
-fn fit_forest(n_estimators: usize) -> (PartitionForest, DataFrame, DataFrame) {
+fn fit_forest(n_estimators: usize) -> (PartitionForest, PTFrame, PTFrame) {
     let (x, y) = make_xy(400);
     let mut model = PartitionForest::new(
         n_estimators,

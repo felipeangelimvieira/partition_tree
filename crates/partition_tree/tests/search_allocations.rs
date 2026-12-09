@@ -2,13 +2,13 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
 
+use arrow_array::{ArrayRef, Float64Array, StringArray};
+use estimators::PTFrame;
 use partition_tree::conf::target_name;
 use partition_tree::x_split::{XHistogramConfig, XSplitBackend};
 use partition_tree::{
-    CellStats, DTypeRegistry, LossFunc, PolarsDatasetView, TreeBuilder, TreeBuilderConfig,
+    CellStats, DTypeRegistry, LossFunc, NativeDataset, TreeBuilder, TreeBuilderConfig,
 };
-use polars::datatypes::FrozenCategories;
-use polars::prelude::*;
 
 thread_local! {
     static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
@@ -60,26 +60,32 @@ fn root_search_allocations(categories: Option<usize>, bins: usize) -> usize {
     let n = 512;
     let x = if let Some(k) = categories {
         let labels: Vec<String> = (0..k).map(|i| format!("c{i}")).collect();
-        let cats = FrozenCategories::new(labels.iter().map(String::as_str)).unwrap();
-        Series::new(
-            "x".into(),
-            (0..n).map(|i| labels[i % k].as_str()).collect::<Vec<_>>(),
+        (
+            "x".to_owned(),
+            Arc::new(StringArray::from(
+                (0..n).map(|i| labels[i % k].as_str()).collect::<Vec<_>>(),
+            )) as ArrayRef,
         )
-        .cast(&DataType::from_frozen_categories(cats))
-        .unwrap()
-        .into()
+            .into()
     } else {
-        Column::new("x".into(), (0..n).map(|i| i as f64).collect::<Vec<_>>())
+        (
+            "x".to_owned(),
+            Arc::new(Float64Array::from(
+                (0..n).map(|i| i as f64).collect::<Vec<_>>(),
+            )) as ArrayRef,
+        )
     };
-    let frame = DataFrame::new(vec![
+    let frame = PTFrame::from_columns([
         x,
-        Column::new(
-            target_name("y").into(),
-            (0..n).map(|i| (i % 29) as f64).collect::<Vec<_>>(),
+        (
+            target_name("y"),
+            Arc::new(Float64Array::from(
+                (0..n).map(|i| (i % 29) as f64).collect::<Vec<_>>(),
+            )) as ArrayRef,
         ),
     ])
     .unwrap();
-    let dataset = PolarsDatasetView::new(&frame);
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let builder = TreeBuilder::new(
         TreeBuilderConfig {
             max_leaves: 1,

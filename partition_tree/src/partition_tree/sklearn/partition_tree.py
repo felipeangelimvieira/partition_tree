@@ -6,7 +6,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 import pandas as pd
 import polars as pl
-from pyo3_partition_tree import PyPartitionForest, PyPartitionTree
+from pyo3_partition_tree import PTFrame, PyPartitionForest, PyPartitionTree
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from sklearn.preprocessing import LabelEncoder
 from sklearn.utils.multiclass import check_classification_targets
@@ -21,11 +21,10 @@ from partition_tree.utils import (
     _prepare_marginal_features,
     _call_with_pyo3_panic_translation,
     _coerce_target_dataframe,
-    _convert_int_to_float64,
-    _convert_string_columns_to_categorical,
+    _feature_domains,
     _prepare_regression_features,
     _prepare_regression_training_data,
-    _preprocess,
+    _preprocess_y,
     _preprocess_X,
     _resolve_dtype_overrides,
     _target_override_names,
@@ -34,58 +33,27 @@ from partition_tree.utils import (
 
 def _prepare_classification_training_data(
     X, y
-) -> Tuple[pl.DataFrame, pl.DataFrame, List[str], dict, List[str]]:
+) -> Tuple[PTFrame, PTFrame, List[str], dict, List[str]]:
     y_df = _coerce_target_dataframe(y)
-    X_processed, y_processed = _preprocess(
-        X, y_df, categorical_targets=y_df.columns.to_list()
-    )
-
-    # Probability dictionaries are keyed by the prepared target names.
+    y_processed, _ = _preprocess_y(y_df, categorical_targets=y_df.columns.to_list())
     y_columns = y_processed.columns.to_list()
-
-    target_column = y_processed.columns[0]
-
-    y_processed = y_processed.astype(str)
-    y_processed = y_processed.copy()
-    y_processed[target_column] = pd.Categorical(y_processed[target_column])
-
-    enum_categories = list(y_processed[target_column].cat.categories)
-
-    X_pol = pl.DataFrame(_convert_int_to_float64(X_processed))
-    X_pol = _convert_int_to_float64(X_pol)
-    X_pol, categorical_metadata = _convert_string_columns_to_categorical(
-        X_pol, return_categories=True
-    )
-
-    # Build the y polars DataFrame as an Enum column.
-    #
-    # The Rust backend receives the target as an Enum column (via pyo3-polars).
-    # Enum physical codes are deterministic: they equal the position of each
-    # category in the ``enum_categories`` list (which is lexicographically
-    # sorted).  The Rust tree builder sees these codes and creates domain
-    # names ``cat_0``, ``cat_1``, … corresponding to positions 0, 1, … in
-    # the Enum category list.
-    #
-    # Therefore the correct mapping is simply ``cat_N → enum_categories[N]``.
-    # A previous attempt tried to reconstruct the mapping from a pl.Categorical
-    # Series (using the Polars global string cache), but Categorical physical
-    # codes depend on insertion order / cache state and do NOT match the Enum
-    # ordering that Rust actually observes.
-    cat_to_class = list(enum_categories)  # cat_N → enum_categories[N]
-
-    y_pol_cat = pl.DataFrame(y_processed)
-    y_pol = y_pol_cat.cast(pl.Enum(categories=enum_categories))
-
-    return X_pol, y_pol, y_columns, categorical_metadata, cat_to_class
+    column = y_columns[0]
+    y_processed[column] = pd.Categorical(y_processed[column].astype(str))
+    levels = y_processed[column].cat.categories.tolist()
+    if isinstance(X, PTFrame):
+        features, metadata = X, {}
+    else:
+        prepared = _preprocess_X(X)
+        metadata = {k: v.cat.categories.tolist() for k, v in prepared.items() if isinstance(v.dtype, pd.CategoricalDtype)}
+        features = PTFrame.from_data(prepared)
+    return features, PTFrame.from_data(y_processed), y_columns, metadata, levels
 
 
-def _prepare_classification_targets(y, y_columns, enum_categories) -> pl.DataFrame:
+def _prepare_classification_targets(y, y_columns, category_labels) -> PTFrame:
     """Encode targets the way ``fit`` did, so ``apply_xy`` routes on the same codes.
 
-    ``fit`` stringifies the labels and hands the backend an Enum column whose
-    physical codes are positions in ``enum_categories``. Re-deriving the
-    categories from ``y`` here would renumber them whenever a class is absent,
-    so the fitted list is reused verbatim.
+    Class codes refer to positions in the fitted category list, including
+    classes absent from this batch.
     """
     y_df = _coerce_target_dataframe(y)
     if len(y_df.columns) != len(y_columns):
@@ -94,25 +62,22 @@ def _prepare_classification_targets(y, y_columns, enum_categories) -> pl.DataFra
         )
     y_df = y_df.astype(str)
     y_df.columns = y_columns
-    return pl.DataFrame(y_df).cast(pl.Enum(categories=enum_categories))
+    return PTFrame.from_data(y_df.astype(pd.CategoricalDtype(category_labels)))
 
 
 def _prepare_classification_features(
     X, categorical_metadata: Optional[dict] = None
-) -> pl.DataFrame:
-    X_processed = _preprocess_X(X, categorical_metadata)
-    X_pol = pl.DataFrame(_convert_int_to_float64(X_processed))
-    X_pol = _convert_string_columns_to_categorical(
-        X_pol, categories_map=categorical_metadata
-    )
-    return _convert_int_to_float64(X_pol)
+) -> PTFrame:
+    if isinstance(X, PTFrame):
+        return X
+    return PTFrame.from_data(_preprocess_X(X, categorical_metadata))
 
 
 def _probabilities_from_piecewise(
     piecewise_proba,
     classes: List[str],
     target_column: str,
-    enum_categories: Optional[List[str]] = None,
+    category_labels: Optional[List[str]] = None,
     *,
     smoothing: Optional[float] = 1e-8,
 ) -> np.ndarray:
@@ -122,10 +87,10 @@ def _probabilities_from_piecewise(
 
     # Build a mapping from cat_N domain names to original class strings
     # The Rust backend returns domain names like ['cat_0', 'cat_1', ...]
-    # which correspond positionally to enum_categories ['0', '1', ...]
+    # which correspond positionally to category_labels ['0', '1', ...]
     cat_to_class: Optional[dict] = None
-    if enum_categories is not None:
-        cat_to_class = {f"cat_{i}": cat for i, cat in enumerate(enum_categories)}
+    if category_labels is not None:
+        cat_to_class = {f"cat_{i}": cat for i, cat in enumerate(category_labels)}
 
     for i, dist in enumerate(piecewise_proba):
         cat_probs = _call_with_pyo3_panic_translation(dist.category_probabilities)
@@ -163,7 +128,7 @@ def _leaf_key(leaves):
     return tuple(sorted(leaves))
 
 
-def _build_leaf_class_probs(backend, X_pol, y, sample_weights):
+def _build_leaf_class_probs(backend, features, y, sample_weights):
     """Build per-leaf class frequency distributions from training data.
 
     The partition tree groups categorical target values into partitions and
@@ -171,7 +136,7 @@ def _build_leaf_class_probs(backend, X_pol, y, sample_weights):
     actual class frequencies within each x-partition leaf so that
     ``_refine_probabilities_with_leaf_frequencies`` can break those ties.
     """
-    leaf_ids = _call_with_pyo3_panic_translation(backend.apply_x, X_pol)
+    leaf_ids = _call_with_pyo3_panic_translation(backend.apply_x, features)
     y_flat = np.asarray(y).ravel()
 
     leaf_class_counts = defaultdict(Counter)
@@ -237,19 +202,16 @@ def _resolve_sample_weights(sample_weight, sample_weights):
         if weights.shape[1] != 1:
             raise ValueError("sample_weight must have one column")
         return np.asarray(weights).ravel()
-    return None if weights is None else np.asarray(weights)
-
-
-def _wrap_sample_weights(sample_weights):
-    if sample_weights is None:
+    if weights is None:
         return None
-    if isinstance(sample_weights, pl.DataFrame):
-        return sample_weights
-    return pl.DataFrame({"sample_weights": sample_weights})
+    weights = np.asarray(weights)
+    if weights.ndim != 1:
+        raise ValueError("sample_weight must be one-dimensional")
+    return weights
 
 
-def _warn_if_minority_class_below_min_samples_y(y_pol, sample_weights, min_samples_y):
-    class_codes = y_pol.to_series().to_physical().to_numpy()
+def _warn_if_minority_class_below_min_samples_y(targets, sample_weights, min_samples_y):
+    class_codes = targets.to_arrow().column(0).indices.to_numpy()
     class_support = np.bincount(class_codes, weights=sample_weights)
     if class_support.size <= 1:
         return
@@ -271,16 +233,16 @@ class _OrdinaryClassifier(ReferenceClassifierMixin, PartitionArtifactMixin, Clas
         features, _, _ = _prepare_marginal_features(
             X, (), getattr(self, "_categorical_metadata", None), _prepare_classification_features
         )
-        return self._predict_proba_polars(features, over=())
+        return self._predict_proba_frame(features, over=())
 
-    def _predict_proba_polars(self, features, *, over):
+    def _predict_proba_frame(self, features, *, over):
         backend = getattr(self, self._artifact_backend)
         if over:
             laws = _call_with_pyo3_panic_translation(backend._predict_proba_marginal, features, over=over)
         else:
             laws = _call_with_pyo3_panic_translation(backend.predict_proba, features)
         probabilities = _probabilities_from_piecewise(
-            laws, self.classes_, self._y_columns[0], enum_categories=self._enum_categories
+            laws, self.classes_, self._y_columns[0], category_labels=self._category_labels
         )
         if self._leaf_class_probs is None:
             return probabilities
@@ -306,11 +268,29 @@ class _OrdinaryClassifier(ReferenceClassifierMixin, PartitionArtifactMixin, Clas
         features, index, over = _prepare_marginal_features(
             X, over, getattr(self, "_categorical_metadata", None), _prepare_classification_features
         )
-        probabilities = self._predict_proba_polars(features, over=over)
+        probabilities = self._predict_proba_frame(features, over=over)
         return pd.DataFrame(probabilities, index=index, columns=self.classes_)
 
 
 class _OrdinaryRegressor(ReferenceRegressorMixin, PartitionArtifactMixin, RegressorMixin, BaseEstimator):
+    def predict(self, X):
+        """Predict mean responses for each row in ``X``."""
+        check_is_fitted(self)
+        X = validate_data(
+            self, _in_fitted_column_order(X, self), accept_sparse=False, reset=False, skip_check_array=True
+        )
+        features = _prepare_regression_features(
+            X, categorical_metadata=getattr(self, "_categorical_metadata", None)
+        )
+
+        predictions = _call_with_pyo3_panic_translation(
+            self.partition_tree_.predict, features
+        )
+        predictions_df = predictions.select(list(map(str, self._y_columns))).to_arrow().to_pandas()
+        if len(self._y_columns) == 1:
+            return predictions_df.iloc[:, 0].values
+        return predictions_df.values
+
     def _reference_law(self, full):
         features = _prepare_regression_features(full, getattr(self, "_categorical_metadata", None))
         return getattr(self, self._artifact_backend).predict_distribution(features)
@@ -484,25 +464,29 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         X = _named_features(X)
         if y is None:
             raise ValueError("This estimator requires y to be passed, but the target y is None")
-        if not isinstance(y, (pd.DataFrame, pd.Series)):
+        if not isinstance(y, (PTFrame, pd.DataFrame, pd.Series)):
             y = np.asarray(y)
         n_samples = len(y)
         n_weighted_samples = n_samples if sample_weights is None else sample_weights.sum(dtype=float)
+        if isinstance(y, PTFrame):
+            y = _coerce_target_dataframe(y)
         check_classification_targets(y)
         self.label_encoder_ = LabelEncoder()
         self.label_encoder_.fit(y)
 
         (
-            X_pol,
-            y_pol,
+            features,
+            targets,
             self._y_columns,
             self._categorical_metadata,
-            self._enum_categories,
+            self._category_labels,
         ) = _prepare_classification_training_data(X, y)
         dtype_overrides = _resolve_dtype_overrides(
-            self.dtype_overrides, X_pol, y_pol,
+            self.dtype_overrides, features, targets,
             _target_override_names(y, self._y_columns), categorical_target=True,
         )
+        if not isinstance(X, PTFrame):
+            dtype_overrides = _feature_domains(features, dtype_overrides)
         min_samples_y = resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y")
         backend = _call_with_pyo3_panic_translation(
             PyPartitionTree,
@@ -536,14 +520,14 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         self.classes_ = self.label_encoder_.classes_
 
         _call_with_pyo3_panic_translation(
-            backend.fit, X_pol, y_pol, _wrap_sample_weights(sample_weights)
+            backend.fit, features, targets, sample_weights
         )
-        _warn_if_minority_class_below_min_samples_y(y_pol, sample_weights, min_samples_y)
+        _warn_if_minority_class_below_min_samples_y(targets, sample_weights, min_samples_y)
         self.partition_tree_ = backend
 
         # Build per-leaf class frequency table for refining within-group probs
         self._leaf_class_probs = _build_leaf_class_probs(
-            self.partition_tree_, X_pol, y, sample_weights
+            self.partition_tree_, features, y, sample_weights
         )
 
         return self
@@ -562,22 +546,22 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         region, so each row maps to a list of leaf indices rather than one.
         """
         check_is_fitted(self)
-        X_pol, _, _ = _prepare_marginal_features(
+        features, _, _ = _prepare_marginal_features(
             X, (), getattr(self, "_categorical_metadata", None), _prepare_classification_features
         )
-        return _call_with_pyo3_panic_translation(self.partition_tree_.apply_x, X_pol)
+        return _call_with_pyo3_panic_translation(self.partition_tree_.apply_x, features)
 
     def apply_xy(self, X, y):
         """Return the leaf each ``(X, y)`` pair lands in."""
         check_is_fitted(self)
-        X_pol, _, _ = _prepare_marginal_features(
+        features, _, _ = _prepare_marginal_features(
             X, (), getattr(self, "_categorical_metadata", None), _prepare_classification_features
         )
-        y_pol = _prepare_classification_targets(
-            y, self._y_columns, self._enum_categories
+        targets = _prepare_classification_targets(
+            y, self._y_columns, self._category_labels
         )
         return _call_with_pyo3_panic_translation(
-            self.partition_tree_.apply_xy, X_pol, y_pol
+            self.partition_tree_.apply_xy, features, targets
         )
 
     def get_leaves_info(self):
@@ -738,25 +722,29 @@ class PartitionForestClassifier(_OrdinaryClassifier):
         X = _named_features(X)
         if y is None:
             raise ValueError("This estimator requires y to be passed, but the target y is None")
-        if not isinstance(y, (pd.DataFrame, pd.Series)):
+        if not isinstance(y, (PTFrame, pd.DataFrame, pd.Series)):
             y = np.asarray(y)
         n_samples = len(y)
         n_weighted_samples = n_samples if sample_weights is None else sample_weights.sum(dtype=float)
+        if isinstance(y, PTFrame):
+            y = _coerce_target_dataframe(y)
         check_classification_targets(y)
         self.label_encoder_ = LabelEncoder()
         self.label_encoder_.fit(y)
 
         (
-            X_pol,
-            y_pol,
+            features,
+            targets,
             self._y_columns,
             self._categorical_metadata,
-            self._enum_categories,
+            self._category_labels,
         ) = _prepare_classification_training_data(X, y)
         dtype_overrides = _resolve_dtype_overrides(
-            self.dtype_overrides, X_pol, y_pol,
+            self.dtype_overrides, features, targets,
             _target_override_names(y, self._y_columns), categorical_target=True,
         )
+        if not isinstance(X, PTFrame):
+            dtype_overrides = _feature_domains(features, dtype_overrides)
         min_samples_y = resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y")
         backend = _call_with_pyo3_panic_translation(
             PyPartitionForest,
@@ -791,9 +779,9 @@ class PartitionForestClassifier(_OrdinaryClassifier):
         self.classes_ = self.label_encoder_.classes_
 
         _call_with_pyo3_panic_translation(
-            backend.fit, X_pol, y_pol, _wrap_sample_weights(sample_weights)
+            backend.fit, features, targets, sample_weights
         )
-        _warn_if_minority_class_below_min_samples_y(y_pol, sample_weights, min_samples_y)
+        _warn_if_minority_class_below_min_samples_y(targets, sample_weights, min_samples_y)
         self.partition_forest_ = backend
 
         # Leaf-frequency refinement is tree-only — see predict_proba below.
@@ -957,13 +945,13 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         X, y = validate_data(
             self, _named_features(X), y, accept_sparse=False, multi_output=True, skip_check_array=True
         )
-        if not isinstance(y, (pd.DataFrame, pd.Series)):
+        if not isinstance(y, (PTFrame, pd.DataFrame, pd.Series)):
             y = np.asarray(y)
         n_weighted_samples = len(y) if sample_weights is None else sample_weights.sum(dtype=float)
 
         (
-            X_pol,
-            y_pol,
+            features,
+            targets,
             self._y_columns,
             self._categorical_metadata,
             resolved_dtype_overrides,
@@ -999,48 +987,10 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         )
 
         _call_with_pyo3_panic_translation(
-            backend.fit, X_pol, y_pol, _wrap_sample_weights(sample_weights)
+            backend.fit, features, targets, sample_weights
         )
         self.partition_tree_ = backend
         return self
-
-    def predict(self, X):
-        """Predict mean responses for each row in ``X``."""
-        check_is_fitted(self)
-        X = validate_data(
-            self, _in_fitted_column_order(X, self), accept_sparse=False, reset=False, skip_check_array=True
-        )
-        X_pol = _prepare_regression_features(
-            X, categorical_metadata=getattr(self, "_categorical_metadata", None)
-        )
-
-        predictions = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict, X_pol
-        )
-        predictions_df = predictions.select(list(map(str, self._y_columns))).to_pandas()
-        if len(self._y_columns) == 1:
-            return predictions_df.iloc[:, 0].values
-        return predictions_df.values
-
-    def _predict_piecewise_proba(self, X):
-        """Predict per-row piecewise-constant target distributions.
-
-        Returns
-        -------
-        list
-            Per-row ``PyPiecewiseDistribution`` objects for the model's
-            predictive density.
-        """
-        check_is_fitted(self)
-        X = validate_data(
-            self, _in_fitted_column_order(X, self), accept_sparse=False, reset=False, skip_check_array=True
-        )
-        X_pol = _prepare_regression_features(
-            X, categorical_metadata=getattr(self, "_categorical_metadata", None)
-        )
-        return _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_proba, X_pol
-        )
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
@@ -1196,13 +1146,13 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         X, y = validate_data(
             self, _named_features(X), y, accept_sparse=False, multi_output=True, skip_check_array=True
         )
-        if not isinstance(y, (pd.DataFrame, pd.Series)):
+        if not isinstance(y, (PTFrame, pd.DataFrame, pd.Series)):
             y = np.asarray(y)
         n_weighted_samples = len(y) if sample_weights is None else sample_weights.sum(dtype=float)
 
         (
-            X_pol,
-            y_pol,
+            features,
+            targets,
             self._y_columns,
             self._categorical_metadata,
             resolved_dtype_overrides,
@@ -1239,47 +1189,10 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         )
 
         _call_with_pyo3_panic_translation(
-            backend.fit, X_pol, y_pol, _wrap_sample_weights(sample_weights)
+            backend.fit, features, targets, sample_weights
         )
         self.partition_tree_ = backend
         return self
-
-    def predict(self, X):
-        """Predict mean responses for each row in ``X``."""
-        check_is_fitted(self)
-        X = validate_data(
-            self, _in_fitted_column_order(X, self), accept_sparse=False, reset=False, skip_check_array=True
-        )
-        X_pol = _prepare_regression_features(
-            X, categorical_metadata=getattr(self, "_categorical_metadata", None)
-        )
-
-        predictions = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict, X_pol
-        )
-        predictions_df = predictions.select(list(map(str, self._y_columns))).to_pandas()
-        if len(self._y_columns) == 1:
-            return predictions_df.iloc[:, 0].values
-        return predictions_df.values
-
-    def _predict_piecewise_proba(self, X):
-        """Predict per-row piecewise-constant distributions.
-
-        Returns
-        -------
-        list
-            A per-row list of ``PyPiecewiseDistribution`` objects.
-        """
-        check_is_fitted(self)
-        X = validate_data(
-            self, _in_fitted_column_order(X, self), accept_sparse=False, reset=False, skip_check_array=True
-        )
-        X_pol = _prepare_regression_features(
-            X, categorical_metadata=getattr(self, "_categorical_metadata", None)
-        )
-        return _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_proba, X_pol
-        )
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()

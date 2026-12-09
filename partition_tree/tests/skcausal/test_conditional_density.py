@@ -115,3 +115,23 @@ def test_treatment_density_preserves_measure_under_constant_categories(
 
     np.testing.assert_allclose(scalar_model.predict_density(query, t.iloc[[0, 2, 4]]), expected)
     np.testing.assert_allclose(joint_model.predict_density(query, joint.iloc[[0, 2, 4]]), expected)
+
+
+@pytest.mark.parametrize("family,params", [
+    ("PartitionTree", {"max_leaves": 2}),
+    ("PartitionForest", {"n_estimators": 2, "max_leaves": 2}),
+    ("FlowPartitionTree", {"n_rounds": 2, "max_leaves": 2}),
+])
+def test_native_conditional_predictions_keep_treatment_resolution(family, params):
+    from partition_tree import PTFrame
+
+    features = PTFrame.from_data({"x": [0., 1., 2., 3.] * 8})
+    targets = PTFrame.from_data({"dose": [0., .5, 1., 1.5] * 8}).with_field(
+        "dose", logical_dtype="quantized_continuous", resolution=.5
+    )
+    regressor = getattr(skpro, family + "Regressor")(**params, random_state=5)
+    fitted = getattr(skcausal, family + "Density")(estimator=regressor).fit(features, targets)
+    law = regressor.clone().fit(features, targets).predict_proba(features)
+    doses = targets.to_arrow().to_pandas()
+    expected = law.pdf(doses) if law.get_tag("distr:measuretype") == "continuous" else law.pmf(doses)
+    np.testing.assert_allclose(fitted.predict_density(features, targets), expected)

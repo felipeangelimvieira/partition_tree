@@ -15,7 +15,6 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "numpy>=2.0,<3.0",
-    "polars>=1.35.2,<2.0.0",
     "pyarrow>=23.0.0",
 ]
 
@@ -24,6 +23,7 @@ Repository = "https://github.com/felipeangelimvieira/partition_tree"
 
 [dependency-groups]
 dev = [
+    "polars>=1.35.2,<2.0.0",
     "pytest>=9.0.2",
     "scikit-learn>=1.4",
 ]

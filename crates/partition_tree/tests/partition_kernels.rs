@@ -1,10 +1,12 @@
+use arrow_array::{ArrayRef, Int64Array, StringArray};
+use estimators::PTFrame;
 use estimators::api::Estimator;
 use partition_tree::predict::geometric::{AxisSet, Distribution, Kernel, Value};
 use partition_tree::{
     PartitionTree,
     artifact::{ArtifactOptions, LoadOptions},
 };
-use polars::prelude::*;
+use std::sync::Arc;
 
 fn binary_tree(input: &str, output: &str) -> PartitionTree {
     let data: Vec<i64> = (0..256).map(|i| i % 2).collect();
@@ -18,8 +20,9 @@ fn binary_tree(input: &str, output: &str) -> PartitionTree {
     tree.seed = Some(42);
     tree.boundaries_expansion_factor = 0.;
     tree.fit(
-        &df!(input => data).unwrap(),
-        &df!(output => response).unwrap(),
+        &PTFrame::from_columns([(input, Arc::new(Int64Array::from(data)) as ArrayRef)]).unwrap(),
+        &PTFrame::from_columns([(output, Arc::new(Int64Array::from(response)) as ArrayRef)])
+            .unwrap(),
         None,
     )
     .unwrap()
@@ -46,7 +49,15 @@ fn composition_integrates_a_fitted_kernel_and_associates_across_an_artifact_roun
         let inputs = [("a", Some(val))];
         let first_law = k(&first).at(&inputs).unwrap();
         let native = first
-            .predict_density(&df!("a"=>[a,a]).unwrap(), &df!("b"=>[0i64,1]).unwrap())
+            .predict_density(
+                &PTFrame::from_columns([("a", Arc::new(Int64Array::from(vec![a, a])) as ArrayRef)])
+                    .unwrap(),
+                &PTFrame::from_columns([(
+                    "b",
+                    Arc::new(Int64Array::from(vec![0i64, 1])) as ArrayRef,
+                )])
+                .unwrap(),
+            )
             .unwrap();
         assert!((first_law.density(&[Value::Integer(1)]).unwrap() - native[1]).abs() < 1e-12);
         let mut expected = 0.;
@@ -90,8 +101,22 @@ fn composition_integrates_a_fitted_kernel_and_associates_across_an_artifact_roun
 
 #[test]
 fn unsupported_inner_regions_are_checked_under_the_actual_outer_law() {
-    let data = df!("site"=>["east","west","east","west"],"dose"=>[0i64,1,0,1]).unwrap();
-    let response = df!("response"=>[0i64,1,0,1]).unwrap();
+    let data = PTFrame::from_columns([
+        (
+            "site",
+            Arc::new(StringArray::from(vec!["east", "west", "east", "west"])) as ArrayRef,
+        ),
+        (
+            "dose",
+            Arc::new(Int64Array::from(vec![0i64, 1, 0, 1])) as ArrayRef,
+        ),
+    ])
+    .unwrap();
+    let response = PTFrame::from_columns([(
+        "response",
+        Arc::new(Int64Array::from(vec![0i64, 1, 0, 1])) as ArrayRef,
+    )])
+    .unwrap();
     let mut config = PartitionTree::with_defaults();
     config
         .dtype_overrides
@@ -154,14 +179,25 @@ fn a_joint_categorical_and_integer_draw_keeps_its_dependence() {
             }
         })
         .collect::<Vec<_>>();
-    let x = df!("site"=>sites, "count"=>count).unwrap();
+    let x = PTFrame::from_columns([
+        ("site", Arc::new(StringArray::from(sites)) as ArrayRef),
+        ("count", Arc::new(Int64Array::from(count)) as ArrayRef),
+    ])
+    .unwrap();
     let mut config = PartitionTree::with_defaults();
     config
         .dtype_overrides
         .insert("site".into(), partition_tree::LogicalDType::Categorical);
     config.boundaries_expansion_factor = 0.;
     config.seed = Some(42);
-    let tree = config.fit(&x, &df!("y"=>response).unwrap(), None).unwrap();
+    let tree = config
+        .fit(
+            &x,
+            &PTFrame::from_columns([("y", Arc::new(Int64Array::from(response)) as ArrayRef)])
+                .unwrap(),
+            None,
+        )
+        .unwrap();
     let kernel = tree.fitted_predictor().unwrap().kernel().unwrap();
     let atom = |n| AxisSet::Integer { low: n, high: n };
     let domain = vec![
@@ -181,8 +217,19 @@ fn a_joint_categorical_and_integer_draw_keeps_its_dependence() {
     .unwrap();
     let conditional = tree
         .predict_density(
-            &df!("site"=>["east","west"],"count"=>[1i64,0]).unwrap(),
-            &df!("y"=>[1i64,1]).unwrap(),
+            &PTFrame::from_columns([
+                (
+                    "site",
+                    Arc::new(StringArray::from(vec!["east", "west"])) as ArrayRef,
+                ),
+                (
+                    "count",
+                    Arc::new(Int64Array::from(vec![1i64, 0])) as ArrayRef,
+                ),
+            ])
+            .unwrap(),
+            &PTFrame::from_columns([("y", Arc::new(Int64Array::from(vec![1i64, 1])) as ArrayRef)])
+                .unwrap(),
         )
         .unwrap();
     let law = joint

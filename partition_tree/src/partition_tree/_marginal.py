@@ -5,9 +5,11 @@ import pandas as pd
 import polars as pl
 import pyarrow as pa
 
+from partition_tree import PTFrame
+
 
 def _column_names(frame, name):
-    if not isinstance(frame, (pd.DataFrame, pl.DataFrame)):
+    if not isinstance(frame, (pd.DataFrame, pl.DataFrame, PTFrame)):
         raise TypeError(f"{name} must be a DataFrame with named columns")
     names = list(frame.columns)
     if len(set(names)) != len(names) or not all(isinstance(col, str) for col in names):
@@ -16,39 +18,57 @@ def _column_names(frame, name):
 
 
 def _matching_frames(X, reference):
-    if isinstance(X, pl.DataFrame) and isinstance(reference, pl.DataFrame):
+    if isinstance(X, (pl.DataFrame, PTFrame)) and isinstance(reference, (pl.DataFrame, PTFrame)):
         return X, reference
     observed = _column_names(X, "X")
-    population = set(_column_names(reference, "reference"))
-    query_keys, reference_keys = [], []
+    population = _column_names(reference, "reference")
     for name in observed:
         if name not in population:
             raise ValueError(f"unknown reference feature {name!r}")
-        query, donor = X[name], reference[name]
-        try:
-            q = query if isinstance(query, pl.Series) else pl.from_pandas(query)
-            r = donor if isinstance(donor, pl.Series) else pl.from_pandas(donor)
-        except (pa.ArrowInvalid, TypeError):
-            # Heterogeneous pandas labels have no Arrow dtype. Encode the pair together.
-            labels = pd.Series([*query, *donor], dtype=object)
-            codes, _ = pd.factorize(labels)
-            q, r = pl.Series(name, codes[: len(X)]), pl.Series(name, codes[len(X) :])
-        query_keys.append(q)
-        reference_keys.append(r)
-    # Only names are needed for omitted features. Keep scoring on the original rows.
-    omitted = population.difference(observed)
-    if omitted:
-        nulls = pl.repeat(None, len(reference), dtype=pl.Null, eager=True)
-        reference_keys.extend(nulls.alias(name) for name in omitted)
-    query_frame = (
-        pl.DataFrame(query_keys) if query_keys else pl.DataFrame([{}] * len(X))
-    )
-    reference_frame = (
-        pl.DataFrame(reference_keys)
-        if reference_keys
-        else pl.DataFrame([{}] * len(reference))
-    )
-    return query_frame, reference_frame
+
+    query = X
+    donor = reference
+    if isinstance(reference, pd.DataFrame):
+        # Omitted fields participate in schema checks only.
+        donor = reference.copy(deep=False)
+        for name in reference.columns.difference(observed):
+            donor[name] = pd.arrays.ArrowExtensionArray(pa.nulls(len(reference)))
+
+    try:
+        return PTFrame.from_data(query), PTFrame.from_data(donor)
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        # Heterogeneous pandas labels need joint encoding to preserve label identity.
+        query = (
+            X.copy(deep=False) if isinstance(X, pd.DataFrame)
+            else PTFrame.from_data(X).to_arrow()
+        )
+        if not isinstance(donor, pd.DataFrame):
+            donor = PTFrame.from_data(donor).to_arrow()
+        for name in observed:
+            if _mixed_labels(query, name) or _mixed_labels(donor, name):
+                labels = pd.Series(query[name].tolist() + donor[name].tolist(), dtype=object)
+                codes, _ = pd.factorize(labels)
+                query = _with_codes(query, name, codes[: len(X)])
+                donor = _with_codes(donor, name, codes[len(X) :])
+        return PTFrame.from_data(query), PTFrame.from_data(donor)
+
+
+def _mixed_labels(frame, name):
+    if isinstance(frame, pd.DataFrame):
+        column = frame[name]
+        if column.dtype == object or isinstance(column.dtype, pd.CategoricalDtype):
+            try:
+                pa.array(column)
+            except (pa.ArrowInvalid, pa.ArrowTypeError):
+                return True
+    return False
+
+
+def _with_codes(frame, name, codes):
+    if isinstance(frame, pd.DataFrame):
+        frame[name] = codes
+        return frame
+    return frame.set_column(frame.schema.get_field_index(name), name, pa.array(codes))
 
 
 def _pandas_feature_dtype(dtype):
@@ -80,11 +100,13 @@ def prepare_reference(X, over, reference, reference_sample_weights):
     selected, groups, query_groups = _marginal_reference(
         observed, list(over), population, reference_sample_weights
     )
-    if isinstance(reference, pd.DataFrame):
+    if isinstance(reference, PTFrame):
+        full = reference.take(selected)
+    elif isinstance(reference, pd.DataFrame):
         full = reference.iloc[selected]
     else:
         full = reference[selected].to_pandas(types_mapper=_pandas_feature_dtype)
-    index = X.index if isinstance(X, pd.DataFrame) else pd.RangeIndex(observed.height)
+    index = X.index if isinstance(X, pd.DataFrame) else pd.RangeIndex(len(X))
     return full, groups, query_groups, index
 
 
@@ -97,7 +119,9 @@ def ordered_reference(frame, names):
         raise ValueError(
             f"reference must contain the fitted features {names!r}, got {list(frame.columns)!r}"
         )
-    return frame if list(frame.columns) == names else frame.loc[:, names]
+    if list(frame.columns) == names:
+        return frame
+    return frame.select(names) if isinstance(frame, PTFrame) else frame.loc[:, names]
 
 
 class ReferenceClassifierMixin:

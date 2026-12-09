@@ -77,23 +77,21 @@ pub trait ColumnSplitSearcher: Send + Sync {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Separate non-null indices from null indices, returning
-/// `(non_null_indices, total_null_weight)`.
-pub(crate) fn split_nulls(
-    sorted: &[u32],
+/// Presorted rows put nulls last. Borrow the valid prefix and sum the missing mass.
+pub(crate) fn split_nulls<'a>(
+    sorted: &'a [u32],
     col: &dyn ColumnView,
     weights: &[f64],
-) -> (Vec<u32>, f64) {
-    let mut some = Vec::with_capacity(sorted.len());
-    let mut null_weight = 0.0;
-    for &idx in sorted {
-        if col.is_null(idx as usize) {
-            null_weight += weights[idx as usize];
-        } else {
-            some.push(idx);
-        }
+) -> (&'a [u32], f64) {
+    if sorted.last().is_none_or(|&row| !col.is_null(row as usize)) {
+        return (sorted, 0.0);
     }
-    (some, null_weight)
+    let boundary = sorted.partition_point(|&row| !col.is_null(row as usize));
+    let (valid, missing) = sorted.split_at(boundary);
+    (
+        valid,
+        missing.iter().map(|&row| weights[row as usize]).sum(),
+    )
 }
 
 /// Cumulative sums in iterator order, with one output per input weight.

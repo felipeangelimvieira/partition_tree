@@ -631,12 +631,14 @@ impl HistogramGrowth<'_> {
 #[cfg(test)]
 mod tests {
     use crate::conf::target_name;
-    use polars::prelude::*;
+    use crate::dataset_view::NativeDataset;
+    use arrow_array::{ArrayRef, Float64Array, Int64Array};
+    use estimators::PTFrame;
     use rand::rngs::StdRng;
     use rand::{Rng, SeedableRng};
 
     use super::*;
-    use crate::PolarsDatasetView;
+
     use crate::balancing::exploration::scan_numeric_candidates;
     use crate::dtype_plugin::DTypeRegistry;
     use crate::loss::BalancedLogLoss;
@@ -686,7 +688,7 @@ mod tests {
         }
     }
 
-    fn frame(n: usize) -> DataFrame {
+    fn frame(n: usize) -> PTFrame {
         let mut rng = StdRng::seed_from_u64(7);
         let mut x1 = Vec::new();
         let mut x2 = Vec::new();
@@ -697,10 +699,13 @@ mod tests {
             x2.push((rng.random::<f64>() > 0.15).then_some(rng.random_range(0..9_i64)));
             y.push((rng.random::<f64>() > 0.15).then_some(a + 0.3 * rng.random::<f64>()));
         }
-        DataFrame::new(vec![
-            Column::new("x1".into(), x1),
-            Column::new("x2".into(), x2),
-            Column::new(target_name("y").as_str().into(), y),
+        PTFrame::from_columns(vec![
+            ("x1", Arc::new(Float64Array::from(x1)) as ArrayRef),
+            ("x2", Arc::new(Int64Array::from(x2)) as ArrayRef),
+            (
+                target_name("y").as_str(),
+                Arc::new(Float64Array::from(y)) as ArrayRef,
+            ),
         ])
         .unwrap()
     }
@@ -901,18 +906,22 @@ mod tests {
                 })
                 .collect()
         };
-        let integer = PolarsDatasetView::with_weights(
-            &frame,
-            Some(weights(true)),
-            Some(weights(true)),
-            Some(weights(true)),
-        );
-        let fractional = PolarsDatasetView::with_weights(
-            &frame,
-            Some(weights(false)),
-            Some(weights(false)),
-            Some(weights(false)),
-        );
+        let integer = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([
+                Some(weights(true)),
+                Some(weights(true)),
+                Some(weights(true)),
+            ])
+            .unwrap();
+        let fractional = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([
+                Some(weights(false)),
+                Some(weights(false)),
+                Some(weights(false)),
+            ])
+            .unwrap();
         let registry = DTypeRegistry::default();
         for (weights_label, dataset, exact) in [
             ("integer", &integer, true),

@@ -4,13 +4,15 @@
 //!   cargo bench --bench balancing_bench
 //!
 //! Criterion writes HTML reports to `target/criterion/`.
+use arrow_array::{ArrayRef, Float64Array};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use estimators::PTFrame;
 use estimators::api::Estimator;
-use polars::prelude::*;
+use std::sync::Arc;
 
 use partition_tree::{BalancingPartitionForest, BalancingPartitionTree};
 
-fn synth(n: usize, d: usize, seed: u64) -> (DataFrame, DataFrame) {
+fn synth(n: usize, d: usize, seed: u64) -> (PTFrame, PTFrame) {
     let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     let mut next = || {
         state = state
@@ -18,7 +20,7 @@ fn synth(n: usize, d: usize, seed: u64) -> (DataFrame, DataFrame) {
             .wrapping_add(1442695040888963407);
         ((state >> 11) as f64) / ((1u64 << 53) as f64)
     };
-    let mut cols: Vec<Column> = Vec::new();
+    let mut cols: Vec<(String, ArrayRef)> = Vec::new();
     let mut feats: Vec<Vec<f64>> = Vec::new();
     for _ in 0..d {
         feats.push((0..n).map(|_| next()).collect());
@@ -27,10 +29,17 @@ fn synth(n: usize, d: usize, seed: u64) -> (DataFrame, DataFrame) {
         .map(|i| feats[0][i] * 2.0 + feats[1 % d][i] + 0.3 * next())
         .collect();
     for (j, values) in feats.into_iter().enumerate() {
-        cols.push(Column::new(format!("x{j}").into(), values));
+        cols.push((
+            format!("x{j}"),
+            Arc::new(Float64Array::from(values)) as ArrayRef,
+        ));
     }
-    let x = DataFrame::new(cols).unwrap();
-    let y = DataFrame::new(vec![Column::new("t".into(), target)]).unwrap();
+    let x = PTFrame::from_columns(cols).unwrap();
+    let y = PTFrame::from_columns(vec![(
+        "t",
+        Arc::new(Float64Array::from(target)) as ArrayRef,
+    )])
+    .unwrap();
     (x, y)
 }
 

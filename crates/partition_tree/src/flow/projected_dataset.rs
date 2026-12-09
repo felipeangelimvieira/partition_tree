@@ -2,8 +2,8 @@
 
 use estimators::api::FitError;
 
+use crate::dataset_view::NativeDataset;
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
-use crate::flow::dataset::FlowFeatureView;
 use crate::flow::fiber_law::ProjectedLaw;
 use crate::node::Node;
 use crate::rules::ContinuousInterval;
@@ -45,7 +45,7 @@ impl ColumnView for ProjectedTargetColumn {
 }
 
 pub(super) struct ProjectedFlowDataset<'a> {
-    features: &'a FlowFeatureView,
+    features: &'a NativeDataset,
     laws: &'a [ProjectedLaw],
     target: ProjectedTargetColumn,
     target_order: Vec<u32>,
@@ -54,14 +54,14 @@ pub(super) struct ProjectedFlowDataset<'a> {
 
 impl<'a> ProjectedFlowDataset<'a> {
     pub(super) fn new(
-        features: &'a FlowFeatureView,
+        features: &'a NativeDataset,
         laws: &'a [ProjectedLaw],
     ) -> Result<Self, FitError> {
-        if features.dataset().n_rows() != laws.len() {
+        if features.n_rows() != laws.len() {
             return Err(FitError::InvalidInput(format!(
                 "projected target length {} does not match feature row count {}",
                 laws.len(),
-                features.dataset().n_rows()
+                features.n_rows()
             )));
         }
         // The scalar adapter exists only to satisfy the generic DatasetView
@@ -125,25 +125,25 @@ impl DatasetView for ProjectedFlowDataset<'_> {
     }
 
     fn n_columns(&self) -> usize {
-        self.features.dataset().n_columns() + 1
+        self.features.n_columns() + 1
     }
 
     fn column(&self, name: &str) -> Option<&dyn ColumnView> {
         if name == flow_target_name() {
             Some(&self.target)
         } else {
-            self.features.dataset().column(name)
+            self.features.column(name)
         }
     }
 
     fn columns(&self) -> Vec<&dyn ColumnView> {
-        let mut columns = self.features.dataset().columns();
-        columns.insert(self.features.target_position(), &self.target);
+        let mut columns = self.features.columns();
+        columns.push(&self.target);
         columns
     }
 
     fn feature_columns(&self) -> Vec<&dyn ColumnView> {
-        self.features.dataset().feature_columns()
+        self.features.feature_columns()
     }
 
     fn target_columns(&self) -> Vec<&dyn ColumnView> {
@@ -151,8 +151,8 @@ impl DatasetView for ProjectedFlowDataset<'_> {
     }
 
     fn column_names(&self) -> Vec<&str> {
-        let mut names = self.features.dataset().column_names();
-        names.insert(self.features.target_position(), flow_target_name());
+        let mut names = self.features.column_names();
+        names.push(flow_target_name());
         names
     }
 
@@ -160,7 +160,7 @@ impl DatasetView for ProjectedFlowDataset<'_> {
         if name == flow_target_name() {
             &self.target_order
         } else {
-            self.features.dataset().sorted_indices(name)
+            self.features.sorted_indices(name)
         }
     }
 
@@ -220,9 +220,10 @@ impl DatasetView for ProjectedNodeWeights<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use crate::flow::test_frame::floats;
+    use estimators::PTFrame;
 
-    use polars::df;
+    use std::collections::HashMap;
 
     use super::*;
     use crate::cell::Cell;
@@ -232,8 +233,8 @@ mod tests {
 
     #[test]
     fn node_weights_integrate_projected_laws_inside_the_target_cell() {
-        let x = df!["x" => [0.0, 1.0, 2.0]].unwrap();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0]))]).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let laws = vec![
             ProjectedLaw::from_observation(ProjectedObservation::new(0.0, 1.0).unwrap()).unwrap(),
             ProjectedLaw::from_observation(ProjectedObservation::new(0.1, 0.5).unwrap()).unwrap(),

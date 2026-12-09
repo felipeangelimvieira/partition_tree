@@ -3,10 +3,12 @@ from math import gcd
 from collections.abc import Mapping
 from typing import List, Optional, Tuple
 
-from partition_tree import TARGET_COLUMN, TARGET_PREFIX
+from partition_tree import PTFrame, TARGET_COLUMN, TARGET_PREFIX
 import numpy as np
 import pandas as pd
 import polars as pl
+import pyarrow as pa
+import pyarrow.compute as pc
 
 
 _AUTO_DTYPE_OVERRIDE = "auto"
@@ -30,11 +32,11 @@ def _validate_flow_dtype_overrides(overrides):
 
 
 def _validate_flow_dtype_override_name_collisions(dtype_overrides, X, y):
-    """Reject Flow overrides ambiguous between raw pandas features and targets."""
-    if not isinstance(dtype_overrides, Mapping) or not isinstance(X, pd.DataFrame):
+    """Reject Flow overrides ambiguous between named features and targets."""
+    if not isinstance(dtype_overrides, Mapping) or not isinstance(X, (pd.DataFrame, PTFrame)):
         return
 
-    shared_names = set(map(str, X.columns)) & set(map(str, _target_override_names(y, ())))
+    shared_names = set(map(str, X.columns)) & set(map(str, y.column_names if isinstance(y, PTFrame) else _target_override_names(y, ())))
     override_names = {column for column in dtype_overrides if isinstance(column, str)}
     ambiguous_names = sorted(shared_names & override_names)
     if ambiguous_names:
@@ -45,14 +47,14 @@ def _validate_flow_dtype_override_name_collisions(dtype_overrides, X, y):
         )
 
 
-def _validate_flow_resolved_dtype_overrides(resolved, X_pol, y_pol):
+def _validate_flow_resolved_dtype_overrides(resolved, features, targets):
     """Reject Flow overrides outside one unambiguous prepared namespace."""
     if resolved is None:
         return
 
     override_names = set(resolved)
-    feature_names = set(X_pol.columns)
-    target_names = set(y_pol.columns)
+    feature_names = set(features.columns)
+    target_names = set(targets.columns)
 
     ambiguous_names = sorted(override_names & feature_names & target_names)
     if ambiguous_names:
@@ -61,7 +63,8 @@ def _validate_flow_resolved_dtype_overrides(resolved, X_pol, y_pol):
             f"dtype_overrides['{column}'] resolves to both a feature and target"
         )
 
-    unknown_names = sorted(override_names - feature_names - target_names)
+    prepared_targets = {name if name.startswith(TARGET_PREFIX) else TARGET_PREFIX + name for name in target_names}
+    unknown_names = sorted(override_names - feature_names - target_names - prepared_targets)
     if unknown_names:
         column = unknown_names[0]
         raise ValueError(
@@ -134,8 +137,6 @@ def _preprocess_X(X, categorical_metadata=None):
             )
         X = pd.DataFrame(X, columns=[f"{i}" for i in range(X.shape[1])])
 
-    # Categorical levels become strings: polars decodes numeric-level pandas
-    # categoricals back to their numeric dtype.
     for col in X.columns:
         if (
             str(col) not in (categorical_metadata or {})
@@ -147,7 +148,6 @@ def _preprocess_X(X, categorical_metadata=None):
             X[col] = pd.Categorical(X[col]).rename_categories(str)
 
     X.columns = [str(col) for col in X.columns]
-    # X = pl.DataFrame(X)
     return X
 
 
@@ -191,95 +191,30 @@ def _preprocess_y(y, categorical_targets=None):
                 y[col] = pd.Categorical(y[col])
 
     y.columns = [str(col) for col in y.columns]
-    # y = pl.DataFrame(y)
     return y, categorical_targets
 
 
-def _preprocess(X, y, categorical_targets=None):
-    """Preprocess both X and y using separate preprocessing functions.
+def _feature_domains(features, overrides):
+    """Framework numeric features default to a continuous domain."""
+    from partition_tree import Domain
 
-    Parameters
-    ----------
-    X : array-like, shape (n_samples, n_features)
-        Input features.
-    y : array-like, shape (n_samples,) or (n_samples, n_outputs)
-        Target values.
-    categorical_targets : list of str, optional
-        List of target column names that should be treated as categorical.
-
-    Returns
-    -------
-    X : pd.DataFrame
-        Preprocessed feature matrix.
-    y : pd.DataFrame
-        Preprocessed target matrix.
-    """
-    X = _preprocess_X(X)
-    y, categorical_targets = _preprocess_y(y, categorical_targets)
-    return X, y
+    defaults = {
+        field.name: Domain.continuous()
+        for field in features.to_arrow().schema
+        if pa.types.is_integer(field.type) and field.name not in (overrides or {})
+    }
+    return {**defaults, **(overrides or {})} if defaults else overrides
 
 
-def _convert_string_columns_to_categorical(
-    df: pl.DataFrame,
-    categories_map: Optional[dict] = None,
-    return_categories: bool = False,
-):
-    if categories_map is not None:
-        missing_cols = [col for col in categories_map.keys() if col not in df.columns]
-        if missing_cols:
-            raise ValueError(
-                "Missing expected categorical columns: " + ", ".join(missing_cols)
-            )
-        string_columns = list(categories_map.keys())
-    else:
-        string_columns = [
-            col
-            for col in df.columns
-            if df[col].dtype == pl.Utf8 or df[col].dtype == pl.Categorical
-        ]
-
-    if not string_columns:
-        if return_categories:
-            return df, categories_map or {}
-        return df
-
-    if categories_map is None:
-        categories_map = {
-            col: sorted(map(str, df[col].unique().to_list())) for col in string_columns
-        }
-
-    df_converted = df.with_columns(
-        [pl.col(col).cast(pl.Categorical()) for col in string_columns]
-    )
-
-    if return_categories:
-        return df_converted, categories_map
-    return df_converted
-
-
-def _convert_int_to_float64(df):
-    if isinstance(df, pl.DataFrame):
-        int_cols = [
-            col for col, dtype in df.schema.items() if dtype in pl.INTEGER_DTYPES
-        ]
-        if not int_cols:
-            return df
-        return df.with_columns([pl.col(col).cast(pl.Float64) for col in int_cols])
-
-    if isinstance(df, pd.DataFrame):
-        df_converted = df.copy()
-        int_cols = df_converted.select_dtypes(
-            include=["int", "Int64", "Int32", "int64", "int32"]
-        ).columns
-        if len(int_cols) == 0:
-            return df_converted
-        df_converted.loc[:, int_cols] = df_converted.loc[:, int_cols].astype("float64")
-        return df_converted
-
-    return df
+def _scalar_target_batch(frame):
+    """Check estimator semantics before a framework extracts unannotated labels."""
+    frame._validate_scalar_schema()
+    return frame.to_arrow()
 
 
 def _coerce_target_dataframe(y, default_column: str = TARGET_COLUMN) -> pd.DataFrame:
+    if isinstance(y, PTFrame):
+        return _scalar_target_batch(y).to_pandas()
     if isinstance(y, pd.DataFrame):
         return y.copy()
     if isinstance(y, pd.Series):
@@ -298,26 +233,6 @@ def _target_override_names(y, prepared_names):
     if isinstance(y, pd.Series) and y.name is not None:
         return [y.name]
     return prepared_names
-
-
-def _ensure_numeric_float64(df):
-    if isinstance(df, pl.DataFrame):
-        numeric_cols = [
-            col for col, dtype in df.schema.items() if dtype in pl.NUMERIC_DTYPES
-        ]
-        if not numeric_cols:
-            return df
-        return df.with_columns([pl.col(col).cast(pl.Float64) for col in numeric_cols])
-
-    if isinstance(df, pd.DataFrame):
-        numeric_cols = df.select_dtypes(include=["number"]).columns
-        if len(numeric_cols) == 0:
-            return df
-        df_float = df.copy()
-        df_float.loc[:, numeric_cols] = df_float.loc[:, numeric_cols].astype(np.float64)
-        return df_float
-
-    return df
 
 
 def _decimal_from_float(value: float) -> Decimal:
@@ -441,9 +356,13 @@ def _resolve_dtype_overrides(
             if column in targets.columns:
                 if categorical_target:
                     continue
-                override = _auto_dtype_override(targets[column], outcome=True)
+                series = (targets.to_arrow()[column].to_pandas()
+                          if isinstance(targets, PTFrame) else targets[column])
+                override = _auto_dtype_override(series, outcome=True)
             elif column in features.columns:
-                override = _auto_dtype_override(features[column], outcome=False)
+                series = (features.to_arrow()[column].to_pandas()
+                          if isinstance(features, PTFrame) else features[column])
+                override = _auto_dtype_override(series, outcome=False)
             else:
                 raise ValueError(
                     f"dtype_overrides['{column}'] refers to an unknown prepared column"
@@ -455,41 +374,55 @@ def _resolve_dtype_overrides(
     return resolved
 
 
-def _prepare_regression_training_data(
-    X, y, dtype_overrides=None
-) -> Tuple[pl.DataFrame, pl.DataFrame, List[str], dict, Optional[dict]]:
+def _feature_frame(data, metadata=None):
+    if isinstance(data, PTFrame):
+        return data
+    prepared = _preprocess_X(data, metadata)
+    return PTFrame.from_data(prepared)
+
+
+def _prepare_regression_training_data(X, y, dtype_overrides=None):
     X = _named_features(X)
-    y_df = _coerce_target_dataframe(y)
-    y_columns = y_df.columns.to_list()
-    target_input_names = _target_override_names(y, y_columns)
-
-    if isinstance(X, pd.DataFrame):
-        X_df = X.copy()
+    if isinstance(y, PTFrame):
+        y_columns = y.column_names
+        targets = y
+        y_df = y
+        target_input_names = y_columns
+        batch = y.to_arrow()
+        for field, column in zip(batch.schema, batch.columns, strict=True):
+            if pa.types.is_floating(field.type) or pa.types.is_integer(field.type):
+                bounds = pc.min_max(column.cast(pa.float32()) if pa.types.is_float16(field.type) else column).as_py()
+                if bounds["min"] is not None and bounds["min"] == bounds["max"]:
+                    raise ValueError(f"Training outcome column {field.name!r} is constant. Expected at least two distinct values.")
     else:
-        X_df = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
+        y_df = _coerce_target_dataframe(y)
+        y_columns = y_df.columns.to_list()
+        target_input_names = _target_override_names(y, y_columns)
+        y_df, _ = _preprocess_y(y_df)
+        y_df = y_df.astype(float)
+        targets = PTFrame.from_data(y_df)
+        for name, (_, values) in zip(target_input_names, y_df.items(), strict=True):
+            if values.nunique(dropna=True) == 1:
+                raise ValueError(f"Training outcome column {name!r} is constant. Expected at least two distinct values.")
 
-    X_processed, y_processed = _preprocess(X_df, y_df)
-    y_pol = pl.DataFrame(y_processed).cast(pl.Float64)
-    for name, values in zip(target_input_names, y_pol.iter_columns(), strict=True):
-        minimum = values.min()
-        if minimum is not None and minimum == values.max():
-            raise ValueError(
-                f"Training outcome column {name!r} is constant. "
-                "Expected at least two distinct values."
-            )
+    if isinstance(X, PTFrame):
+        features = X
+        prepared = X
+        categories = {}
+    else:
+        data = X if isinstance(X, pd.DataFrame) else pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
+        prepared = _preprocess_X(data)
+        categories = {key: values.cat.categories.tolist() for key, values in prepared.items()
+                      if isinstance(values.dtype, pd.CategoricalDtype)}
+        features = PTFrame.from_data(prepared)
 
-    resolved_dtype_overrides = _resolve_dtype_overrides(
-        dtype_overrides, X_processed, y_processed, target_input_names
-    )
-
-    X_processed = _convert_int_to_float64(X_processed)
-    X_pol = pl.DataFrame(X_processed)
-    X_pol = _convert_int_to_float64(X_pol)
-    X_pol, categorical_metadata = _convert_string_columns_to_categorical(
-        X_pol, return_categories=True
-    )
-
-    return X_pol, y_pol, y_columns, categorical_metadata, resolved_dtype_overrides
+    resolved = _resolve_dtype_overrides(dtype_overrides, prepared, y_df, target_input_names)
+    if not isinstance(X, PTFrame):
+        resolved = _feature_domains(features, resolved)
+    if isinstance(y, PTFrame) and resolved:
+        resolved = {(TARGET_PREFIX + name if name in y_columns and not name.startswith(TARGET_PREFIX) else name): value
+                    for name, value in resolved.items()}
+    return features, targets, y_columns, categories, resolved
 
 
 def _named_features(X):
@@ -505,6 +438,8 @@ def _in_fitted_column_order(X, estimator):
     """Align a complete named input before the framework checks its schema."""
     X = _named_features(X)
     fitted = getattr(estimator, "feature_names_in_", None)
+    if isinstance(X, PTFrame) and fitted is not None and set(X.columns) == set(fitted):
+        return X if X.columns == list(fitted) else X.select(list(fitted))
     if isinstance(X, pd.DataFrame) and fitted is not None:
         if X.columns.is_unique and set(X.columns) == set(fitted):
             return X if X.columns.equals(pd.Index(fitted)) else X.loc[:, fitted]
@@ -516,6 +451,8 @@ def _prepare_marginal_features(X, over, metadata, prepare_features):
     if isinstance(over, str):
         raise TypeError("over must be a sequence of feature names")
     over = list(over)
+    if isinstance(X, PTFrame):
+        return X, pd.RangeIndex(len(X)), over
     X = _named_features(X)
     if over and not isinstance(X, pd.DataFrame):
         raise TypeError("partial queries require a DataFrame with named observed columns")
@@ -524,7 +461,7 @@ def _prepare_marginal_features(X, over, metadata, prepare_features):
         if len(set(names)) != len(names):
             raise ValueError("observed feature names must be unique")
         if not names:
-            return pl.DataFrame([{}] * len(X)), X.index, over
+            return PTFrame.from_data(X), X.index, over
         metadata = {name: values for name, values in (metadata or {}).items() if name in names}
     features = prepare_features(X, metadata)
     index = X.index if isinstance(X, pd.DataFrame) else pd.RangeIndex(features.height)
@@ -535,36 +472,31 @@ def _prepare_regression_validation_data(X, y, y_columns, categorical_metadata):
     """Prepare a holdout using training column names and feature categories."""
     if X is None or y is None:
         raise ValueError("X_val and y_val must both be provided")
+    if isinstance(y, PTFrame):
+        if list(y.columns) != list(y_columns):
+            raise ValueError(f"validation target columns must match training columns {list(y_columns)!r}")
+        return _prepare_regression_features(X, categorical_metadata), y
     y_df = _coerce_target_dataframe(y)
     if len(y_df.columns) != len(y_columns):
         raise ValueError(f"y_val must have {len(y_columns)} target column(s)")
     y_df.columns = y_columns
     return (
         _prepare_regression_features(X, categorical_metadata),
-        pl.DataFrame(y_df).cast(pl.Float64),
+        PTFrame.from_data(y_df.astype(float)),
     )
 
 
-def _prepare_regression_features(
-    X, categorical_metadata: Optional[dict] = None
-) -> pl.DataFrame:
+def _prepare_regression_features(X, categorical_metadata=None):
     X = _named_features(X)
-    if isinstance(X, pd.DataFrame):
-        X_df = X
-    else:
-        X_df = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
-    X_processed = _preprocess_X(X_df, categorical_metadata)
-    X_pol = pl.DataFrame(_convert_int_to_float64(X_processed))
-    X_pol = _convert_string_columns_to_categorical(
-        X_pol, categories_map=categorical_metadata
-    )
-    return _convert_int_to_float64(X_pol)
+    if not isinstance(X, (PTFrame, pd.DataFrame)):
+        X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
+    return _feature_frame(X, categorical_metadata)
 
 
 def _coerce_density_treatment_dataframe(t) -> pd.DataFrame:
     """Return treatment data with Boolean coordinates encoded as categories."""
     if isinstance(t, pd.DataFrame):
-        t_df = t.copy()
+        t_df = t.copy(deep=False)
     elif isinstance(t, pd.Series):
         t_df = t.to_frame()
     else:
@@ -582,16 +514,26 @@ def _coerce_density_treatment_dataframe(t) -> pd.DataFrame:
             isinstance(dtype, pd.CategoricalDtype)
             and pd.api.types.is_bool_dtype(dtype.categories.dtype)
         ):
-            t_df[column] = pd.Categorical(t_df[column]).rename_categories(str)
+            t_df[column] = pd.Categorical(t_df[column])
     return t_df
 
 
-def _pandas_to_polars_preserving_categories(
+def _density_frame(
     df: pd.DataFrame,
     categories_map: Optional[dict] = None,
-) -> Tuple[pl.DataFrame, dict]:
-    """Convert a dataframe while retaining categorical columns and their levels."""
-    prepared = df.copy()
+):
+    """Construct a native frame while retaining fitted category labels."""
+    if isinstance(df, PTFrame):
+        if categories_map is None:
+            categories_map = {}
+            batch = df.to_arrow()
+            for field, column in zip(batch.schema, batch.columns):
+                if pa.types.is_dictionary(field.type):
+                    categories_map[field.name] = [v for v in column.dictionary.to_pylist() if v is not None]
+                elif pa.types.is_boolean(field.type):
+                    categories_map[field.name] = [False, True]
+        return df, categories_map
+    prepared = df.copy(deep=False)
     prepared.columns = [str(column) for column in prepared.columns]
 
     if categories_map is None:
@@ -613,34 +555,20 @@ def _pandas_to_polars_preserving_categories(
             raise ValueError(
                 "Missing expected categorical columns: " + ", ".join(missing_columns)
             )
-        for column, categories in categories_map.items():
-            # Keep fitted levels first so their categorical representation stays
-            # stable, but retain novel prediction labels for the backend to
-            # recognize as outside the fitted treatment support.
-            categories = list(categories)
-            known = set(categories)
-            categories.extend(
-                value
-                for value in prepared[column].dropna().unique()
-                if value not in known
-            )
-            prepared[column] = pd.Categorical(
-                prepared[column], categories=categories
-            )
+        for column in categories_map:
+            prepared[column] = pd.Categorical(prepared[column])
 
-    polars_frame = pl.from_pandas(prepared)
-    categorical_columns = list(categories_map)
-    if categorical_columns:
-        polars_frame = polars_frame.with_columns(
-            [pl.col(column).cast(pl.Categorical) for column in categorical_columns]
-        )
-    return polars_frame, categories_map
+    for column in categories_map:
+        categories = prepared[column].cat.categories
+        if not pd.api.types.is_bool_dtype(categories.dtype):
+            prepared[column] = prepared[column].cat.rename_categories(str)
+    return PTFrame.from_data(prepared), categories_map
 
 
 def _resolve_density_dtype_overrides(
     dtype_overrides,
-    X_processed: pl.DataFrame,
-    t_processed: pl.DataFrame,
+    X_processed: pd.DataFrame,
+    t_processed: pd.DataFrame,
 ):
     """Resolve dtype overrides in the prepared density namespace."""
     if dtype_overrides is None:
@@ -677,7 +605,8 @@ def _resolve_density_dtype_overrides(
                 f"dtype_overrides['{column}'] refers to an unknown prepared column"
             )
         if domain == _AUTO_DTYPE_OVERRIDE:
-            domain = _auto_dtype_override(frame[column], outcome=in_treatments)
+            series = frame.to_arrow()[column].to_pandas() if isinstance(frame, PTFrame) else frame[column]
+            domain = _auto_dtype_override(series, outcome=in_treatments)
             if domain is None:
                 continue
         resolved[backend_column] = domain
@@ -686,26 +615,26 @@ def _resolve_density_dtype_overrides(
 
 def _prepare_density_training_data(X, t, dtype_overrides=None):
     """Prepare density inputs without coercing treatment columns to float."""
-    X_df = _preprocess_X(X)
-    t_df = _coerce_density_treatment_dataframe(t)
-    X_pol, x_categories = _pandas_to_polars_preserving_categories(X_df)
-    t_pol, t_categories = _pandas_to_polars_preserving_categories(t_df)
-    resolved = _resolve_density_dtype_overrides(dtype_overrides, X_pol, t_pol)
-    return X_pol, t_pol, x_categories, t_categories, resolved
+    X_df = X if isinstance(X, (pd.DataFrame, PTFrame)) else _preprocess_X(X)
+    t_df = t if isinstance(t, PTFrame) else _coerce_density_treatment_dataframe(t)
+    features, x_categories = _density_frame(X_df)
+    treatments, t_categories = _density_frame(t_df)
+    resolved = _resolve_density_dtype_overrides(dtype_overrides, features, treatments)
+    return features, treatments, x_categories, t_categories, resolved
 
 
 def _prepare_density_prediction_data(
     X, t, X_category_metadata, t_category_metadata
 ):
     """Prepare density prediction inputs with fit-time categorical levels."""
-    X_pol = _prepare_density_feature_prediction_data(X, X_category_metadata)
-    t_df = _coerce_density_treatment_dataframe(t)
-    t_pol, _ = _pandas_to_polars_preserving_categories(t_df, t_category_metadata)
-    return X_pol, t_pol
+    features = _prepare_density_feature_prediction_data(X, X_category_metadata)
+    t_df = t if isinstance(t, PTFrame) else _coerce_density_treatment_dataframe(t)
+    treatments, _ = _density_frame(t_df, t_category_metadata)
+    return features, treatments
 
 
 def _prepare_density_feature_prediction_data(X, X_category_metadata):
     """Prepare density prediction features with fit-time categorical levels."""
-    X_df = _preprocess_X(X, X_category_metadata)
-    X_pol, _ = _pandas_to_polars_preserving_categories(X_df, X_category_metadata)
-    return X_pol
+    X_df = X if isinstance(X, (pd.DataFrame, PTFrame)) else _preprocess_X(X, X_category_metadata)
+    features, _ = _density_frame(X_df, X_category_metadata)
+    return features

@@ -1,26 +1,26 @@
 mod conditional;
+mod frame;
 mod interval_batch;
-use interval_batch::PyIntervalBatch;
+mod observations;
 use conditional::PyConditionalDistributions;
 use estimators::api::*;
+use interval_batch::PyIntervalBatch;
 use partition_tree::artifact::{
     ArtifactMetadata, ArtifactOptions, ArtifactProfile, Compression, Encoding, LoadError,
     LoadOptions, ModelKind, SaveError,
 };
-use partition_tree::learning_rate::LearningRateSchedule;
 use partition_tree::dataset_view::{LogicalDType, QuantizedContinuousSpec};
 use partition_tree::estimators::{
-    BalancingPartitionForest, BalancingPartitionTree,
-    PartitionForest, PartitionTree, PartitionTreePredictor,
-    ResearchDiagnosticsError, ResearchNode,
+    BalancingPartitionForest, BalancingPartitionTree, PartitionForest, PartitionTree,
+    PartitionTreePredictor, ResearchDiagnosticsError, ResearchNode,
 };
 use partition_tree::flow::{
-    FlowTargetKind, QuantizedRunBatch, QuantizedRunBatchView,
-    QuantizedRunDistribution,
+    FlowTargetKind, QuantizedRunBatch, QuantizedRunBatchView, QuantizedRunDistribution,
 };
+use partition_tree::learning_rate::LearningRateSchedule;
 use partition_tree::loss::{
-    BalancedLogLoss, ConditionalLogLoss, DensityRatioSquaredError, InverseWeightSquaredError, LossFunc,
-    MeanIntegratedSquaredError, SplitObjective,
+    BalancedLogLoss, ConditionalLogLoss, DensityRatioSquaredError, InverseWeightSquaredError,
+    LossFunc, MeanIntegratedSquaredError, SplitObjective,
 };
 use partition_tree::predict::{
     CompactNode, CompactRule, PiecewiseConstantDistribution, PiecewiseDensityRatioDistribution,
@@ -28,19 +28,12 @@ use partition_tree::predict::{
 use partition_tree::rules::{
     BelongsTo, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval,
 };
-use polars::prelude::DataFrame as PolarsDataFrame;
-use polars::prelude::*;
 use std::collections::HashMap;
 
 use numpy::{IntoPyArray, PyArray1, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::*;
-use pyo3_polars::{PolarsAllocator, PyDataFrame};
-
-#[global_allocator]
-static ALLOC: PolarsAllocator = PolarsAllocator::new();
-
 #[pyclass(module = "pyo3_partition_tree", name = "Domain")]
 pub struct Domain {
     inner: LogicalDType,
@@ -125,7 +118,10 @@ impl Domain {
         self.__repr__()
     }
 
-    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyTuple>)> {
         let constructor = py.get_type::<Self>().getattr(self.kind())?;
         let args = match self.resolution() {
             Some(resolution) => PyTuple::new(py, [resolution])?,
@@ -610,7 +606,9 @@ fn artifact_options(profile: &str) -> PyResult<ArtifactOptions> {
     match profile {
         "production" => Ok(ArtifactOptions::production()),
         "research" => Ok(ArtifactOptions::research()),
-        _ => Err(PyValueError::new_err("profile must be 'production' or 'research'")),
+        _ => Err(PyValueError::new_err(
+            "profile must be 'production' or 'research'",
+        )),
     }
 }
 
@@ -650,36 +648,39 @@ fn research_inspection_error(error: ResearchDiagnosticsError, subject: &str) -> 
 }
 
 fn fitted_features(schema: &partition_tree::predict::PredictionSchema) -> Vec<String> {
-    schema.axes().iter().filter(|axis| axis.role == partition_tree::predict::AxisRole::Feature)
-        .map(|axis| axis.name.clone()).collect()
+    schema
+        .axes()
+        .iter()
+        .filter(|axis| axis.role == partition_tree::predict::AxisRole::Feature)
+        .map(|axis| axis.name.clone())
+        .collect()
 }
 
-fn balancing_feature_names(schema: Option<&Schema>) -> PyResult<Vec<String>> {
+fn balancing_feature_names(schema: Option<&[(String, LogicalDType)]>) -> PyResult<Vec<String>> {
     let schema = schema.ok_or_else(|| PyValueError::new_err("Model is not fitted"))?;
-    Ok(schema.iter_names()
+    Ok(schema
+        .iter()
+        .map(|(name, _)| name)
         .filter(|name| !name.starts_with(partition_tree::conf::TARGET_PREFIX))
-        .map(ToString::to_string).collect())
+        .cloned()
+        .collect())
 }
 
 fn reference_prediction(
-    py: Python<'_>, model: &(impl partition_tree::predict::MarginalPredict + Sync),
-    x: &Bound<'_, PyAny>, over: Vec<String>, reference: &Bound<'_, PyAny>, weights: Option<Vec<f64>>,
+    py: Python<'_>,
+    model: &(impl partition_tree::predict::MarginalPredict + Sync),
+    x: &Bound<'_, PyAny>,
+    over: Vec<String>,
+    reference: &Bound<'_, PyAny>,
+    weights: Option<Vec<f64>>,
 ) -> PyResult<PyConditionalDistributions> {
-    let x = observed_features(x)?;
-    let reference = observed_features(reference)?;
-    py.allow_threads(|| model.predict_marginal_with_reference(&x, &over, &reference, weights.as_deref()))
-        .map(PyConditionalDistributions::from)
-        .map_err(|e| PyValueError::new_err(e.to_string()))
-}
-
-fn observed_features(x: &Bound<'_, PyAny>) -> PyResult<DataFrame> {
-    let frame = x.extract::<PyDataFrame>()?.0;
-    if frame.width() == 0 {
-        // PyDataFrame infers Rust height from the first column.
-        Ok(DataFrame::empty_with_height(x.getattr("height")?.extract()?))
-    } else {
-        Ok(frame)
-    }
+    let x = frame::PyPTFrame::from_data(x)?;
+    let reference = frame::PyPTFrame::from_data(reference)?;
+    py.allow_threads(|| {
+        model.predict_marginal_with_reference(&x.inner, &over, &reference.inner, weights.as_deref())
+    })
+    .map(PyConditionalDistributions::from)
+    .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 #[pyclass(module = "pyo3_partition_tree")]
@@ -710,12 +711,15 @@ impl PyPartitionTree {
     /// Save the standalone artifact for deployment in Python or Rust.
     #[pyo3(signature = (path, profile="production"))]
     pub fn save(&self, path: std::path::PathBuf, profile: &str) -> PyResult<()> {
-        self.inner.save(path, artifact_options(profile)?).map_err(artifact_save_error)
+        self.inner
+            .save(path, artifact_options(profile)?)
+            .map_err(artifact_save_error)
     }
 
     #[staticmethod]
     pub fn load(path: std::path::PathBuf) -> PyResult<Self> {
-        let inner = PartitionTree::load(path, LoadOptions::default()).map_err(artifact_load_error)?;
+        let inner =
+            PartitionTree::load(path, LoadOptions::default()).map_err(artifact_load_error)?;
         Ok(Self { inner })
     }
 
@@ -814,7 +818,8 @@ impl PyPartitionTree {
         inner.params_mut().x_max_bins = x_max_bins;
         inner.params_mut().max_x_splits = max_x_splits;
         inner.params_mut().max_y_splits = max_y_splits;
-        inner.params_mut().n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs).map_err(PyValueError::new_err)?;
+        inner.params_mut().n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs)
+            .map_err(PyValueError::new_err)?;
 
         Ok(Self { inner })
     }
@@ -823,81 +828,105 @@ impl PyPartitionTree {
     pub fn fit(
         &mut self,
         py: Python<'_>,
-        x: PyDataFrame,
-        y: PyDataFrame,
-        sample_weights: Option<PyDataFrame>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        sample_weights: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let weights = optional_sample_weights(sample_weights)?;
-        self.inner = py.allow_threads(|| self.inner.fit(&x.0, &y.0, weights.as_ref()))
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        let weights = native_sample_weights(sample_weights)?;
+        self.inner = py
+            .allow_threads(|| self.inner.fit(&x.inner, &y.inner, weights.as_deref()))
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         Ok(())
     }
 
     fn fitted_feature_names(&self) -> PyResult<Vec<String>> {
-        Ok(fitted_features(self.inner.fitted_predictor().map_err(|e| PyValueError::new_err(e.to_string()))?.schema()))
+        Ok(fitted_features(
+            self.inner
+                .fitted_predictor()
+                .map_err(|e| PyValueError::new_err(e.to_string()))?
+                .schema(),
+        ))
     }
 
-    pub fn predict(&self, x: PyDataFrame) -> PyResult<PyDataFrame> {
-        let x_df: PolarsDataFrame = x.into();
-        let preds = self
-            .inner
-            .predict(&x_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        Ok(PyDataFrame(preds))
+    pub fn predict(&self, py: Python<'_>, x: &Bound<'_, PyAny>) -> PyResult<frame::PyPTFrame> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict(&x.inner))
+            .map(frame::PyPTFrame::from)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn predict_distribution(&self, py: Python<'_>, x: PyDataFrame) -> PyResult<PyConditionalDistributions> {
-        py.allow_threads(|| self.inner.predict_distribution(&x.0)).map(PyConditionalDistributions::from)
+    fn predict_distribution(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<PyConditionalDistributions> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_marginal(&x.inner, &[]))
+            .map(PyConditionalDistributions::from)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// Predict from reachable leaves or from a weighted reference population.
     #[pyo3(signature = (x, *, over, reference=None, reference_sample_weights=None))]
     fn predict_marginal(
-        &self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>,
-        reference: Option<&Bound<'_, PyAny>>, reference_sample_weights: Option<Vec<f64>>,
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+        reference: Option<&Bound<'_, PyAny>>,
+        reference_sample_weights: Option<Vec<f64>>,
     ) -> PyResult<PyConditionalDistributions> {
         if let Some(reference) = reference {
-            return reference_prediction(py, &self.inner, x, over, reference, reference_sample_weights);
+            return reference_prediction(
+                py,
+                &self.inner,
+                x,
+                over,
+                reference,
+                reference_sample_weights,
+            );
         }
         if reference_sample_weights.is_some() {
-            return Err(PyValueError::new_err("reference_sample_weights requires a reference"));
+            return Err(PyValueError::new_err(
+                "reference_sample_weights requires a reference",
+            ));
         }
-        let features = observed_features(x)?;
-        py.allow_threads(|| self.inner.predict_marginal(&features, &over))
+        let features = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_marginal(&features.inner, &over))
             .map(PyConditionalDistributions::from)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     #[pyo3(signature = (x, *, over))]
-    fn _predict_proba_marginal(&self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>) -> PyResult<Vec<PyPiecewiseDistribution>> {
-        let features = observed_features(x)?;
-        py.allow_threads(|| self.inner.predict_proba_marginal(&features, &over))
-            .map(|laws| laws.into_iter().map(PyPiecewiseDistribution::from).collect())
+    fn _predict_proba_marginal(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+    ) -> PyResult<Vec<PyPiecewiseDistribution>> {
+        let features = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_proba_marginal(&features.inner, &over))
+            .map(|laws| {
+                laws.into_iter()
+                    .map(PyPiecewiseDistribution::from)
+                    .collect()
+            })
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     #[pyo3(signature = (x, *, over))]
-    fn _predict_marginal_interval_batch(&self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>) -> PyResult<PyIntervalBatch> {
-        let features = observed_features(x)?;
+    fn _predict_marginal_interval_batch(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+    ) -> PyResult<PyIntervalBatch> {
+        let features = frame::PyPTFrame::from_data(x)?;
         py.allow_threads(|| {
             partition_tree::predict::IntervalBatch::from_distributions(
-                self.inner.predict_proba_marginal(&features, &over)?, false,
-            )
-        })
-        .map(PyIntervalBatch)
-        .map_err(|e| PyValueError::new_err(e.to_string()))
-    }
-
-    fn predict_density(&self, py: Python<'_>, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        py.allow_threads(|| self.inner.predict_density(&x.0, &y.0))
-            .map_err(|e| PyValueError::new_err(e.to_string()))
-    }
-
-    fn predict_interval_batch(&self, py: Python<'_>, x: PyDataFrame) -> PyResult<PyIntervalBatch> {
-        py.allow_threads(|| {
-            partition_tree::predict::IntervalBatch::from_distributions(
-                self.inner.predict_proba(&x.0)?,
+                self.inner.predict_proba_marginal(&features.inner, &over)?,
                 false,
             )
         })
@@ -905,37 +934,54 @@ impl PyPartitionTree {
         .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    pub fn predict_proba(&self, x: PyDataFrame) -> PyResult<Vec<PyPiecewiseDistribution>> {
-        let x_df: PolarsDataFrame = x.into();
-        let proba = self
-            .inner
-            .predict_proba(&x_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
-            .into_iter()
-            .map(PyPiecewiseDistribution::from)
-            .collect();
-        Ok(proba)
+    fn predict_density(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.predict_density(&x.inner, &y.inner))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    /// Leaf indices reachable by each row's features alone, for any target
-    /// value. Returns one list of leaf node indices per row; a tree that
-    /// splits on the target reaches several leaves per row.
-    pub fn apply_x(&self, x: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<usize>>> {
-        let x_df = observed_features(x)?;
-        self.inner
-            .apply_x(&x_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    fn predict_interval_batch(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<PyIntervalBatch> {
+        self._predict_marginal_interval_batch(py, x, Vec::new())
+    }
+
+    pub fn predict_proba(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<PyPiecewiseDistribution>> {
+        self._predict_proba_marginal(py, x, Vec::new())
+    }
+
+    /// Leaf indices reachable from the supplied feature columns.
+    pub fn apply_x(&self, py: Python<'_>, x: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<usize>>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.apply_x(&x.inner))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// Leaf indices for each row's joint (x, y) position. Returns one list of
     /// leaf node indices per row — a single entry unless a feature column the
     /// tree splits on is missing from `x`.
-    pub fn apply_xy(&self, x: &Bound<'_, PyAny>, y: PyDataFrame) -> PyResult<Vec<Vec<usize>>> {
-        let x_df = observed_features(x)?;
-        let y_df: PolarsDataFrame = y.into();
-        self.inner
-            .apply_xy(&x_df, &y_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn apply_xy(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<Vec<usize>>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.apply_xy(&x.inner, &y.inner))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// Get detailed information about all leaves in the tree.
@@ -1082,12 +1128,15 @@ impl PyPartitionForest {
     /// Save the standalone artifact for deployment in Python or Rust.
     #[pyo3(signature = (path, profile="production"))]
     pub fn save(&self, path: std::path::PathBuf, profile: &str) -> PyResult<()> {
-        self.inner.save(path, artifact_options(profile)?).map_err(artifact_save_error)
+        self.inner
+            .save(path, artifact_options(profile)?)
+            .map_err(artifact_save_error)
     }
 
     #[staticmethod]
     pub fn load(path: std::path::PathBuf) -> PyResult<Self> {
-        let inner = PartitionForest::load(path, LoadOptions::default()).map_err(artifact_load_error)?;
+        let inner =
+            PartitionForest::load(path, LoadOptions::default()).map_err(artifact_load_error)?;
         Ok(Self { inner })
     }
 
@@ -1190,7 +1239,8 @@ impl PyPartitionForest {
         inner.params_mut().x_max_bins = x_max_bins;
         inner.params_mut().max_x_splits = max_x_splits;
         inner.params_mut().max_y_splits = max_y_splits;
-        inner.params_mut().n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs).map_err(PyValueError::new_err)?;
+        inner.params_mut().n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs)
+            .map_err(PyValueError::new_err)?;
 
         Ok(Self { inner })
     }
@@ -1199,117 +1249,159 @@ impl PyPartitionForest {
     pub fn fit(
         &mut self,
         py: Python<'_>,
-        x: PyDataFrame,
-        y: PyDataFrame,
-        sample_weights: Option<PyDataFrame>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        sample_weights: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let weights = optional_sample_weights(sample_weights)?;
-        self.inner = py.allow_threads(|| self.inner.fit(&x.0, &y.0, weights.as_ref()))
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        let weights = native_sample_weights(sample_weights)?;
+        self.inner = py
+            .allow_threads(|| self.inner.fit(&x.inner, &y.inner, weights.as_deref()))
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         Ok(())
     }
 
     fn fitted_feature_names(&self) -> PyResult<Vec<String>> {
-        Ok(fitted_features(self.inner.fitted_state().ok_or_else(|| PyValueError::new_err("Model is not fitted"))?.schema()))
+        Ok(fitted_features(
+            self.inner
+                .fitted_state()
+                .ok_or_else(|| PyValueError::new_err("Model is not fitted"))?
+                .schema(),
+        ))
     }
 
-    pub fn predict(&self, x: PyDataFrame) -> PyResult<PyDataFrame> {
-        let x_df: PolarsDataFrame = x.into();
-        let preds = self
-            .inner
-            .predict(&x_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        Ok(PyDataFrame(preds))
+    pub fn predict(&self, py: Python<'_>, x: &Bound<'_, PyAny>) -> PyResult<frame::PyPTFrame> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict(&x.inner))
+            .map(frame::PyPTFrame::from)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn predict_distribution(&self, py: Python<'_>, x: PyDataFrame) -> PyResult<PyConditionalDistributions> {
-        py.allow_threads(|| self.inner.predict_distribution(&x.0)).map(PyConditionalDistributions::from)
+    fn predict_distribution(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<PyConditionalDistributions> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_marginal(&x.inner, &[]))
+            .map(PyConditionalDistributions::from)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// Predict from reachable leaves or from a weighted reference population.
     #[pyo3(signature = (x, *, over, reference=None, reference_sample_weights=None))]
     fn predict_marginal(
-        &self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>,
-        reference: Option<&Bound<'_, PyAny>>, reference_sample_weights: Option<Vec<f64>>,
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+        reference: Option<&Bound<'_, PyAny>>,
+        reference_sample_weights: Option<Vec<f64>>,
     ) -> PyResult<PyConditionalDistributions> {
         if let Some(reference) = reference {
-            return reference_prediction(py, &self.inner, x, over, reference, reference_sample_weights);
+            return reference_prediction(
+                py,
+                &self.inner,
+                x,
+                over,
+                reference,
+                reference_sample_weights,
+            );
         }
         if reference_sample_weights.is_some() {
-            return Err(PyValueError::new_err("reference_sample_weights requires a reference"));
+            return Err(PyValueError::new_err(
+                "reference_sample_weights requires a reference",
+            ));
         }
-        let features = observed_features(x)?;
-        py.allow_threads(|| self.inner.predict_marginal(&features, &over))
+        let features = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_marginal(&features.inner, &over))
             .map(PyConditionalDistributions::from)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     #[pyo3(signature = (x, *, over))]
-    fn _predict_proba_marginal(&self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>) -> PyResult<Vec<PyPiecewiseDistribution>> {
-        let features = observed_features(x)?;
-        py.allow_threads(|| self.inner.predict_proba_marginal(&features, &over))
-            .map(|laws| laws.into_iter().map(PyPiecewiseDistribution::from).collect())
+    fn _predict_proba_marginal(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+    ) -> PyResult<Vec<PyPiecewiseDistribution>> {
+        let features = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_proba_marginal(&features.inner, &over))
+            .map(|laws| {
+                laws.into_iter()
+                    .map(PyPiecewiseDistribution::from)
+                    .collect()
+            })
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     #[pyo3(signature = (x, *, over))]
-    fn _predict_marginal_interval_batch(&self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>) -> PyResult<PyIntervalBatch> {
-        let features = observed_features(x)?;
+    fn _predict_marginal_interval_batch(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+    ) -> PyResult<PyIntervalBatch> {
+        let features = frame::PyPTFrame::from_data(x)?;
         py.allow_threads(|| {
             partition_tree::predict::IntervalBatch::from_merged(
-                self.inner.predict_proba_merged_segments_marginal(&features, &over)?,
+                self.inner
+                    .predict_proba_merged_segments_marginal(&features.inner, &over)?,
             )
         })
         .map(PyIntervalBatch)
         .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn predict_density(&self, py: Python<'_>, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        py.allow_threads(|| self.inner.predict_density(&x.0, &y.0))
+    fn predict_density(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.predict_density(&x.inner, &y.inner))
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn predict_interval_batch(&self, py: Python<'_>, x: PyDataFrame) -> PyResult<PyIntervalBatch> {
-        py.allow_threads(|| {
-            partition_tree::predict::IntervalBatch::from_merged(
-                self.inner.predict_proba_merged_segments(&x.0)?,
-            )
-        })
-        .map(PyIntervalBatch)
-        .map_err(|e| PyValueError::new_err(e.to_string()))
+    fn predict_interval_batch(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<PyIntervalBatch> {
+        self._predict_marginal_interval_batch(py, x, Vec::new())
     }
 
-    pub fn predict_proba(&self, x: PyDataFrame) -> PyResult<Vec<PyPiecewiseDistribution>> {
-        let x_df: PolarsDataFrame = x.into();
-        let proba = self
-            .inner
-            .predict_proba(&x_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
-            .into_iter()
-            .map(PyPiecewiseDistribution::from)
-            .collect();
-        Ok(proba)
+    pub fn predict_proba(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<PyPiecewiseDistribution>> {
+        self._predict_proba_marginal(py, x, Vec::new())
     }
 
     pub fn predict_trees_proba(
         &self,
-        x: PyDataFrame,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<Vec<PyPiecewiseDistribution>>> {
-        let x_df: PolarsDataFrame = x.into();
-        let proba_per_tree = self
-            .inner
-            .predict_trees_proba(&x_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
-            .into_iter()
-            .map(|tree_dists| {
-                tree_dists
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_trees_proba(&x.inner))
+            .map(|members| {
+                members
                     .into_iter()
-                    .map(PyPiecewiseDistribution::from)
+                    .map(|member| {
+                        member
+                            .into_iter()
+                            .map(PyPiecewiseDistribution::from)
+                            .collect()
+                    })
                     .collect()
             })
-            .collect();
-        Ok(proba_per_tree)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// Predict merged piecewise-constant segments for all samples.
@@ -1322,12 +1414,15 @@ impl PyPartitionForest {
     /// returned.
     pub fn predict_proba_merged_segments(
         &self,
-        x: PyDataFrame,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
     ) -> PyResult<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<usize>)> {
-        let x_df: PolarsDataFrame = x.into();
-        self.inner
-            .predict_proba_merged_segments(&x_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| {
+            self.inner
+                .predict_proba_merged_segments_marginal(&x.inner, &[])
+        })
+        .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// Get information about every node for each tree in the forest.
@@ -1397,33 +1492,66 @@ impl PyPartitionForest {
 
     /// Member-major, row-major leaf indices reachable by each row's features
     /// alone, for any target value.
-    pub fn apply_x(&self, x: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<Vec<usize>>>> {
-        let x_df = observed_features(x)?;
-        self.inner
-            .apply_x(&x_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn apply_x(&self, py: Python<'_>, x: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<Vec<usize>>>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.apply_x(&x.inner))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     /// Member-major, row-major leaf indices for each row's joint (x, y) position.
-    pub fn apply_xy(&self, x: &Bound<'_, PyAny>, y: PyDataFrame) -> PyResult<Vec<Vec<Vec<usize>>>> {
-        let x_df = observed_features(x)?;
-        let y_df: PolarsDataFrame = y.into();
-        self.inner
-            .apply_xy(&x_df, &y_df)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn apply_xy(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<Vec<Vec<usize>>>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.apply_xy(&x.inner, &y.inner))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 }
 
-fn optional_sample_weights(weights: Option<PyDataFrame>) -> PyResult<Option<Float64Chunked>> {
-    weights.map(|weights| {
-        let frame: PolarsDataFrame = weights.into();
-        let column = frame.column("sample_weights").map_err(|e| PyValueError::new_err(e.to_string()))?;
-        if frame.width() != 1 || !column.dtype().is_primitive_numeric() {
-            return Err(PyValueError::new_err("expected one numeric sample_weights column"));
-        }
-        column.cast(&DataType::Float64).and_then(|column| column.f64().cloned())
-            .map_err(|e| PyValueError::new_err(e.to_string()))
-    }).transpose()
+fn native_sample_weights(input: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Vec<f64>>> {
+    use arrow_array::{Array, Float64Array};
+    input
+        .map(|values| {
+            if values.is_instance_of::<frame::PyPTFrame>()
+                || values.hasattr("columns")?
+                || values.hasattr("schema")?
+            {
+                let frame = frame::PyPTFrame::from_data(values)?;
+                if frame.inner.width() != 1 {
+                    return Err(PyValueError::new_err(
+                        "expected one numeric sample_weights column",
+                    ));
+                }
+                let data = frame.inner.batch().column(0);
+                if !data.data_type().is_numeric() || data.null_count() != 0 {
+                    return Err(PyValueError::new_err(
+                        "sample weights must be numeric and must not contain nulls",
+                    ));
+                }
+                let data = arrow_cast::cast(data, &arrow_schema::DataType::Float64)
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?;
+                return Ok(data
+                    .as_any()
+                    .downcast_ref::<Float64Array>()
+                    .unwrap()
+                    .values()
+                    .to_vec());
+            }
+            values
+                .extract::<Vec<Option<f64>>>()?
+                .into_iter()
+                .map(|value| {
+                    value.ok_or_else(|| {
+                        PyValueError::new_err("sample weights must not contain nulls")
+                    })
+                })
+                .collect()
+        })
+        .transpose()
 }
 
 fn split_history_to_object(py: Python<'_>, tree: &partition_tree::Tree) -> PyResult<PyObject> {
@@ -1563,35 +1691,45 @@ pub struct PyBalancingPartitionTree {
 #[pymethods]
 impl PyBalancingPartitionTree {
     fn fitted_feature_names(&self) -> PyResult<Vec<String>> {
-        balancing_feature_names(self.inner.schema.as_ref())
+        balancing_feature_names(self.inner.schema.as_deref())
     }
 
     #[pyo3(signature = (profile="production"))]
     fn to_bytes<'py>(&self, py: Python<'py>, profile: &str) -> PyResult<Bound<'py, PyBytes>> {
-        let bytes = self.inner.to_bytes(artifact_options(profile)?).map_err(artifact_save_error)?;
+        let bytes = self
+            .inner
+            .to_bytes(artifact_options(profile)?)
+            .map_err(artifact_save_error)?;
         Ok(PyBytes::new(py, &bytes))
     }
 
     #[staticmethod]
     fn from_bytes(state: &[u8]) -> PyResult<Self> {
-        let inner = BalancingPartitionTree::from_bytes(state, LoadOptions::default()).map_err(artifact_load_error)?;
+        let inner = BalancingPartitionTree::from_bytes(state, LoadOptions::default())
+            .map_err(artifact_load_error)?;
         Ok(Self { inner })
     }
 
     #[pyo3(signature = (path, profile="production"))]
-    fn save(&self,path: std::path::PathBuf, profile: &str) -> PyResult<()> {
-        self.inner.save(path, artifact_options(profile)?).map_err(artifact_save_error)
+    fn save(&self, path: std::path::PathBuf, profile: &str) -> PyResult<()> {
+        self.inner
+            .save(path, artifact_options(profile)?)
+            .map_err(artifact_save_error)
     }
 
     #[staticmethod]
     fn load(path: std::path::PathBuf) -> PyResult<Self> {
-        let inner=BalancingPartitionTree::load(path, LoadOptions::default()).map_err(artifact_load_error)?;
+        let inner = BalancingPartitionTree::load(path, LoadOptions::default())
+            .map_err(artifact_load_error)?;
         Ok(Self { inner })
     }
 
-    fn artifact_metadata(&self,py:Python<'_>)->PyResult<PyObject>{
-        let bytes=self.inner.to_bytes(ArtifactOptions::production()).map_err(artifact_save_error)?;
-        artifact_metadata_to_object(py,&bytes)
+    fn artifact_metadata(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let bytes = self
+            .inner
+            .to_bytes(ArtifactOptions::production())
+            .map_err(artifact_save_error)?;
+        artifact_metadata_to_object(py, &bytes)
     }
 
     fn __getstate__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
@@ -1599,7 +1737,7 @@ impl PyBalancingPartitionTree {
     }
 
     fn __setstate__(&mut self, state: &[u8]) -> PyResult<()> {
-        *self=Self::from_bytes(state)?;
+        *self = Self::from_bytes(state)?;
         Ok(())
     }
 
@@ -1640,7 +1778,8 @@ impl PyBalancingPartitionTree {
     ) -> PyResult<Self> {
         let loss_obj = parse_loss(loss)?;
         let mut inner = BalancingPartitionTree::with_defaults();
-        inner.n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs).map_err(PyValueError::new_err)?;
+        inner.n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs)
+            .map_err(PyValueError::new_err)?;
         inner.max_leaves = max_leaves;
         inner.max_x_splits = max_x_splits;
         inner.max_y_splits = max_y_splits;
@@ -1675,58 +1814,88 @@ impl PyBalancingPartitionTree {
     pub fn fit(
         &mut self,
         py: Python<'_>,
-        x: PyDataFrame,
-        y: PyDataFrame,
-        sample_weights: Option<PyDataFrame>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        sample_weights: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let weights = optional_sample_weights(sample_weights)?;
-        self.inner = py.allow_threads(|| self.inner.fit(&x.0, &y.0, weights.as_ref()))
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        let weights = native_sample_weights(sample_weights)?;
+        self.inner = py
+            .allow_threads(|| self.inner.fit(&x.inner, &y.inner, weights.as_deref()))
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         Ok(())
     }
 
     #[pyo3(signature = (x, *, over, reference, reference_sample_weights=None))]
     fn predict_marginal(
-        &self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>,
-        reference: &Bound<'_, PyAny>, reference_sample_weights: Option<Vec<f64>>,
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+        reference: &Bound<'_, PyAny>,
+        reference_sample_weights: Option<Vec<f64>>,
     ) -> PyResult<crate::PyConditionalDistributions> {
-        crate::reference_prediction(py, &self.inner, x, over, reference, reference_sample_weights)
+        crate::reference_prediction(
+            py,
+            &self.inner,
+            x,
+            over,
+            reference,
+            reference_sample_weights,
+        )
     }
 
-    pub fn predict(&self, x: PyDataFrame) -> PyResult<PyDataFrame> {
-        let x: PolarsDataFrame = x.into();
-        self.inner
-            .predict(&x)
-            .map(PyDataFrame)
+    pub fn predict(&self, x: &Bound<'_, PyAny>) -> PyResult<frame::PyPTFrame> {
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict(&x.inner))
+            .map(frame::PyPTFrame::from)
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_density(&self, py: Python<'_>, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        py.allow_threads(|| self.inner.predict_density(&x.0, &y.0))
+    pub fn predict_density(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.predict_density(&x.inner, &y.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_distribution(&self, py: Python<'_>, x: PyDataFrame) -> PyResult<PyConditionalDistributions> {
-        py.allow_threads(|| self.inner.predict_distribution(&x.0))
+    pub fn predict_distribution(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<PyConditionalDistributions> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_distribution(&x.inner))
             .map(PyConditionalDistributions::from)
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_density_ratio(&self, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        let x: PolarsDataFrame = x.into();
-        let y: PolarsDataFrame = y.into();
-        self.inner
-            .predict_density_ratio(&x, &y)
+    pub fn predict_density_ratio(
+        &self,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<f64>> {
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.predict_density_ratio(&x.inner, &y.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     pub fn predict_proba(
         &self,
-        x: PyDataFrame,
+        x: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<PyPiecewiseDensityRatioDistribution>> {
-        let x: PolarsDataFrame = x.into();
-        self.inner
-            .predict_proba(&x)
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_proba(&x.inner))
             .map(|distributions| {
                 distributions
                     .into_iter()
@@ -1743,19 +1912,23 @@ impl PyBalancingPartitionTree {
     }
 
     /// Leaf indices reachable by each row's features alone, for any target value.
-    pub fn apply_x(&self, x: PyDataFrame) -> PyResult<Vec<Vec<usize>>> {
-        let x: PolarsDataFrame = x.into();
-        self.inner
-            .apply_x(&x)
+    pub fn apply_x(&self, x: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<usize>>> {
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.apply_x(&x.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     /// Leaf indices for each row's joint (x, y) position.
-    pub fn apply_xy(&self, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<Vec<usize>>> {
-        let x: PolarsDataFrame = x.into();
-        let y: PolarsDataFrame = y.into();
-        self.inner
-            .apply_xy(&x, &y)
+    pub fn apply_xy(
+        &self,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<Vec<usize>>> {
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.apply_xy(&x.inner, &y.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
@@ -1814,35 +1987,45 @@ pub struct PyBalancingPartitionForest {
 #[pymethods]
 impl PyBalancingPartitionForest {
     fn fitted_feature_names(&self) -> PyResult<Vec<String>> {
-        balancing_feature_names(self.inner.schema.as_ref())
+        balancing_feature_names(self.inner.schema.as_deref())
     }
 
     #[pyo3(signature = (profile="production"))]
     fn to_bytes<'py>(&self, py: Python<'py>, profile: &str) -> PyResult<Bound<'py, PyBytes>> {
-        let bytes = self.inner.to_bytes(artifact_options(profile)?).map_err(artifact_save_error)?;
+        let bytes = self
+            .inner
+            .to_bytes(artifact_options(profile)?)
+            .map_err(artifact_save_error)?;
         Ok(PyBytes::new(py, &bytes))
     }
 
     #[staticmethod]
     fn from_bytes(state: &[u8]) -> PyResult<Self> {
-        let inner = BalancingPartitionForest::from_bytes(state, LoadOptions::default()).map_err(artifact_load_error)?;
+        let inner = BalancingPartitionForest::from_bytes(state, LoadOptions::default())
+            .map_err(artifact_load_error)?;
         Ok(Self { inner })
     }
 
     #[pyo3(signature = (path, profile="production"))]
-    fn save(&self,path: std::path::PathBuf, profile: &str) -> PyResult<()> {
-        self.inner.save(path, artifact_options(profile)?).map_err(artifact_save_error)
+    fn save(&self, path: std::path::PathBuf, profile: &str) -> PyResult<()> {
+        self.inner
+            .save(path, artifact_options(profile)?)
+            .map_err(artifact_save_error)
     }
 
     #[staticmethod]
     fn load(path: std::path::PathBuf) -> PyResult<Self> {
-        let inner=BalancingPartitionForest::load(path, LoadOptions::default()).map_err(artifact_load_error)?;
+        let inner = BalancingPartitionForest::load(path, LoadOptions::default())
+            .map_err(artifact_load_error)?;
         Ok(Self { inner })
     }
 
-    fn artifact_metadata(&self,py:Python<'_>)->PyResult<PyObject>{
-        let bytes=self.inner.to_bytes(ArtifactOptions::production()).map_err(artifact_save_error)?;
-        artifact_metadata_to_object(py,&bytes)
+    fn artifact_metadata(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let bytes = self
+            .inner
+            .to_bytes(ArtifactOptions::production())
+            .map_err(artifact_save_error)?;
+        artifact_metadata_to_object(py, &bytes)
     }
 
     fn __getstate__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
@@ -1896,7 +2079,8 @@ impl PyBalancingPartitionForest {
         }
         let loss_obj = parse_loss(loss)?;
         let mut inner = BalancingPartitionForest::with_defaults();
-        inner.n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs).map_err(PyValueError::new_err)?;
+        inner.n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs)
+            .map_err(PyValueError::new_err)?;
         inner.n_estimators = n_estimators;
         inner.max_leaves = max_leaves;
         inner.max_x_splits = max_x_splits;
@@ -1933,70 +2117,100 @@ impl PyBalancingPartitionForest {
     pub fn fit(
         &mut self,
         py: Python<'_>,
-        x: PyDataFrame,
-        y: PyDataFrame,
-        sample_weights: Option<PyDataFrame>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        sample_weights: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let weights = optional_sample_weights(sample_weights)?;
-        self.inner = py.allow_threads(|| self.inner.fit(&x.0, &y.0, weights.as_ref()))
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        let weights = native_sample_weights(sample_weights)?;
+        self.inner = py
+            .allow_threads(|| self.inner.fit(&x.inner, &y.inner, weights.as_deref()))
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         Ok(())
     }
 
     #[pyo3(signature = (x, *, over, reference, reference_sample_weights=None))]
     fn predict_marginal(
-        &self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>,
-        reference: &Bound<'_, PyAny>, reference_sample_weights: Option<Vec<f64>>,
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+        reference: &Bound<'_, PyAny>,
+        reference_sample_weights: Option<Vec<f64>>,
     ) -> PyResult<crate::PyConditionalDistributions> {
-        crate::reference_prediction(py, &self.inner, x, over, reference, reference_sample_weights)
+        crate::reference_prediction(
+            py,
+            &self.inner,
+            x,
+            over,
+            reference,
+            reference_sample_weights,
+        )
     }
 
-    pub fn predict(&self, x: PyDataFrame) -> PyResult<PyDataFrame> {
-        let x: PolarsDataFrame = x.into();
-        self.inner
-            .predict(&x)
-            .map(PyDataFrame)
+    pub fn predict(&self, x: &Bound<'_, PyAny>) -> PyResult<frame::PyPTFrame> {
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict(&x.inner))
+            .map(frame::PyPTFrame::from)
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_density(&self, py: Python<'_>, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        py.allow_threads(|| self.inner.predict_density(&x.0, &y.0))
+    pub fn predict_density(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.predict_density(&x.inner, &y.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_distribution(&self, py: Python<'_>, x: PyDataFrame) -> PyResult<PyConditionalDistributions> {
-        py.allow_threads(|| self.inner.predict_distribution(&x.0))
+    pub fn predict_distribution(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<PyConditionalDistributions> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_distribution(&x.inner))
             .map(PyConditionalDistributions::from)
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_density_ratio(&self, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        let x: PolarsDataFrame = x.into();
-        let y: PolarsDataFrame = y.into();
-        self.inner
-            .predict_density_ratio(&x, &y)
+    pub fn predict_density_ratio(
+        &self,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<f64>> {
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.predict_density_ratio(&x.inner, &y.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     pub fn predict_trees_density_ratio(
         &self,
-        x: PyDataFrame,
-        y: PyDataFrame,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<Vec<f64>>> {
-        let x: PolarsDataFrame = x.into();
-        let y: PolarsDataFrame = y.into();
-        self.inner
-            .predict_trees_density_ratio(&x, &y)
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.predict_trees_density_ratio(&x.inner, &y.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     pub fn predict_proba(
         &self,
-        x: PyDataFrame,
+        x: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<PyPiecewiseDensityRatioDistribution>> {
-        let x: PolarsDataFrame = x.into();
-        self.inner
-            .predict_proba(&x)
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_proba(&x.inner))
             .map(|distributions| {
                 distributions
                     .into_iter()
@@ -2008,11 +2222,11 @@ impl PyBalancingPartitionForest {
 
     pub fn predict_trees_proba(
         &self,
-        x: PyDataFrame,
+        x: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<Vec<PyPiecewiseDensityRatioDistribution>>> {
-        let x: PolarsDataFrame = x.into();
-        self.inner
-            .predict_trees_proba(&x)
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_trees_proba(&x.inner))
             .map(|members| {
                 members
                     .into_iter()
@@ -2035,19 +2249,23 @@ impl PyBalancingPartitionForest {
 
     /// Member-major, row-major leaf indices reachable by each row's features
     /// alone, for any target value.
-    pub fn apply_x(&self, x: PyDataFrame) -> PyResult<Vec<Vec<Vec<usize>>>> {
-        let x: PolarsDataFrame = x.into();
-        self.inner
-            .apply_x(&x)
+    pub fn apply_x(&self, x: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<Vec<usize>>>> {
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.apply_x(&x.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     /// Member-major, row-major leaf indices for each row's joint (x, y) position.
-    pub fn apply_xy(&self, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<Vec<Vec<usize>>>> {
-        let x: PolarsDataFrame = x.into();
-        let y: PolarsDataFrame = y.into();
-        self.inner
-            .apply_xy(&x, &y)
+    pub fn apply_xy(
+        &self,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<Vec<Vec<usize>>>> {
+        let py = x.py();
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.apply_xy(&x.inner, &y.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
@@ -2085,6 +2303,7 @@ impl PyBalancingPartitionForest {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum PiecewiseDistributionInner {
     General(PiecewiseConstantDistribution),
     Quantized(QuantizedRunDistribution),
@@ -2549,6 +2768,7 @@ fn pyo3_partition_tree(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add("TARGET_PREFIX", partition_tree::conf::TARGET_PREFIX)?;
     m.add_function(wrap_pyfunction!(conditional::_marginal_reference, m)?)?;
     m.add_class::<Domain>()?;
+    m.add_class::<frame::PyPTFrame>()?;
     m.add_class::<PyPartitionTree>()?;
     m.add_class::<PyPartitionForest>()?;
     m.add_class::<PyBalancingPartitionTree>()?;
@@ -2576,29 +2796,40 @@ pub struct PyFlowPartitionTree {
 impl PyFlowPartitionTree {
     #[pyo3(signature = (profile="production"))]
     pub fn to_bytes<'py>(&self, py: Python<'py>, profile: &str) -> PyResult<Bound<'py, PyBytes>> {
-        let bytes = self.inner.to_bytes(artifact_options(profile)?).map_err(artifact_save_error)?;
+        let bytes = self
+            .inner
+            .to_bytes(artifact_options(profile)?)
+            .map_err(artifact_save_error)?;
         Ok(PyBytes::new(py, &bytes))
     }
 
     #[staticmethod]
     pub fn from_bytes(state: &Bound<'_, PyBytes>) -> PyResult<Self> {
-        let inner = partition_tree::FlowPartitionTree::from_bytes(state.as_bytes(), LoadOptions::default()).map_err(artifact_load_error)?;
+        let inner =
+            partition_tree::FlowPartitionTree::from_bytes(state.as_bytes(), LoadOptions::default())
+                .map_err(artifact_load_error)?;
         Ok(Self { inner })
     }
 
     #[pyo3(signature = (path, profile="production"))]
     pub fn save(&self, path: std::path::PathBuf, profile: &str) -> PyResult<()> {
-        self.inner.save(path, artifact_options(profile)?).map_err(artifact_save_error)
+        self.inner
+            .save(path, artifact_options(profile)?)
+            .map_err(artifact_save_error)
     }
 
     #[staticmethod]
     pub fn load(path: std::path::PathBuf) -> PyResult<Self> {
-        let inner = partition_tree::FlowPartitionTree::load(path, LoadOptions::default()).map_err(artifact_load_error)?;
+        let inner = partition_tree::FlowPartitionTree::load(path, LoadOptions::default())
+            .map_err(artifact_load_error)?;
         Ok(Self { inner })
     }
 
     pub fn artifact_metadata(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let bytes = self.inner.to_bytes(ArtifactOptions::production()).map_err(artifact_save_error)?;
+        let bytes = self
+            .inner
+            .to_bytes(ArtifactOptions::production())
+            .map_err(artifact_save_error)?;
         artifact_metadata_to_object(py, &bytes)
     }
 
@@ -2767,7 +2998,9 @@ impl PyFlowPartitionTree {
             )));
         }
         if validation_fraction.is_some_and(|value| !(0.0..0.5).contains(&value)) {
-            return Err(PyValueError::new_err("validation_fraction must be finite and lie in [0.0, 0.5)"));
+            return Err(PyValueError::new_err(
+                "validation_fraction must be finite and lie in [0.0, 0.5)",
+            ));
         }
         let early_stopping_rounds = early_stopping_rounds
             .map(|rounds| {
@@ -2783,7 +3016,11 @@ impl PyFlowPartitionTree {
                 })
             })
             .transpose()?;
-        for (name, value) in [("row_subsampling_per_tree", row_subsampling_per_tree), ("col_subsample_per_tree", col_subsample_per_tree), ("col_subsample_per_node", col_subsample_per_node)] {
+        for (name, value) in [
+            ("row_subsampling_per_tree", row_subsampling_per_tree),
+            ("col_subsample_per_tree", col_subsample_per_tree),
+            ("col_subsample_per_node", col_subsample_per_node),
+        ] {
             if let Some(value) = value {
                 if !value.is_finite() || value <= 0.0 || value > 1.0 {
                     return Err(pyo3::exceptions::PyValueError::new_err(format!(
@@ -2794,7 +3031,8 @@ impl PyFlowPartitionTree {
         }
         Ok(Self {
             inner: partition_tree::flow::FlowPartitionTree {
-                n_jobs: partition_tree::parallelism::WorkerBudget::new(n_jobs).map_err(PyValueError::new_err)?,
+                n_jobs: partition_tree::parallelism::WorkerBudget::new(n_jobs)
+                    .map_err(PyValueError::new_err)?,
                 n_rounds,
                 n_members,
                 n_exhaustive_members,
@@ -2838,121 +3076,190 @@ impl PyFlowPartitionTree {
     #[pyo3(signature = (x, y, sample_weights=None, *, X_val=None, y_val=None))]
     pub fn fit(
         &mut self,
-        x: PyDataFrame,
-        y: PyDataFrame,
-        sample_weights: Option<PyDataFrame>,
-        X_val: Option<PyDataFrame>,
-        y_val: Option<PyDataFrame>,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        sample_weights: Option<&Bound<'_, PyAny>>,
+        X_val: Option<&Bound<'_, PyAny>>,
+        y_val: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         if sample_weights.is_some() {
             return Err(pyo3::exceptions::PyNotImplementedError::new_err(
-                "FlowPartitionTree does not support sample_weights yet",
+                "FlowPartitionTree does not support sample_weights",
             ));
         }
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
         match (X_val, y_val) {
-            (Some(vx), Some(vy)) => self.inner.fit_with_validation(&x.0, &y.0, &vx.0, &vy.0),
-            (None, None) => self.inner.fit_frames(&x.0, &y.0),
-            _ => return Err(PyValueError::new_err("X_val and y_val must both be provided")),
-        }.map_err(|e| PyValueError::new_err(e.to_string()))
-
+            (Some(vx), Some(vy)) => {
+                let vx = frame::PyPTFrame::from_data(vx)?;
+                let vy = frame::PyPTFrame::from_data(vy)?;
+                py.allow_threads(|| {
+                    self.inner
+                        .fit_with_validation(&x.inner, &y.inner, &vx.inner, &vy.inner)
+                })
+            }
+            (None, None) => py.allow_threads(|| self.inner.fit_frames(&x.inner, &y.inner)),
+            _ => {
+                return Err(PyValueError::new_err(
+                    "X_val and y_val must both be provided",
+                ));
+            }
+        }
+        .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     #[pyo3(signature = (x, *, over, reference, reference_sample_weights=None))]
     fn predict_marginal(
-        &self, py: Python<'_>, x: &Bound<'_, PyAny>, over: Vec<String>,
-        reference: &Bound<'_, PyAny>, reference_sample_weights: Option<Vec<f64>>,
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        over: Vec<String>,
+        reference: &Bound<'_, PyAny>,
+        reference_sample_weights: Option<Vec<f64>>,
     ) -> PyResult<crate::PyConditionalDistributions> {
-        crate::reference_prediction(py, &self.inner, x, over, reference, reference_sample_weights)
+        crate::reference_prediction(
+            py,
+            &self.inner,
+            x,
+            over,
+            reference,
+            reference_sample_weights,
+        )
     }
 
-    pub fn predict(&self, x: PyDataFrame) -> PyResult<PyDataFrame> {
-        let out = self
-            .inner
-            .predict(&x.0)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        Ok(PyDataFrame(out))
+    pub fn predict(&self, py: Python<'_>, x: &Bound<'_, PyAny>) -> PyResult<frame::PyPTFrame> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict(&x.inner))
+            .map(frame::PyPTFrame::from)
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    fn predict_distribution(&self, py: Python<'_>, x: PyDataFrame) -> PyResult<PyConditionalDistributions> {
-        py.allow_threads(|| self.inner.predict_distribution(&x.0)).map(PyConditionalDistributions::from)
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+    fn predict_distribution(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<PyConditionalDistributions> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_distribution(&x.inner))
+            .map(PyConditionalDistributions::from)
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    fn predict_density(&self, py: Python<'_>, x: PyDataFrame, y: PyDataFrame) -> PyResult<Vec<f64>> {
-        py.allow_threads(|| self.inner.predict_density(&x.0, &y.0))
-            .map_err(|e| PyValueError::new_err(e.to_string()))
+    fn predict_density(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        let y = frame::PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.inner.predict_density(&x.inner, &y.inner))
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_proba(&self, x: PyDataFrame) -> PyResult<Vec<PyPiecewiseDistribution>> {
-        let proba = match self.inner.target_kind() {
-            Some(FlowTargetKind::Continuous) => self.inner.predict_density_grid(&x.0).map(|rows| {
-                rows.into_iter()
-                    .map(PyPiecewiseDistribution::from)
-                    .collect()
-            }),
-            Some(FlowTargetKind::QuantizedContinuous { .. }) => {
-                self.inner.predict_quantized_proba(&x.0).map(|rows| {
+    pub fn predict_proba(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<PyPiecewiseDistribution>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        let result = match self.inner.target_kind() {
+            Some(FlowTargetKind::Continuous) => py
+                .allow_threads(|| self.inner.predict_density_grid(&x.inner))
+                .map(|rows| {
                     rows.into_iter()
                         .map(PyPiecewiseDistribution::from)
                         .collect()
-                })
-            }
-            None => {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "Estimator is not fitted yet.",
-                ));
-            }
-        }
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-        Ok(proba)
+                }),
+            Some(FlowTargetKind::QuantizedContinuous { .. }) => py
+                .allow_threads(|| self.inner.predict_quantized_proba(&x.inner))
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(PyPiecewiseDistribution::from)
+                        .collect()
+                }),
+            None => return Err(PyValueError::new_err("Estimator is not fitted yet.")),
+        };
+        result.map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     pub fn predict_quantized_proba_packed(
         &self,
         py: Python<'_>,
-        x: PyDataFrame,
+        x: &Bound<'_, PyAny>,
     ) -> PyResult<PyQuantizedDistributionBatch> {
-        let inner = self
-            .inner
-            .predict_quantized_proba_batch(&x.0)
+        let x = frame::PyPTFrame::from_data(x)?;
+        let inner = py
+            .allow_threads(|| self.inner.predict_quantized_proba_batch(&x.inner))
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         PyQuantizedDistributionBatch::from_inner(py, inner)
     }
 
-    pub fn predict_cdf(&self, x: PyDataFrame, y: Vec<f64>) -> PyResult<Vec<f64>> {
-        self.inner
-            .predict_cdf(&x.0, &y)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn predict_cdf(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: Vec<f64>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_cdf(&x.inner, &y))
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_log_prob(&self, x: PyDataFrame, y: Vec<f64>) -> PyResult<Vec<f64>> {
-        self.inner
-            .predict_log_prob(&x.0, &y)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn predict_log_prob(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: Vec<f64>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_log_prob(&x.inner, &y))
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_pdf(&self, x: PyDataFrame, y: Vec<f64>) -> PyResult<Vec<f64>> {
-        self.inner
-            .predict_pdf(&x.0, &y)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn predict_pdf(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: Vec<f64>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_pdf(&x.inner, &y))
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_pmf(&self, x: PyDataFrame, y: Vec<f64>) -> PyResult<Vec<f64>> {
-        self.inner
-            .predict_pmf(&x.0, &y)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn predict_pmf(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: Vec<f64>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_pmf(&x.inner, &y))
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_quantile_pairs(&self, x: PyDataFrame, alphas: Vec<f64>) -> PyResult<Vec<f64>> {
-        self.inner
-            .predict_quantile_pairs(&x.0, &alphas)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn predict_quantile_pairs(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        alphas: Vec<f64>,
+    ) -> PyResult<Vec<f64>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_quantile_pairs(&x.inner, &alphas))
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
-    pub fn predict_quantiles(&self, x: PyDataFrame, alphas: Vec<f64>) -> PyResult<Vec<Vec<f64>>> {
-        self.inner
-            .predict_quantiles(&x.0, &alphas)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    pub fn predict_quantiles(
+        &self,
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        alphas: Vec<f64>,
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let x = frame::PyPTFrame::from_data(x)?;
+        py.allow_threads(|| self.inner.predict_quantiles(&x.inner, &alphas))
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     #[getter]

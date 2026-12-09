@@ -55,15 +55,17 @@ impl ContinuousTargetCandidateGenerator for PairMidpointCandidates {
 
 #[cfg(test)]
 mod tests {
+    use crate::flow::test_frame::floats;
+    use estimators::PTFrame;
+
     use super::*;
-    use crate::dataset_view::{DatasetView, PolarsDatasetView};
-    use polars::prelude::*;
+    use crate::dataset_view::{DatasetView, NativeDataset};
 
     #[test]
     fn random_pairs_keep_actual_midpoints_and_exact_boundaries() {
         let values: Vec<f64> = (0..16).map(|i| 2_f64.powi(i)).collect();
-        let frame = DataFrame::new(vec![Column::new("target".into(), &values)]).unwrap();
-        let data = PolarsDatasetView::new(&frame);
+        let frame = PTFrame::from_columns([("target", floats(values.iter().copied()))]).unwrap();
+        let data = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let col = data.column("target").unwrap();
         let rows: Vec<u32> = (0..16).collect();
         let generate = |seed, max_pairs| {
@@ -98,8 +100,8 @@ mod tests {
         assert!(generator.generate(&rows, &[], col, Some(0)).is_empty());
         assert!(generator.generate(&[], &[], col, None).is_empty());
         assert!(generator.generate(&rows[..1], &[], col, None).is_empty());
-        let tied_frame = df!["target" => [1.0; 16]].unwrap();
-        let tied_data = PolarsDatasetView::new(&tied_frame);
+        let tied_frame = PTFrame::from_columns([("target", floats([1.0; 16]))]).unwrap();
+        let tied_data = NativeDataset::presorted(&tied_frame, &Default::default()).unwrap();
         assert!(
             generator
                 .generate(&rows, &[], tied_data.column("target").unwrap(), None)

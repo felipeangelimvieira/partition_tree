@@ -6,8 +6,11 @@
 //! actually present, since a silently missing target column would be routed as
 //! a null rather than reported.
 
+use arrow_array::{RecordBatch, RecordBatchOptions};
+use arrow_schema::Schema;
+use estimators::PTFrame;
 use estimators::api::PredictError;
-use polars::prelude::*;
+use std::sync::Arc;
 
 use crate::conf::original_target_name;
 use crate::dataset_view::{DatasetView, LogicalDType};
@@ -21,10 +24,10 @@ use crate::dataset_view::{DatasetView, LogicalDType};
 /// Null *values* inside a target column are legal — they route through the
 /// rules' `accept_none` flag. Only a missing *column* is an error.
 pub(crate) fn join_targets(
-    x: &DataFrame,
-    y: &DataFrame,
+    x: &PTFrame,
+    y: &PTFrame,
     required_targets: &[String],
-) -> Result<DataFrame, PredictError> {
+) -> Result<PTFrame, PredictError> {
     if y.height() != x.height() {
         return Err(PredictError::InvalidInput(format!(
             "apply_xy: y has {} rows but x has {}",
@@ -35,15 +38,28 @@ pub(crate) fn join_targets(
 
     let y = align_target_columns(y, required_targets)?;
 
-    polars::functions::concat_df_horizontal(&[x.clone(), y], true)
-        .map_err(|error| PredictError::InvalidInput(error.to_string()))
+    let fields = [x, &y]
+        .into_iter()
+        .flat_map(|frame| frame.batch().schema_ref().fields().iter().cloned());
+    let columns = [x, &y]
+        .into_iter()
+        .flat_map(|frame| frame.batch().columns().iter().cloned())
+        .collect();
+    let options = RecordBatchOptions::new().with_row_count(Some(x.height()));
+    let batch = RecordBatch::try_new_with_options(
+        Arc::new(Schema::new(fields.collect::<Vec<_>>())),
+        columns,
+        &options,
+    )
+    .map_err(|error| PredictError::InvalidInput(error.to_string()))?;
+    PTFrame::from_batch(batch).map_err(PredictError::InvalidInput)
 }
 
 /// Align one complete fitted or caller target schema without reusing a column.
 pub(crate) fn align_target_columns(
-    y: &DataFrame,
+    y: &PTFrame,
     required_targets: &[String],
-) -> Result<DataFrame, PredictError> {
+) -> Result<PTFrame, PredictError> {
     if y.width() == required_targets.len() {
         for internal in [true, false] {
             let names = required_targets.iter().map(|target| {
@@ -53,17 +69,29 @@ pub(crate) fn align_target_columns(
                     original_target_name(target)
                 }
             });
-            if let Ok(mut aligned) = y.select(names) {
-                aligned
-                    .set_column_names(required_targets.iter().map(String::as_str))
-                    .map_err(|error| PredictError::InvalidInput(error.to_string()))?;
-                return Ok(aligned);
+            if let Ok(aligned) = y.select(&names.collect::<Vec<_>>()) {
+                let batch = aligned.batch();
+                let fields = batch
+                    .schema_ref()
+                    .fields()
+                    .iter()
+                    .zip(required_targets)
+                    .map(|(field, name)| field.as_ref().clone().with_name(name))
+                    .collect::<Vec<_>>();
+                let options = RecordBatchOptions::new().with_row_count(Some(y.height()));
+                let batch = RecordBatch::try_new_with_options(
+                    Arc::new(Schema::new(fields)),
+                    batch.columns().to_vec(),
+                    &options,
+                )
+                .map_err(|error| PredictError::InvalidInput(error.to_string()))?;
+                return PTFrame::from_batch(batch).map_err(PredictError::InvalidInput);
             }
         }
     }
     Err(PredictError::InvalidInput(format!(
         "expected target columns {required_targets:?} or their caller names; got {:?}",
-        y.get_column_names()
+        y.column_names().collect::<Vec<_>>()
     )))
 }
 

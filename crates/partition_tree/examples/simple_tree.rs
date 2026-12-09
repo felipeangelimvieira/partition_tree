@@ -1,22 +1,15 @@
-/// V2 equivalent of simple_tree.rs — categorical target (Enum)
-///
-/// Expected to produce the same split structure as the v1 example:
-///   Split 0: target a (gain ≈ 0.693147)
-///   Split 1: x1       (gain ≈ 0.346574)
-///   Split 2: x1       (gain ≈ 0.346574)
-///   → 7 nodes, 4 leaves
+//! Build a tree with a categorical target and inspect its splits.
 use std::sync::Arc;
 use std::time::Instant;
 
+use arrow_array::{ArrayRef, Float64Array, StringArray};
+use estimators::PTFrame;
 use partition_tree::{
-    ConditionalLogLoss, DTypeRegistry, PolarsDatasetView, SplitRestrictions, Tree, TreeBuilder,
+    ConditionalLogLoss, DTypeRegistry, NativeDataset, SplitRestrictions, Tree, TreeBuilder,
     TreeBuilderConfig,
 };
-use polars::prelude::*;
 
-// ---- Data generation (identical to v1 example) ----
-
-fn generate_sample_dataframe(n_samples: usize, n_features: usize) -> DataFrame {
+fn generate_sample_dataframe(n_samples: usize, n_features: usize) -> PTFrame {
     let mut x1_vals: Vec<Option<f64>> = Vec::with_capacity(n_samples);
     let mut x2_vals: Vec<Option<f64>> = Vec::with_capacity(n_samples);
 
@@ -52,41 +45,38 @@ fn generate_sample_dataframe(n_samples: usize, n_features: usize) -> DataFrame {
         target_strs.push(Some(target));
     }
 
-    let mut cols: Vec<Series> = Vec::new();
-    cols.push(Series::new(PlSmallStr::from_static("x1"), x1_vals));
+    let mut cols = vec![(
+        "x1".to_owned(),
+        Arc::new(Float64Array::from(x1_vals)) as ArrayRef,
+    )];
     if n_features >= 2 {
-        cols.push(Series::new(PlSmallStr::from_static("x2"), x2_vals));
+        cols.push(("x2".to_owned(), Arc::new(Float64Array::from(x2_vals))));
     }
-    for (k, col) in noise_cols.into_iter().enumerate() {
-        let name = format!("noise_{}", k);
-        cols.push(Series::new(PlSmallStr::from_str(&name), col));
+    for (i, values) in noise_cols.into_iter().enumerate() {
+        cols.push((format!("noise_{i}"), Arc::new(Float64Array::from(values))));
     }
-
-    let target_utf8 = Series::new(partition_tree::conf::target_name("a").into(), target_strs);
-    let cats = FrozenCategories::new(["A", "B"]).unwrap();
-    let enum_dt = DataType::from_frozen_categories(cats);
-    let target_enum = target_utf8.cast(&enum_dt).unwrap();
-    cols.push(target_enum);
-
-    let cols_as_columns: Vec<Column> = cols.into_iter().map(|s| s.into()).collect();
-    DataFrame::new(cols_as_columns).unwrap()
+    cols.push((
+        partition_tree::conf::target_name("a"),
+        Arc::new(StringArray::from(target_strs)),
+    ));
+    PTFrame::from_columns(cols).unwrap()
 }
 
 // ---- main ----
 
 fn main() {
-    println!("=== Simple Tree V2 (Polars) ===");
+    println!("=== Partition tree with a categorical target ===");
 
     let n_samples = 200;
     let n_features = 4;
     let df = generate_sample_dataframe(n_samples, n_features);
 
     println!(
-        "DataFrame shape: {{ rows: {}, cols: {} }}",
+        "PTFrame shape: {{ rows: {}, cols: {} }}",
         df.height(),
         df.width()
     );
-    println!("Columns: {:?}", df.get_column_names());
+    println!("Columns: {:?}", df.column_names().collect::<Vec<_>>());
 
     // Map v1 params → v2
     //   v1: max_iter=8, min_samples_split=2, min_samples_leaf_y=0,
@@ -107,7 +97,7 @@ fn main() {
         ..Default::default()
     };
 
-    let dataset = PolarsDatasetView::new(&df);
+    let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
 
     let builder = TreeBuilder::new(
         config,

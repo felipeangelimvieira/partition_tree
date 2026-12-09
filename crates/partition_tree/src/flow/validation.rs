@@ -634,7 +634,6 @@ impl EarlyStoppingMonitor {
 mod tests {
     use super::*;
     use crate::dataset_view::QuantizedContinuousSpec;
-    use crate::flow::base_cdf::BaseCdfKind;
     use crate::validation::crps10_from_quantiles;
 
     fn approx_eq(actual: f64, expected: f64) {

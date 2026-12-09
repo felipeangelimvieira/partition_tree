@@ -1,19 +1,25 @@
+use arrow_array::{ArrayRef, Float64Array};
+use estimators::PTFrame;
 use estimators::api::{Estimator, PredictError};
 use partition_tree::conf::target_name;
 use partition_tree::estimators::PartitionTreePredictor;
 use partition_tree::predict::{CompactRule, IntervalBatch};
 use partition_tree::{PartitionForest, PartitionTree};
-use polars::prelude::*;
+use std::sync::Arc;
 
-fn training_rows() -> (DataFrame, DataFrame) {
+fn training_rows() -> (PTFrame, PTFrame) {
     let g: Vec<_> = (0..200).map(|i| (i % 2) as f64).collect();
     let h: Vec<_> = (0..200).map(|i| if i < 160 { 0. } else { 1. }).collect();
     let y: Vec<_> = (0..200)
         .map(|i| 3. * g[i] + 8. * h[i] + (i % 7) as f64 * 0.1)
         .collect();
     (
-        df!("group" => g, "height" => h).unwrap(),
-        df!("y" => y).unwrap(),
+        PTFrame::from_columns([
+            ("group", Arc::new(Float64Array::from(g)) as ArrayRef),
+            ("height", Arc::new(Float64Array::from(h)) as ArrayRef),
+        ])
+        .unwrap(),
+        PTFrame::from_columns([("y", Arc::new(Float64Array::from(y)) as ArrayRef)]).unwrap(),
     )
 }
 
@@ -48,20 +54,37 @@ fn partial_predictions_use_each_members_reachable_leaf_masses() {
     forest.seed = Some(823);
     let forest = forest.fit(&x, &y, None).unwrap();
 
-    let query = df!("group" => [Some(0.07), None, Some(0.92), Some(0.07)]).unwrap();
+    let query = PTFrame::from_columns([(
+        "group",
+        Arc::new(Float64Array::from(vec![
+            Some(0.07),
+            None,
+            Some(0.92),
+            Some(0.07),
+        ])) as ArrayRef,
+    )])
+    .unwrap();
     let over = ["height".into()];
     let points = [0.23, 8.33, 3.15, 8.12];
-    let target = df!("y" => points).unwrap();
+    let target = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(points.to_vec())) as ArrayRef,
+    )])
+    .unwrap();
     let tree_law = tree.predict_marginal(&query, &over).unwrap();
     let forest_law = forest.predict_marginal(&query, &over).unwrap();
     let tree_nodes = tree.apply_x(&query).unwrap();
     let forest_nodes = forest.apply_x(&query).unwrap();
     let tree_pdf = tree_law.density(&target).unwrap();
     let forest_pdf = forest_law.density(&target).unwrap();
-    let mut complete = query.clone();
-    complete
-        .with_column(Column::new("height".into(), [0.0; 4]))
-        .unwrap();
+    let complete = PTFrame::from_columns([
+        ("group", query.batch().column(0).clone()),
+        (
+            "height",
+            Arc::new(Float64Array::from(vec![0.; 4])) as ArrayRef,
+        ),
+    ])
+    .unwrap();
     assert!(
         tree_nodes
             .iter()
@@ -100,7 +123,7 @@ fn partial_predictions_use_each_members_reachable_leaf_masses() {
         assert!((interval_pdf[row] - expected).abs() < 1e-12);
     }
 
-    let full = x.select(["height", "group"]).unwrap();
+    let full = x.select(&["height", "group"]).unwrap();
     assert_eq!(
         tree.predict_marginal(&full, &[]).unwrap().mean().unwrap(),
         tree.predict_distribution(&x).unwrap().mean().unwrap()
@@ -112,7 +135,7 @@ fn partial_predictions_use_each_members_reachable_leaf_masses() {
 
     let all = ["height".into(), "group".into()];
     for size in [0, 3] {
-        let no_columns = DataFrame::empty_with_height(7).slice(2, size);
+        let no_columns = PTFrame::empty_with_height(7).slice(2, size);
         let tree_means = tree
             .predict_marginal(&no_columns, &all)
             .unwrap()
@@ -134,7 +157,7 @@ fn partial_predictions_use_each_members_reachable_leaf_masses() {
 fn marginal_requires_the_exact_complement_of_observed_columns() {
     let (x, y) = training_rows();
     let fitted = PartitionTree::with_defaults().fit(&x, &y, None).unwrap();
-    let observed = x.select(["group"]).unwrap();
+    let observed = x.select(&["group"]).unwrap();
     for (over, name) in [
         (vec![], "height"),
         (vec!["height".into(), "height".into()], "height"),

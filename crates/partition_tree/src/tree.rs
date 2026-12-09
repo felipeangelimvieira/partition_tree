@@ -27,7 +27,10 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use polars::prelude::*;
+#[cfg(test)]
+use arrow_array::{ArrayRef, Float64Array};
+#[cfg(test)]
+use estimators::PTFrame;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -429,27 +432,6 @@ impl Tree {
         self.leaves_with(dataset, &dataset.columns())
     }
 
-    /// Check if row_idx satisfies all rules of a node's cell.
-    fn evaluate_row_membership(
-        &self,
-        node: &FittedNode,
-        row_idx: usize,
-        columns: &[&dyn ColumnView],
-    ) -> bool {
-        for (col_name, rule) in &node.cell.rules {
-            let col = match columns.iter().find(|c| c.name() == col_name) {
-                Some(c) => c,
-                None => continue,
-            };
-
-            let value = col.get_dyn_value(row_idx);
-            if !rule.contains(value.as_ref()) {
-                return false;
-            }
-        }
-        true
-    }
-
     // -----------------------------------------------------------------------
     // Distribution-based prediction
     // -----------------------------------------------------------------------
@@ -772,7 +754,7 @@ impl Tree {
             .collect()
     }
 
-    /// Predict means as a Polars `DataFrame`.
+    /// Predict means as a native `PTFrame`.
     ///
     /// | Target dtype   | Column type | Conversion                              |
     /// |----------------|-------------|-----------------------------------------|
@@ -781,7 +763,7 @@ impl Tree {
     /// | Categorical    | `Utf8`      | Argmax category name                    |
     ///
     /// The output has `n_rows` rows and one column per target dimension.
-    pub fn predict_mean(&self, dataset: &dyn DatasetView) -> DataFrame {
+    pub fn predict_mean(&self, dataset: &dyn DatasetView) -> estimators::PTFrame {
         let mean_vectors = self.predict_mean_vectors(dataset);
 
         // Discover target columns from root cell
@@ -790,11 +772,12 @@ impl Tree {
         // Sort for deterministic column order
         target_cols.sort_by_key(|(k, _)| (*k).clone());
 
-        let mut columns: Vec<Column> = Vec::with_capacity(target_cols.len());
+        let mut columns: Vec<(&str, arrow_array::ArrayRef)> = Vec::with_capacity(target_cols.len());
 
         for (col_name, rule) in &target_cols {
             // Determine dtype from the root rule
-            if rule.as_any().downcast_ref::<ContinuousInterval>().is_some()
+            if rule.as_any().downcast_ref::<IntegerInterval>().is_some()
+                || rule.as_any().downcast_ref::<ContinuousInterval>().is_some()
                 || rule
                     .as_any()
                     .downcast_ref::<QuantizedContinuousInterval>()
@@ -809,20 +792,10 @@ impl Tree {
                             .unwrap_or(f64::NAN)
                     })
                     .collect();
-                let series = Series::new(PlSmallStr::from_str(col_name), values);
-                columns.push(series.into());
-            } else if rule.as_any().downcast_ref::<IntegerInterval>().is_some() {
-                // Integer target → Float64 column (midpoint as f64)
-                let values: Vec<f64> = mean_vectors
-                    .iter()
-                    .map(|mv| {
-                        mv.get(col_name.as_str())
-                            .and_then(|v| v.first().copied())
-                            .unwrap_or(f64::NAN)
-                    })
-                    .collect();
-                let series = Series::new(PlSmallStr::from_str(col_name), values);
-                columns.push(series.into());
+                columns.push((
+                    col_name.as_str(),
+                    std::sync::Arc::new(arrow_array::Float64Array::from(values)),
+                ));
             } else if let Some(bt) = rule.as_any().downcast_ref::<BelongsTo>() {
                 // Categorical target → Utf8 column (argmax category name)
                 let domain_names = bt.domain_names.as_ref();
@@ -849,16 +822,17 @@ impl Tree {
                         }
                     })
                     .collect();
-                let series = Series::new(PlSmallStr::from_str(col_name), values);
-                columns.push(series.into());
+                columns.push((
+                    col_name.as_str(),
+                    std::sync::Arc::new(arrow_array::StringArray::from(values)),
+                ));
             }
         }
 
         if columns.is_empty() {
-            // No target columns — return empty DataFrame with correct height
-            DataFrame::empty()
+            estimators::PTFrame::empty_with_height(dataset.n_rows())
         } else {
-            DataFrame::new(columns).expect("predict_mean: DataFrame construction failed")
+            estimators::PTFrame::from_columns(columns).expect("aligned target predictions")
         }
     }
 
@@ -996,9 +970,11 @@ mod tests {
     use super::*;
     use crate::cell::Cell;
     use crate::conf::target_name;
-    use crate::dataset_view::PolarsDatasetView;
+    use crate::dataset_view::NativeDataset;
     use crate::rule::{DynRule, DynValue};
     use crate::rules::ContinuousInterval;
+    use arrow_array::cast::AsArray;
+    use std::sync::Arc;
 
     fn make_simple_tree() -> Tree {
         // Root → Left (leaf), Right (leaf)
@@ -1457,12 +1433,12 @@ mod tests {
 
         // x=2.0 routes to the left leaf  → cat_A (code 0) → [1.0, 0.0, 0.0]
         // x=7.0 routes to the right leaf → cat_B (code 1) → [0.0, 1.0, 0.0]
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x"),
-            vec![2.0_f64, 7.0_f64],
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64, 7.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let mean_vecs = tree.predict_mean_vectors(&dataset);
         assert_eq!(mean_vecs.len(), 2, "one vector per row");
@@ -1495,7 +1471,7 @@ mod tests {
         assert!(probs_row1[2] < 1e-10, "cat_C probability must be 0.0");
     }
 
-    /// `predict_mean` should produce a `DataFrame` column whose string values
+    /// `predict_mean` should produce a `PTFrame` column whose string values
     /// are exactly the `domain_names` entries corresponding to argmax of each
     /// row's probability vector—not numeric codes.
     #[test]
@@ -1503,31 +1479,32 @@ mod tests {
         let tree = make_categorical_tree();
 
         // x=2.0 → left leaf → cat_A; x=7.0 → right leaf → cat_B
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x"),
-            vec![2.0_f64, 7.0_f64],
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64, 7.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let df = tree.predict_mean(&dataset);
 
         let col = df
-            .column(target_name("label").as_str())
+            .batch()
+            .column_by_name(target_name("label").as_str())
             .expect("predict_mean must produce a label column");
-        let utf8 = col.str().expect("categorical column must be Utf8/String");
+        let utf8 = col.as_string::<i32>();
 
         assert_eq!(
-            utf8.get(0),
+            utf8.iter().next().flatten(),
             Some("cat_A"),
             "row 0 (x=2): expected 'cat_A', got {:?}",
-            utf8.get(0)
+            utf8.iter().next().flatten()
         );
         assert_eq!(
-            utf8.get(1),
+            utf8.iter().nth(1).flatten(),
             Some("cat_B"),
             "row 1 (x=7): expected 'cat_B', got {:?}",
-            utf8.get(1)
+            utf8.iter().nth(1).flatten()
         );
     }
 
@@ -1592,12 +1569,12 @@ mod tests {
             split_history: vec![],
         };
 
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x"),
-            vec![5.0_f64],
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![5.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let mean_vecs = tree.predict_mean_vectors(&dataset);
         let probs = mean_vecs[0]
@@ -1613,8 +1590,16 @@ mod tests {
 
         // `predict_mean` must resolve the tie to a real domain label.
         let df = tree.predict_mean(&dataset);
-        let col = df.column(target_name("label").as_str()).unwrap();
-        let label = col.str().unwrap().get(0).expect("must produce a label");
+        let col = df
+            .batch()
+            .column_by_name(target_name("label").as_str())
+            .unwrap();
+        let label = col
+            .as_string::<i32>()
+            .iter()
+            .next()
+            .flatten()
+            .expect("must produce a label");
         assert!(
             label == "cat_A" || label == "cat_B",
             "tie should resolve to a valid domain label, got '{label}'"
@@ -1625,12 +1610,12 @@ mod tests {
     fn predict_distributions_matches_all_leaves_given_x() {
         let tree = make_tree_with_target_split_then_feature_split();
 
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x"),
-            vec![Some(2.0_f64), Some(8.0_f64)],
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![Some(2.0_f64), Some(8.0_f64)])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let dists = tree.predict_distributions(&dataset);
         assert_eq!(dists.len(), 2);
@@ -1652,12 +1637,12 @@ mod tests {
     #[test]
     fn continuous_segments_match_generic_distributions() {
         let tree = make_tree_with_target_split_then_feature_split();
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x"),
-            vec![Some(2.0_f64), Some(8.0_f64)],
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![Some(2.0_f64), Some(8.0_f64)])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let direct = tree
             .predict_continuous_segments(&dataset, target_name("y").as_str())
@@ -1727,8 +1712,12 @@ mod tests {
             leaves: vec![1, 2],
             split_history: vec![],
         };
-        let x = df!["x" => [0.0_f64]].unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![0.0_f64])) as ArrayRef,
+        )])
+        .unwrap();
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let smoothed = tree
             .predict_continuous_segments_smoothed(&dataset, target_name("y").as_str(), 2.0)
@@ -1801,8 +1790,12 @@ mod tests {
             leaves: vec![1, 2],
             split_history: vec![],
         };
-        let x = df!["x" => [0.0_f64, 1.0]].unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![0.0_f64, 1.0])) as ArrayRef,
+        )])
+        .unwrap();
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let direct = tree
             .predict_continuous_segments(&dataset, target_name("y").as_str())
@@ -1813,7 +1806,6 @@ mod tests {
             .map(|distribution| distribution.quantized_pdf_segments().unwrap())
             .collect();
         assert_eq!(direct, generic);
-
     }
 
     #[test]
@@ -1822,12 +1814,12 @@ mod tests {
         for &leaf_idx in &tree.leaves {
             tree.nodes[leaf_idx].w_xy = 0.0;
         }
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x"),
-            vec![Some(2.0_f64), Some(8.0_f64)],
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![Some(2.0_f64), Some(8.0_f64)])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let direct = tree
             .predict_continuous_segments(&dataset, target_name("y").as_str())
@@ -1844,8 +1836,12 @@ mod tests {
     #[test]
     fn continuous_segments_reject_missing_or_wrong_target_rule() {
         let tree = make_tree_with_target_split_then_feature_split();
-        let x = df!["x" => [2.0_f64]].unwrap();
-        let dataset = PolarsDatasetView::new(&x);
+        let x = PTFrame::from_columns([(
+            "x".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64])) as ArrayRef,
+        )])
+        .unwrap();
+        let dataset = NativeDataset::presorted(&x, &Default::default()).unwrap();
 
         let err = tree
             .predict_continuous_segments(&dataset, target_name("missing").as_str())
@@ -2025,12 +2021,18 @@ mod tests {
         let tree = make_two_feature_tree();
 
         // x1=2, x2=1 → left on x1 (<5), left on x2 (<3) → leaf0 (index 3)
-        let df = DataFrame::new(vec![
-            Column::new(PlSmallStr::from_static("x1"), vec![2.0_f64]),
-            Column::new(PlSmallStr::from_static("x2"), vec![1.0_f64]),
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![2.0_f64])) as ArrayRef,
+            ),
+            (
+                "x2".to_owned(),
+                Arc::new(Float64Array::from(vec![1.0_f64])) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let cols = dataset.feature_columns();
         let matched = tree.match_leaves_given_features(0, &cols);
         // Target split at node2 is unreachable (x1 < 5 goes left), so 1 leaf.
@@ -2040,12 +2042,18 @@ mod tests {
     #[test]
     fn row_visitor_preserves_reachable_leaf_order_without_a_batch_result() {
         let tree = make_two_feature_tree();
-        let frame = DataFrame::new(vec![
-            Column::new(PlSmallStr::from_static("x1"), vec![2.0_f64, 7.0]),
-            Column::new(PlSmallStr::from_static("x2"), vec![1.0_f64, 5.0]),
+        let frame = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![2.0_f64, 7.0])) as ArrayRef,
+            ),
+            (
+                "x2".to_owned(),
+                Arc::new(Float64Array::from(vec![1.0_f64, 5.0])) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let columns = dataset.feature_columns();
         let expected = tree.predict_leaves_x(&dataset);
         let routes = tree.split_routes(&columns);
@@ -2061,12 +2069,12 @@ mod tests {
     fn predict_leaves_x_call_counter_isolated_per_tree_instance() {
         let first = make_two_feature_tree();
         let second = first.clone();
-        let frame = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            vec![2.0_f64],
+        let frame = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
 
         let recorder = Tree::record_predict_leaves_x_calls(&dataset);
         first.predict_leaves_x(&dataset);
@@ -2079,14 +2087,14 @@ mod tests {
     #[test]
     fn predict_leaves_x_recorder_isolated_between_datasets_and_scopes() {
         let tree = make_two_feature_tree();
-        let frame_a = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            vec![2.0_f64],
+        let frame_a = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64])) as ArrayRef,
         )])
         .unwrap();
         let frame_b = frame_a.clone();
-        let dataset_a = PolarsDatasetView::new(&frame_a);
-        let dataset_b = PolarsDatasetView::new(&frame_b);
+        let dataset_a = NativeDataset::presorted(&frame_a, &Default::default()).unwrap();
+        let dataset_b = NativeDataset::presorted(&frame_b, &Default::default()).unwrap();
 
         let recorder_a = Tree::record_predict_leaves_x_calls(&dataset_a);
         let recorder_b = Tree::record_predict_leaves_x_calls(&dataset_b);
@@ -2103,12 +2111,12 @@ mod tests {
     #[test]
     fn predict_leaves_x_recorder_aggregates_parallel_tree_calls() {
         let trees: Vec<_> = (0..4).map(|_| make_two_feature_tree()).collect();
-        let frame = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            vec![2.0_f64],
+        let frame = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let recorder = Tree::record_predict_leaves_x_calls(&dataset);
 
         trees.par_iter().for_each(|tree| {
@@ -2121,12 +2129,12 @@ mod tests {
     #[test]
     fn duplicate_predict_leaves_x_recorder_preserves_state_and_allows_new_scope() {
         let tree = make_two_feature_tree();
-        let frame = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            vec![2.0_f64],
+        let frame = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let recorder = Tree::record_predict_leaves_x_calls(&dataset);
         tree.predict_leaves_x(&dataset);
 
@@ -2144,12 +2152,12 @@ mod tests {
     #[test]
     fn zero_row_predict_leaves_x_call_is_recorded() {
         let tree = make_two_feature_tree();
-        let frame = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            Vec::<f64>::new(),
+        let frame = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(Vec::<f64>::new())) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let recorder = Tree::record_predict_leaves_x_calls(&dataset);
         assert!(tree.predict_leaves_x(&dataset).is_empty());
         assert_eq!(recorder.count(), 1);
@@ -2158,12 +2166,12 @@ mod tests {
     #[test]
     fn unscoped_predict_leaves_x_does_not_create_recorder_state() {
         let tree = make_two_feature_tree();
-        let frame = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            vec![2.0_f64],
+        let frame = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let key = dataset_key(&dataset);
 
         tree.predict_leaves_x(&dataset);
@@ -2182,12 +2190,18 @@ mod tests {
         let tree = make_two_feature_tree();
 
         // x1=7, x2=5 → right on x1 (≥5), then target split → both leaf2, leaf3
-        let df = DataFrame::new(vec![
-            Column::new(PlSmallStr::from_static("x1"), vec![7.0_f64]),
-            Column::new(PlSmallStr::from_static("x2"), vec![5.0_f64]),
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![7.0_f64])) as ArrayRef,
+            ),
+            (
+                "x2".to_owned(),
+                Arc::new(Float64Array::from(vec![5.0_f64])) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let cols = dataset.feature_columns();
         let mut matched = tree.match_leaves_given_features(0, &cols);
         matched.sort();
@@ -2204,12 +2218,12 @@ mod tests {
 
         // Only x1=2, no x2. x1<5 → go left to node1 (split on x2).
         // x2 absent → both children of node1 explored → leaf0 + leaf1.
-        let df = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            vec![2.0_f64],
+        let df = PTFrame::from_columns([(
+            "x1".to_owned(),
+            Arc::new(Float64Array::from(vec![2.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let cols = dataset.feature_columns();
         let mut matched = tree.match_leaves_given_features(0, &cols);
         matched.sort();
@@ -2234,16 +2248,15 @@ mod tests {
         // Only x2=1 provided, no x1 → root split on x1 absent → both children.
         // node1 split on x2: present, x2=1 < 3 → left → leaf0 (3)
         // node2 split on target y: absent → both → leaf2 (5) + leaf3 (6)
-        let df = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x2"),
-            vec![1.0_f64],
+        let df = PTFrame::from_columns([(
+            "x2".to_owned(),
+            Arc::new(Float64Array::from(vec![1.0_f64])) as ArrayRef,
         )])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&df);
+        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let cols = dataset.feature_columns();
         let mut matched = tree.match_leaves_given_features(0, &cols);
         matched.sort();
         assert_eq!(matched, vec![3, 5, 6]);
     }
-
 }

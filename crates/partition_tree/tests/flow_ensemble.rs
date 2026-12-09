@@ -1,3 +1,8 @@
+#[path = "support/flow_frame.rs"]
+mod flow_frame;
+use arrow_array::cast::AsArray;
+use estimators::PTFrame;
+use flow_frame::floats;
 use partition_tree::conf::target_name;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -7,10 +12,10 @@ use partition_tree::flow::{BaseCdfKind, FlowLayer, FlowPartitionTree, Validation
 use partition_tree::rules::ContinuousInterval;
 use partition_tree::split_result::SplitKind;
 use partition_tree::{FittedNode, Tree};
-use polars::prelude::*;
+
 use serde::Serialize;
 
-fn nonlinear_flow_data(n: usize, seed: u64) -> (DataFrame, DataFrame) {
+fn nonlinear_flow_data(n: usize, seed: u64) -> (PTFrame, PTFrame) {
     let mut state = seed
         .wrapping_mul(2862933555777941757)
         .wrapping_add(3037000493);
@@ -32,15 +37,15 @@ fn nonlinear_flow_data(n: usize, seed: u64) -> (DataFrame, DataFrame) {
         outcomes.push(1.5 * a + 0.9 * b * b + 0.4 * (3.0 * a).sin() + noise);
     }
     (
-        df!["x0" => x0, "x1" => x1].unwrap(),
-        df!["y" => outcomes].unwrap(),
+        PTFrame::from_columns([("x0", floats(x0)), ("x1", floats(x1))]).unwrap(),
+        PTFrame::from_columns([("y", floats(outcomes))]).unwrap(),
     )
 }
 
 #[test]
 fn conditional_affine_queries_use_the_original_outcome_scale() {
-    let x = df!["x" => [0.0, 1.0]].unwrap();
-    let y = df!["y" => [-2.0, 2.0]].unwrap();
+    let x = PTFrame::from_columns([("x", floats([0.0, 1.0]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats([-2.0, 2.0]))]).unwrap();
     let mut model = FlowPartitionTree {
         n_rounds: 1,
         n_members: 1,
@@ -53,27 +58,25 @@ fn conditional_affine_queries_use_the_original_outcome_scale() {
     };
     model.fit_frames(&x, &y).unwrap();
     let law = model.predict_distribution(&x).unwrap();
-    let probes = df!["y" => [-9.0, 0.0]].unwrap();
+    let probes = PTFrame::from_columns([("y", floats([-9.0, 0.0]))]).unwrap();
     let cdf = law.cdf(&probes).unwrap();
     assert_eq!(cdf[0], 0.0);
     assert!((cdf[1] - 0.5).abs() < f64::EPSILON);
     let density = model.predict_density(&x, &probes).unwrap();
     assert_eq!(law.density(&probes).unwrap(), density);
     assert_eq!(density, [0.0, 0.25]);
-    assert_eq!(law.quantile(&[0.0, 1.0]).unwrap(), y);
+    assert_eq!(law.quantile(&[0.0, 1.0]).unwrap().batch(), y.batch());
 }
 
-fn categorical_flow_data(n: usize) -> (DataFrame, DataFrame) {
+fn categorical_flow_data(n: usize) -> (PTFrame, PTFrame) {
     let labels = [
         "amber", "blue", "coral", "denim", "ecru", "fawn", "green", "hazel",
     ];
-    let categories = FrozenCategories::new(labels).unwrap();
     let category_values = (0..n)
         .map(|row| labels[(row * 5 + row / labels.len()) % labels.len()])
         .collect::<Vec<_>>();
-    let category = Series::new("category".into(), category_values)
-        .cast(&DataType::from_frozen_categories(categories))
-        .unwrap();
+    let category = std::sync::Arc::new(arrow_array::StringArray::from(category_values))
+        as arrow_array::ArrayRef;
     let outcomes = (0..n)
         .map(|row| {
             let category = (row * 5 + row / labels.len()) % labels.len();
@@ -81,8 +84,8 @@ fn categorical_flow_data(n: usize) -> (DataFrame, DataFrame) {
         })
         .collect::<Vec<_>>();
     (
-        DataFrame::new(vec![category.into()]).unwrap(),
-        df!["y" => outcomes].unwrap(),
+        PTFrame::from_columns([("category", category)]).unwrap(),
+        PTFrame::from_columns([("y", floats(outcomes))]).unwrap(),
     )
 }
 
@@ -121,15 +124,16 @@ fn one_member(estimator: &FlowPartitionTree, member: usize) -> FlowPartitionTree
     singleton
 }
 
-fn predicted_means(estimator: &FlowPartitionTree, query: &DataFrame) -> Vec<f64> {
+fn predicted_means(estimator: &FlowPartitionTree, query: &PTFrame) -> Vec<f64> {
     estimator
         .predict(query)
         .unwrap()
-        .column("y")
+        .batch()
+        .column_by_name("y")
         .unwrap()
-        .f64()
-        .unwrap()
-        .into_no_null_iter()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .iter()
+        .map(Option::unwrap)
         .collect()
 }
 
@@ -149,18 +153,18 @@ fn fitted_ensemble_predictions_form_one_coherent_mixture_law() {
         ..Default::default()
     };
     estimator.fit_frames(&x, &y).unwrap();
-    let query = df![
-        "x0" => [-0.8, 0.0, 0.8],
-        "x1" => [0.2, -0.2, 0.6],
-    ]
+    let query = PTFrame::from_columns([
+        ("x0", floats([-0.8, 0.0, 0.8])),
+        ("x1", floats([0.2, -0.2, 0.6])),
+    ])
     .unwrap();
 
     for (&x0, &x1) in [-0.8, 0.0, 0.8].iter().zip([0.2, -0.2, 0.6].iter()) {
         let outcomes = [-6.0, -3.0, -1.0, 0.0, 1.0, 3.0, 6.0];
-        let repeated_query = df![
-            "x0" => vec![x0; outcomes.len()],
-            "x1" => vec![x1; outcomes.len()],
-        ]
+        let repeated_query = PTFrame::from_columns([
+            ("x0", floats(vec![x0; outcomes.len()])),
+            ("x1", floats(vec![x1; outcomes.len()])),
+        ])
         .unwrap();
         let cdf = estimator.predict_cdf(&repeated_query, &outcomes).unwrap();
         assert!(
@@ -317,7 +321,11 @@ fn fitted_random_pair_ensemble_bincode_round_trip_preserves_diagnostics_and_cdf(
         ..Default::default()
     };
     estimator.fit_frames(&x, &y).unwrap();
-    let query = df!["x0" => [-0.75, 0.0, 0.75], "x1" => [0.5, -0.25, 0.25]].unwrap();
+    let query = PTFrame::from_columns([
+        ("x0", floats([-0.75, 0.0, 0.75])),
+        ("x1", floats([0.5, -0.25, 0.25])),
+    ])
+    .unwrap();
     let ys = [-2.0, 0.0, 2.0];
 
     let bytes = bincode::serialize(&estimator).unwrap();
@@ -335,7 +343,11 @@ fn fitted_random_pair_ensemble_bincode_round_trip_preserves_diagnostics_and_cdf(
 
 #[test]
 fn nonfinite_training_outcomes_return_typed_errors_for_every_base_without_panicking() {
-    let x = df!["x0" => (0..32).map(|row| row as f64).collect::<Vec<_>>()].unwrap();
+    let x = PTFrame::from_columns([(
+        "x0",
+        floats((0..32).map(|row| row as f64).collect::<Vec<_>>()),
+    )])
+    .unwrap();
 
     for base_cdf_kind in [
         BaseCdfKind::Marginal,
@@ -345,7 +357,7 @@ fn nonfinite_training_outcomes_return_typed_errors_for_every_base_without_panick
         for bad_outcome in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut outcomes = (0..32).map(|row| row as f64).collect::<Vec<_>>();
             outcomes[7] = bad_outcome;
-            let y = df!["y" => outcomes].unwrap();
+            let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
             let mut estimator = FlowPartitionTree {
                 n_rounds: 1,
                 max_depth: 0,
@@ -369,7 +381,7 @@ fn nonfinite_training_outcomes_return_typed_errors_for_every_base_without_panick
 #[test]
 fn nonfinite_prediction_inputs_return_typed_errors_for_every_base_without_panicking() {
     let (x, y) = nonlinear_flow_data(64, 151);
-    let query = df!["x0" => [0.0], "x1" => [0.0]].unwrap();
+    let query = PTFrame::from_columns([("x0", floats([0.0])), ("x1", floats([0.0]))]).unwrap();
 
     for base_cdf_kind in [
         BaseCdfKind::Marginal,
@@ -417,7 +429,7 @@ fn malformed_fitted_member_map_returns_numerical_instead_of_panicking() {
     };
     estimator.fit_frames(&x, &y).unwrap();
     estimator.members[0].layers[0].eta = f64::NAN;
-    let query = df!["x0" => [0.0], "x1" => [0.0]].unwrap();
+    let query = PTFrame::from_columns([("x0", floats([0.0])), ("x1", floats([0.0]))]).unwrap();
 
     let outcome = catch_unwind(AssertUnwindSafe(|| estimator.predict_cdf(&query, &[0.0])));
 
@@ -434,7 +446,7 @@ fn fitted_member_without_retained_layers_is_rejected_as_malformed_state() {
     };
     estimator.fit_frames(&x, &y).unwrap();
     estimator.members[0].layers.clear();
-    let query = df!["x0" => [0.0], "x1" => [0.0]].unwrap();
+    let query = PTFrame::from_columns([("x0", floats([0.0])), ("x1", floats([0.0]))]).unwrap();
 
     let outcome = catch_unwind(AssertUnwindSafe(|| estimator.predict_cdf(&query, &[0.0])));
 
@@ -454,7 +466,7 @@ fn malformed_fitted_tree_returns_numerical_instead_of_panicking() {
     };
     estimator.fit_frames(&x, &y).unwrap();
     estimator.members[0].layers[0].tree.leaves = vec![usize::MAX];
-    let query = df!["x0" => [0.0], "x1" => [0.0]].unwrap();
+    let query = PTFrame::from_columns([("x0", floats([0.0])), ("x1", floats([0.0]))]).unwrap();
 
     let outcome = catch_unwind(AssertUnwindSafe(|| estimator.predict_cdf(&query, &[0.0])));
 
@@ -560,7 +572,7 @@ fn later_malformed_layer_is_caught_after_earlier_layer_map_construction() {
     estimator.fit_frames(&x, &y).unwrap();
     estimator.members[0].layers[0] = three_slice_layer(0.25, 0.75, [1.0, 1.0, 1.0]);
     estimator.members[0].layers[1].tree.leaves = vec![usize::MAX];
-    let query = df!["x0" => [0.0], "x1" => [0.0]].unwrap();
+    let query = PTFrame::from_columns([("x0", floats([0.0])), ("x1", floats([0.0]))]).unwrap();
 
     let outcome = catch_unwind(AssertUnwindSafe(|| estimator.predict_cdf(&query, &[0.0])));
 
@@ -583,8 +595,8 @@ fn random_pair_members_follow_independent_multilayer_trajectories() {
     for row in 0..n_per_mode {
         outcomes.push(0.9 + 0.1 * row as f64 / (n_per_mode - 1) as f64);
     }
-    let x = df!["x0" => vec![0.0; outcomes.len()]].unwrap();
-    let y = df!["y" => outcomes].unwrap();
+    let x = PTFrame::from_columns([("x0", floats(vec![0.0; outcomes.len()]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
     let mut estimator = FlowPartitionTree {
         n_rounds: 2,
         n_members: 3,
@@ -637,7 +649,11 @@ fn seeded_parallel_mixed_fits_serialize_to_identical_ordered_members() {
         bincode::serialize(&second.members).unwrap()
     );
 
-    let query = df!["x0" => [-0.75, 0.0, 0.75], "x1" => [0.5, -0.25, 0.25]].unwrap();
+    let query = PTFrame::from_columns([
+        ("x0", floats([-0.75, 0.0, 0.75])),
+        ("x1", floats([0.5, -0.25, 0.25])),
+    ])
+    .unwrap();
     let outcomes = [-2.0, 0.0, 2.0];
     let probabilities = [0.1, 0.5, 0.9];
     let bytes = bincode::serialize(&first).unwrap();
@@ -754,7 +770,11 @@ fn quantile_stopping_is_member_local_seed_deterministic_and_serialized() {
         estimator
     };
 
-    let query = df!["x0" => [-0.75, 0.0, 0.75], "x1" => [0.5, -0.25, 0.25]].unwrap();
+    let query = PTFrame::from_columns([
+        ("x0", floats([-0.75, 0.0, 0.75])),
+        ("x1", floats([0.5, -0.25, 0.25])),
+    ])
+    .unwrap();
     let outcomes = [-2.0, 0.0, 2.0];
     for criterion in [ValidationCriterion::Mae, ValidationCriterion::Crps] {
         let first = fit(criterion);
@@ -819,7 +839,11 @@ fn validation_disabled_makes_quantile_criterion_fits_identical() {
     };
     let nll = fit(ValidationCriterion::Nll);
     assert!(nll.validation_losses().iter().all(Vec::is_empty));
-    let query = df!["x0" => [-0.5, 0.0, 0.5], "x1" => [0.25, -0.25, 0.75]].unwrap();
+    let query = PTFrame::from_columns([
+        ("x0", floats([-0.5, 0.0, 0.5])),
+        ("x1", floats([0.25, -0.25, 0.75])),
+    ])
+    .unwrap();
     let outcomes = [-1.0, 0.0, 1.0];
     for criterion in [ValidationCriterion::Mae, ValidationCriterion::Crps] {
         let quantile = fit(criterion);
@@ -895,7 +919,7 @@ fn multi_member_prediction_is_independent_of_rayon_thread_count() {
         ..Default::default()
     };
     estimator.fit_frames(&x, &y).unwrap();
-    let query = x.head(Some(32));
+    let query = x.slice(0, 32);
     let outcomes = vec![0.25; query.height()];
     let alphas = [0.1, 0.5, 0.9];
 
@@ -937,10 +961,21 @@ fn exact_map_predictions_are_independent_of_query_batch_size() {
     estimator.fit_frames(&x, &y).unwrap();
     assert_eq!(estimator.member_layer_counts(), vec![7; 9]);
 
-    let x0 = x.column("x0").unwrap().f64().unwrap().get(0).unwrap();
-    let x1 = x.column("x1").unwrap().f64().unwrap().get(0).unwrap();
-    let one = df!["x0" => [x0], "x1" => [x1]].unwrap();
-    let many = df!["x0" => vec![x0; 10], "x1" => vec![x1; 10]].unwrap();
+    let x0 = x
+        .batch()
+        .column_by_name("x0")
+        .unwrap()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .value(0);
+    let x1 = x
+        .batch()
+        .column_by_name("x1")
+        .unwrap()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .value(0);
+    let one = PTFrame::from_columns([("x0", floats([x0])), ("x1", floats([x1]))]).unwrap();
+    let many = PTFrame::from_columns([("x0", floats(vec![x0; 10])), ("x1", floats(vec![x1; 10]))])
+        .unwrap();
     let alphas = [0.1, 0.5, 0.9];
 
     let one_density = estimator.predict_density_grid(&one).unwrap()[0].pdf_segments();
@@ -954,8 +989,8 @@ fn exact_map_predictions_are_independent_of_query_batch_size() {
 
 #[test]
 fn flow_feature_subsampling_accepts_target_only_data() {
-    let y = df!["y" => [0., 1., 2., 0., 1., 3.]].unwrap();
-    let x = DataFrame::empty_with_height(y.height());
+    let y = PTFrame::from_columns([("y", floats([0., 1., 2., 0., 1., 3.]))]).unwrap();
+    let x = y.select(&[]).unwrap();
     for quantized in [false, true] {
         let mut model = FlowPartitionTree {
             n_rounds: 2,

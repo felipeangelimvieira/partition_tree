@@ -21,6 +21,9 @@ mod quantized_predict;
 mod split_gain;
 #[cfg(feature = "flow-fit-telemetry")]
 mod telemetry;
+#[cfg(test)]
+#[path = "../../tests/support/flow_frame.rs"]
+mod test_frame;
 mod validation;
 
 #[path = "../artifact/flow.rs"]

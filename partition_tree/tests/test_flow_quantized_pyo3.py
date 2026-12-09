@@ -6,6 +6,7 @@ import pytest
 
 from pyo3_partition_tree import (
     Domain,
+    PTFrame,
     PyFlowPartitionTree,
     PyQuantizedDistributionBatch,
 )
@@ -333,3 +334,17 @@ def test_pyo3_quantized_fits_random_pair_members_and_pickles():
             for lo, hi, mass in distribution.quantized_mass_segments()
         )
         assert total == pytest.approx(1.0, abs=1e-12)
+
+
+def test_quantized_target_frame_can_query_its_fitted_law():
+    x = PTFrame.from_data({"x": np.arange(12.0)})
+    values = np.resize([-0.5, 0.0, 0.5], 12)
+    y = PTFrame.from_data({"y": values}).with_field(
+        "y", logical_dtype="quantized_continuous", resolution=0.5
+    )
+    model = PyFlowPartitionTree(n_rounds=1, n_members=1, seed=13)
+    model.fit(x, y)
+    laws = model.predict_distribution(x)
+    np.testing.assert_allclose(laws.cdf(y), model.predict_cdf(x, values.tolist()))
+    np.testing.assert_allclose(laws.density(y), model.predict_density(x, y))
+    np.testing.assert_allclose(laws.probability_mass(y), np.asarray(laws.density(y)) * 0.5)

@@ -1,9 +1,6 @@
-use std::collections::HashMap;
-
 use estimators::api::FitError;
-use polars::prelude::*;
 
-use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, PolarsDatasetView};
+use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, NativeDataset};
 
 use super::flow_target_name;
 
@@ -41,83 +38,19 @@ impl ColumnView for FlowTargetColumn {
     }
 }
 
-pub(super) struct FlowFeatureView {
-    dataset: PolarsDatasetView,
-    target_position: usize,
-}
-
-impl FlowFeatureView {
-    pub(super) fn new(
-        x: &DataFrame,
-        dtype_overrides: &HashMap<String, LogicalDType>,
-    ) -> Result<Self, FitError> {
-        Self::with_category_labels(x, &HashMap::new(), dtype_overrides)
-    }
-
-    pub(super) fn with_category_labels(
-        x: &DataFrame,
-        category_labels: &HashMap<String, Vec<String>>,
-        dtype_overrides: &HashMap<String, LogicalDType>,
-    ) -> Result<Self, FitError> {
-        let target_position = x
-            .get_column_names()
-            .iter()
-            .position(|name| name.as_str() == flow_target_name())
-            .unwrap_or(x.width());
-        let feature_frame = if target_position < x.width() {
-            x.drop(flow_target_name())
-                .map_err(|error| FitError::InvalidInput(error.to_string()))?
-        } else {
-            x.clone()
-        };
-        let dataset = match (category_labels.is_empty(), dtype_overrides.is_empty()) {
-            (true, true) => PolarsDatasetView::new(&feature_frame),
-            (true, false) => {
-                PolarsDatasetView::try_with_dtype_overrides(&feature_frame, dtype_overrides)
-                    .map_err(FitError::InvalidInput)?
-            }
-            (false, true) => {
-                PolarsDatasetView::with_category_labels(&feature_frame, category_labels)
-            }
-            (false, false) => PolarsDatasetView::try_with_category_labels_and_dtype_overrides(
-                &feature_frame,
-                category_labels,
-                dtype_overrides,
-            )
-            .map_err(FitError::InvalidInput)?,
-        };
-        Ok(Self {
-            dataset,
-            target_position,
-        })
-    }
-
-    pub(super) fn dataset(&self) -> &PolarsDatasetView {
-        &self.dataset
-    }
-
-    pub(super) fn into_dataset(self) -> PolarsDatasetView {
-        self.dataset
-    }
-
-    pub(super) fn target_position(&self) -> usize {
-        self.target_position
-    }
-}
-
 pub(super) struct FlowDatasetView<'a> {
-    features: &'a FlowFeatureView,
+    features: &'a NativeDataset,
     target: FlowTargetColumn,
     target_order: Vec<u32>,
 }
 
 impl<'a> FlowDatasetView<'a> {
-    pub(super) fn new(features: &'a FlowFeatureView, u: &[f64]) -> Result<Self, FitError> {
-        if features.dataset.n_rows() != u.len() {
+    pub(super) fn new(features: &'a NativeDataset, u: &[f64]) -> Result<Self, FitError> {
+        if features.n_rows() != u.len() {
             return Err(FitError::InvalidInput(format!(
                 "flow target length {} does not match feature row count {}",
                 u.len(),
-                features.dataset.n_rows()
+                features.n_rows()
             )));
         }
         let mut view = Self {
@@ -130,11 +63,11 @@ impl<'a> FlowDatasetView<'a> {
     }
 
     pub(super) fn set_target(&mut self, u: &[f64]) -> Result<(), FitError> {
-        if self.features.dataset.n_rows() != u.len() {
+        if self.features.n_rows() != u.len() {
             return Err(FitError::InvalidInput(format!(
                 "flow target length {} does not match feature row count {}",
                 u.len(),
-                self.features.dataset.n_rows()
+                self.features.n_rows()
             )));
         }
         self.target.values.clear();
@@ -152,40 +85,40 @@ impl<'a> FlowDatasetView<'a> {
 
 impl DatasetView for FlowDatasetView<'_> {
     fn n_rows(&self) -> usize {
-        self.features.dataset.n_rows()
+        self.features.n_rows()
     }
 
     fn n_columns(&self) -> usize {
-        self.features.dataset.n_columns() + 1
+        self.features.n_columns() + 1
     }
 
     fn column(&self, name: &str) -> Option<&dyn ColumnView> {
         if name == flow_target_name() {
             Some(&self.target)
         } else {
-            self.features.dataset.column(name)
+            self.features.column(name)
         }
     }
 
     fn columns(&self) -> Vec<&dyn ColumnView> {
-        let mut columns = self.features.dataset.columns();
-        columns.insert(self.features.target_position, &self.target);
+        let mut columns = self.features.columns();
+        columns.push(&self.target);
         columns
     }
 
     fn feature_columns(&self) -> Vec<&dyn ColumnView> {
-        self.features.dataset.feature_columns()
+        self.features.feature_columns()
     }
 
     fn target_columns(&self) -> Vec<&dyn ColumnView> {
-        let mut columns = self.features.dataset.target_columns();
+        let mut columns = self.features.target_columns();
         columns.push(&self.target);
         columns
     }
 
     fn column_names(&self) -> Vec<&str> {
-        let mut names = self.features.dataset.column_names();
-        names.insert(self.features.target_position, flow_target_name());
+        let mut names = self.features.column_names();
+        names.push(flow_target_name());
         names
     }
 
@@ -193,25 +126,28 @@ impl DatasetView for FlowDatasetView<'_> {
         if name == flow_target_name() {
             &self.target_order
         } else {
-            self.features.dataset.sorted_indices(name)
+            self.features.sorted_indices(name)
         }
     }
 
     fn weights_xy(&self) -> &[f64] {
-        self.features.dataset.weights_xy()
+        self.features.weights_xy()
     }
 
     fn weights_x(&self) -> &[f64] {
-        self.features.dataset.weights_x()
+        self.features.weights_x()
     }
 
     fn weights_y(&self) -> &[f64] {
-        self.features.dataset.weights_y()
+        self.features.weights_y()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::flow::test_frame::floats;
+    use estimators::PTFrame;
+
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -221,18 +157,23 @@ mod tests {
     use crate::tree::Tree;
     use crate::tree_builder::{TreeBuilder, TreeBuilderConfig};
 
-    fn mixed_features_and_target() -> (DataFrame, Vec<f64>) {
-        let categories = FrozenCategories::new(["a", "b", "c"]).unwrap();
-        let categorical = Series::new("x2".into(), ["b", "a", "b", "c", "a"])
-            .cast(&DataType::from_frozen_categories(categories))
-            .unwrap();
-        let x = DataFrame::new(vec![
-            Column::new(
-                "x0".into(),
-                [Some(2.0), None, Some(1.0), Some(1.0), Some(3.0)],
+    fn mixed_features_and_target() -> (PTFrame, Vec<f64>) {
+        let x = PTFrame::from_columns([
+            (
+                "x0",
+                floats([Some(2.0), None, Some(1.0), Some(1.0), Some(3.0)]),
             ),
-            Column::new("x1".into(), [3_i64, 1, 2, 2, 4]),
-            categorical.into(),
+            (
+                "x1",
+                Arc::new(arrow_array::Int64Array::from(vec![3, 1, 2, 2, 4]))
+                    as arrow_array::ArrayRef,
+            ),
+            (
+                "x2",
+                Arc::new(arrow_array::StringArray::from(vec![
+                    "b", "a", "b", "c", "a",
+                ])),
+            ),
         ])
         .unwrap();
         (x, vec![0.4, 0.9, 0.1, 0.4, 0.8])
@@ -240,28 +181,26 @@ mod tests {
 
     #[test]
     fn feature_view_materializes_explicit_quantized_feature() {
-        let x = df!["x" => [0.02, 0.24, 0.51]].unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.02, 0.24, 0.51]))]).unwrap();
         let overrides = HashMap::from([(
             "x".to_string(),
             LogicalDType::quantized_continuous(0.5).unwrap(),
         )]);
-        let features = FlowFeatureView::new(&x, &overrides).unwrap();
+        let features = NativeDataset::presorted(&x, &overrides).unwrap();
         assert!(matches!(
-            features.dataset().column("x").unwrap().logical_dtype(),
+            features.column("x").unwrap().logical_dtype(),
             LogicalDType::QuantizedContinuous(_)
         ));
     }
 
     #[test]
     fn feature_view_reuses_category_labels_with_quantized_feature_override() {
-        let validation_category = Series::new("category".into(), ["b", "a"])
-            .cast(&DataType::from_frozen_categories(
-                FrozenCategories::new(["b", "a"]).unwrap(),
-            ))
-            .unwrap();
-        let x = DataFrame::new(vec![
-            validation_category.into(),
-            Column::new("x".into(), [0.02, 0.51]),
+        let x = PTFrame::from_columns([
+            (
+                "category",
+                Arc::new(arrow_array::StringArray::from(vec!["b", "a"])) as arrow_array::ArrayRef,
+            ),
+            ("x", floats([0.02, 0.51])),
         ])
         .unwrap();
         let labels = HashMap::from([(
@@ -273,117 +212,28 @@ mod tests {
             LogicalDType::quantized_continuous(0.5).unwrap(),
         )]);
 
-        let features = FlowFeatureView::with_category_labels(&x, &labels, &overrides).unwrap();
+        let features = NativeDataset::prediction(&x, &labels, &overrides).unwrap();
 
-        assert_eq!(
-            features.dataset().column("category").unwrap().get_cat(0),
-            Some(1)
-        );
-        assert_eq!(
-            features.dataset().column("category").unwrap().get_cat(1),
-            Some(0)
-        );
+        assert_eq!(features.column("category").unwrap().get_cat(0), Some(1));
+        assert_eq!(features.column("category").unwrap().get_cat(1), Some(0));
         assert!(matches!(
-            features.dataset().column("x").unwrap().logical_dtype(),
+            features.column("x").unwrap().logical_dtype(),
             LogicalDType::QuantizedContinuous(_)
         ));
     }
 
-    fn unit_frame(x: &DataFrame, u: &[f64]) -> DataFrame {
-        let mut frame = x.clone();
-        frame
-            .with_column(Series::new(flow_target_name().into(), u.to_vec()))
-            .unwrap();
-        frame
-    }
-
-    fn assert_reusable_matches_fresh(x: &DataFrame, u: &[f64]) {
-        let features = FlowFeatureView::new(x, &HashMap::new()).unwrap();
-        let reusable = FlowDatasetView::new(&features, u).unwrap();
-        let fresh_frame = unit_frame(x, u);
-        let fresh = PolarsDatasetView::new(&fresh_frame);
-
-        assert_eq!(reusable.n_rows(), fresh.n_rows());
-        assert_eq!(reusable.n_columns(), fresh.n_columns());
-        assert_eq!(reusable.column_names(), fresh.column_names());
-        assert_eq!(
-            reusable
-                .columns()
-                .iter()
-                .map(|column| column.name())
-                .collect::<Vec<_>>(),
-            fresh
-                .columns()
-                .iter()
-                .map(|column| column.name())
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            reusable
-                .feature_columns()
-                .iter()
-                .map(|column| column.name())
-                .collect::<Vec<_>>(),
-            fresh
-                .feature_columns()
-                .iter()
-                .map(|column| column.name())
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            reusable
-                .target_columns()
-                .iter()
-                .map(|column| column.name())
-                .collect::<Vec<_>>(),
-            fresh
-                .target_columns()
-                .iter()
-                .map(|column| column.name())
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            reusable
-                .column_names()
-                .iter()
-                .filter(|&&name| name == flow_target_name())
-                .count(),
-            1
-        );
-        assert_eq!(reusable.columns().len(), fresh.columns().len());
-        assert_eq!(
-            reusable.feature_columns().len(),
-            fresh.feature_columns().len()
-        );
-        assert_eq!(reusable.target_columns().len(), 1);
-        assert_eq!(
-            reusable.target_columns().len(),
-            fresh.target_columns().len()
-        );
-        for name in reusable.column_names() {
-            assert_eq!(reusable.sorted_indices(name), fresh.sorted_indices(name));
-            let left = reusable.column(name).unwrap();
-            let right = fresh.column(name).unwrap();
-            assert_eq!(left.logical_dtype(), right.logical_dtype());
-            for row in 0..u.len() {
-                assert_eq!(
-                    format!("{:?}", left.get_dyn_value(row)),
-                    format!("{:?}", right.get_dyn_value(row))
-                );
-            }
-        }
-        assert_eq!(reusable.weights_xy(), fresh.weights_xy());
-        assert_eq!(reusable.weights_x(), fresh.weights_x());
-        assert_eq!(reusable.weights_y(), fresh.weights_y());
+    fn prepared(x: &PTFrame, u: &[f64]) -> NativeDataset {
+        let target =
+            PTFrame::from_columns([(flow_target_name(), floats(u.iter().copied()))]).unwrap();
+        NativeDataset::training(x, &target, None, &HashMap::new()).unwrap()
     }
 
     #[test]
-    fn reusable_view_matches_fresh_polars_view() {
+    fn reusable_view_preserves_column_values_weights_and_order() {
         let (x, u) = mixed_features_and_target();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let reusable = FlowDatasetView::new(&features, &u).unwrap();
-        let fresh_frame = unit_frame(&x, &u);
-        let fresh = PolarsDatasetView::new(&fresh_frame);
+        let fresh = prepared(&x, &u);
 
         assert_eq!(reusable.n_rows(), fresh.n_rows());
         assert_eq!(reusable.column_names(), fresh.column_names());
@@ -412,7 +262,7 @@ mod tests {
     #[test]
     fn member_views_share_features_but_keep_targets_local() {
         let (x, first_u) = mixed_features_and_target();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let second_u = [0.8, 0.1, 0.4, 0.4, 0.9];
 
         let first = FlowDatasetView::new(&features, &first_u).unwrap();
@@ -427,34 +277,11 @@ mod tests {
     }
 
     #[test]
-    fn reusable_view_replaces_existing_flow_target_in_place() {
-        let (x, u) = mixed_features_and_target();
-
-        for (case, target_position) in [("front", 0), ("middle", 1), ("end", x.width())] {
-            let mut columns = x.get_columns().to_vec();
-            columns.insert(
-                target_position,
-                Column::new(flow_target_name().into(), [91.0, 92.0, 93.0, 94.0, 95.0]),
-            );
-            let x_with_reserved_target = DataFrame::new(columns).unwrap();
-
-            assert_reusable_matches_fresh(&x_with_reserved_target, &u);
-            let features = FlowFeatureView::new(&x_with_reserved_target, &HashMap::new()).unwrap();
-            assert_eq!(
-                FlowDatasetView::new(&features, &u).unwrap().column_names()[target_position],
-                flow_target_name(),
-                "reserved target moved in {case} collision"
-            );
-        }
-    }
-
-    #[test]
     fn reusable_tree_matches_fresh_view() {
         let (x, u) = mixed_features_and_target();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let reusable = FlowDatasetView::new(&features, &u).unwrap();
-        let fresh_frame = unit_frame(&x, &u);
-        let fresh = PolarsDatasetView::new(&fresh_frame);
+        let fresh = prepared(&x, &u);
         let builder = || {
             TreeBuilder::new(
                 TreeBuilderConfig::default(),
@@ -489,7 +316,7 @@ mod tests {
     #[test]
     fn set_target_changes_only_target_values_and_order() {
         let (x, u) = mixed_features_and_target();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let mut reusable = FlowDatasetView::new(&features, &u).unwrap();
         let feature_orders: Vec<(String, Vec<u32>)> = reusable
             .feature_columns()
@@ -517,7 +344,7 @@ mod tests {
     #[test]
     fn set_target_rejects_length_mismatch() {
         let (x, u) = mixed_features_and_target();
-        let features = FlowFeatureView::new(&x, &HashMap::new()).unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let mut reusable = FlowDatasetView::new(&features, &u).unwrap();
         let err = reusable.set_target(&u[..u.len() - 1]).unwrap_err();
         assert!(err.to_string().contains("target length"));

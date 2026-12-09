@@ -3,16 +3,18 @@
 //! is outside both timers. Prediction measures 512 held-out rows in one batch.
 //! Balancing prediction includes constructing the law and querying its atom masses.
 //! Memory measures additional live Rust heap bytes above the start of each phase.
+use arrow_array::{ArrayRef, Float64Array, Int32Array, StringArray};
+use estimators::PTFrame;
+use std::sync::Arc;
 #[path = "performance/heap.rs"]
 mod heap;
 
 use estimators::api::{Estimator, PredictError};
 use partition_tree::x_split::XSplitBackend;
 use partition_tree::{
-    BalancingPartitionForest, BalancingPartitionTree, BaseCdfKind,
-    FlowPartitionTree, PartitionForest, PartitionTree,
+    BalancingPartitionForest, BalancingPartitionTree, BaseCdfKind, FlowPartitionTree,
+    PartitionForest, PartitionTree,
 };
-use polars::prelude::*;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use std::{
     sync::Mutex,
@@ -26,8 +28,8 @@ enum Outcome {
 }
 
 struct Sample {
-    x: DataFrame,
-    y: DataFrame,
+    x: PTFrame,
+    y: PTFrame,
 }
 
 fn sample(n: usize, seed: u64, features: usize, outcome: Outcome) -> Sample {
@@ -44,22 +46,32 @@ fn sample(n: usize, seed: u64, features: usize, outcome: Outcome) -> Sample {
         labels.push(if positive { "yes" } else { "no" });
         values.push((f64::from(positive) + rng.random::<f64>()) / 2.);
     }
-    let mut x = df!("group" => group, "noise" => noise).unwrap();
+    let mut columns = vec![
+        (
+            "group".to_owned(),
+            Arc::new(Int32Array::from(group)) as ArrayRef,
+        ),
+        (
+            "noise".to_owned(),
+            Arc::new(Float64Array::from(noise)) as ArrayRef,
+        ),
+    ];
     for feature in 2..features {
-        let values: Vec<f64> = (0..n).map(|_| rng.random()).collect();
-        x.with_column(Column::new(format!("noise_{feature}").into(), values))
-            .unwrap();
+        let values = (0..n).map(|_| rng.random::<f64>()).collect::<Vec<_>>();
+        columns.push((
+            format!("noise_{feature}"),
+            Arc::new(Float64Array::from(values)),
+        ));
     }
+    let x = PTFrame::from_columns(columns).unwrap();
     let y = match outcome {
         Outcome::Binary => {
-            let dtype =
-                DataType::from_frozen_categories(FrozenCategories::new(["no", "yes"]).unwrap());
-            DataFrame::new(vec![
-                Series::new("y".into(), labels).cast(&dtype).unwrap().into(),
-            ])
-            .unwrap()
+            PTFrame::from_columns([("y", Arc::new(StringArray::from(labels)) as ArrayRef)]).unwrap()
         }
-        Outcome::Continuous => df!("y" => values).unwrap(),
+        Outcome::Continuous => {
+            PTFrame::from_columns([("y", Arc::new(Float64Array::from(values)) as ArrayRef)])
+                .unwrap()
+        }
     };
     Sample { x, y }
 }
@@ -94,7 +106,7 @@ fn check<M>(
     outcome: Outcome,
     budget: Budget,
     fit: impl Fn(&Sample) -> M + Sync,
-    predict: impl Fn(&M, &DataFrame, &DataFrame) -> Result<Vec<f64>, PredictError> + Sync,
+    predict: impl Fn(&M, &PTFrame, &PTFrame) -> Result<Vec<f64>, PredictError> + Sync,
 ) {
     let _guard = MEASURING
         .lock()

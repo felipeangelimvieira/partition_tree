@@ -85,15 +85,15 @@ class TestTreePredictionsDifferForDifferentInputs:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_tree(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
         # Iris has 3 classes (encoded 0, 1, 2). Class-0 samples sit in rows
         # 0-49, class-2 in 100-149 — their predictions must differ.
-        preds_class0 = preds.row(0)
-        preds_class2 = preds.row(100)
-        assert preds.height == x_df.height
-        assert np.isfinite(preds_class0[0])
-        assert np.isfinite(preds_class2[0])
+        preds_class0 = preds.column(0)[0].as_py()
+        preds_class2 = preds.column(0)[100].as_py()
+        assert preds.num_rows == x_df.height
+        assert np.isfinite(preds_class0)
+        assert np.isfinite(preds_class2)
 
     def test_diabetes_extreme_samples_get_different_predictions(self):
         """Diabetes predictions should be numerically valid for extreme samples."""
@@ -101,13 +101,13 @@ class TestTreePredictionsDifferForDifferentInputs:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_tree(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
         # Pick the sample with the lowest target and the one with the highest
         idx_low = int(np.argmin(y))
         idx_high = int(np.argmax(y))
-        pred_low = preds.row(idx_low)[0]
-        pred_high = preds.row(idx_high)[0]
+        pred_low = preds.column(0)[idx_low].as_py()
+        pred_high = preds.column(0)[idx_high].as_py()
         assert np.isfinite(pred_low)
         assert np.isfinite(pred_high)
 
@@ -117,13 +117,13 @@ class TestTreePredictionsDifferForDifferentInputs:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_tree(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
         # Wine dataset: class 0 -> rows 0-58, class 2 -> rows 130-177
-        preds_class0 = preds.row(0)
-        preds_class2 = preds.row(150)
-        assert np.isfinite(preds_class0[0])
-        assert np.isfinite(preds_class2[0])
+        preds_class0 = preds.column(0)[0].as_py()
+        preds_class2 = preds.column(0)[150].as_py()
+        assert np.isfinite(preds_class0)
+        assert np.isfinite(preds_class2)
 
     def test_synthetic_regression_predictions_are_not_constant(self):
         """On a synthetic regression dataset, predictions should vary across samples."""
@@ -131,9 +131,9 @@ class TestTreePredictionsDifferForDifferentInputs:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_tree(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        pred_values = preds.to_series(0).to_list()
+        pred_values = preds.column(0).to_pylist()
         unique_preds = set(pred_values)
         assert len(unique_preds) > 1, "Predictions should not all be the same value"
 
@@ -149,9 +149,9 @@ class TestTreePredictionsDifferForDifferentInputs:
         x_df, y_df = _to_polars_x_y(X, y.astype(float))
 
         model = _fit_tree(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        pred_values = preds.to_series(0).to_list()
+        pred_values = preds.column(0).to_pylist()
         assert len(pred_values) == x_df.height
         assert np.all(np.isfinite(np.array(pred_values)))
 
@@ -196,10 +196,10 @@ class TestForestPredictionsDifferForDifferentInputs:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        preds_class0 = preds.row(0)
-        preds_class2 = preds.row(100)
+        preds_class0 = preds.column(0)[0].as_py()
+        preds_class2 = preds.column(0)[100].as_py()
         assert (
             preds_class0 != preds_class2
         ), "Forest predictions for class-0 and class-2 samples should differ"
@@ -209,22 +209,20 @@ class TestForestPredictionsDifferForDifferentInputs:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
         idx_low = int(np.argmin(y))
         idx_high = int(np.argmax(y))
-        assert preds.row(idx_low) != preds.row(
-            idx_high
-        ), "Forest predictions for extreme samples should differ"
+        assert preds.column(0)[idx_low].as_py() != preds.column(0)[idx_high].as_py(), "Forest predictions for extreme samples should differ"
 
     def test_synthetic_regression_predictions_are_not_constant(self):
         X, y = make_regression(n_samples=200, n_features=5, noise=0.1, random_state=42)
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        pred_values = preds.to_series(0).to_list()
+        pred_values = preds.column(0).to_pylist()
         unique_preds = set(pred_values)
         assert (
             len(unique_preds) > 1
@@ -275,10 +273,10 @@ class TestPredictionsOnUnseenData:
         y_train = y_df.head(400)
 
         model = _fit_tree(x_train, y_train)
-        preds = model.predict(x_test)
+        preds = model.predict(x_test).to_arrow()
 
-        assert preds.height == 42
-        pred_values = preds.to_series(0).to_list()
+        assert preds.num_rows == 42
+        pred_values = preds.column(0).to_pylist()
         assert np.all(np.isfinite(np.array(pred_values)))
 
     def test_forest_unseen_predictions_vary(self):
@@ -289,10 +287,10 @@ class TestPredictionsOnUnseenData:
         y_train = y_df.head(400)
 
         model = _fit_forest(x_train, y_train)
-        preds = model.predict(x_test)
+        preds = model.predict(x_test).to_arrow()
 
-        assert preds.height == 42
-        pred_values = preds.to_series(0).to_list()
+        assert preds.num_rows == 42
+        pred_values = preds.column(0).to_pylist()
         unique_preds = set(pred_values)
         assert (
             len(unique_preds) > 1
@@ -327,9 +325,9 @@ class TestClassificationAccuracy:
         x_test_df, _ = _to_polars_x_y(X_test, y_test)
 
         model = _fit_tree(x_train_df, y_train_df)
-        preds = model.predict(x_test_df)
+        preds = model.predict(x_test_df).to_arrow()
 
-        y_pred = preds.to_series(0).to_numpy()
+        y_pred = preds.column(0).to_numpy()
         acc = _classification_accuracy(y_test, y_pred)
         assert np.all(np.isfinite(y_pred))
         assert 0.0 <= acc <= 1.0
@@ -348,9 +346,9 @@ class TestClassificationAccuracy:
         x_test_df, _ = _to_polars_x_y(X_test, y_test)
 
         model = _fit_tree(x_train_df, y_train_df)
-        preds = model.predict(x_test_df)
+        preds = model.predict(x_test_df).to_arrow()
 
-        y_pred = preds.to_series(0).to_numpy()
+        y_pred = preds.column(0).to_numpy()
         acc = _classification_accuracy(y_test, y_pred)
         assert np.all(np.isfinite(y_pred))
         assert 0.0 <= acc <= 1.0
@@ -369,9 +367,9 @@ class TestClassificationAccuracy:
         x_test_df, _ = _to_polars_x_y(X_test, y_test)
 
         model = _fit_forest(x_train_df, y_train_df)
-        preds = model.predict(x_test_df)
+        preds = model.predict(x_test_df).to_arrow()
 
-        y_pred = preds.to_series(0).to_numpy()
+        y_pred = preds.column(0).to_numpy()
         acc = _classification_accuracy(y_test, y_pred)
         assert np.all(np.isfinite(y_pred))
         assert 0.0 <= acc <= 1.0
@@ -390,9 +388,9 @@ class TestClassificationAccuracy:
         x_test_df, _ = _to_polars_x_y(X_test, y_test)
 
         model = _fit_forest(x_train_df, y_train_df)
-        preds = model.predict(x_test_df)
+        preds = model.predict(x_test_df).to_arrow()
 
-        y_pred = preds.to_series(0).to_numpy()
+        y_pred = preds.column(0).to_numpy()
         acc = _classification_accuracy(y_test, y_pred)
         print(acc)
         assert np.all(np.isfinite(y_pred))

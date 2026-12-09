@@ -7,7 +7,9 @@ reference_sample_weights=weights)` to predict with a subset of features. This
 method is available on the ordinary, balancing, and Flow estimators. The reference is supplied at prediction time and can be changed for
 each forecast.
 
-Use pandas or Polars DataFrames with unique string column names. The reference
+The observed input and the reference can each be a pandas DataFrame, a Polars
+DataFrame, or a native `PTFrame` with unique string column names. Dictionary
+columns match by label value, including exact integer labels. The reference
 contains all fitted feature columns. Each of those names occurs
 exactly once across the observed input and `over`. For each query, the method
 selects reference rows matching **all observed values together**, scores the

@@ -161,7 +161,7 @@ jobs:
         run: pip install pyo3_partition_tree/dist/*.whl
 
       - name: Install test dependencies
-        run: pip install pytest scikit-learn
+        run: pip install pytest scikit-learn polars pandas ml_dtypes
 
       - name: Run pyo3 tests
         run: pytest pyo3_partition_tree/tests/ -v

@@ -1749,19 +1749,18 @@ version = "0.1.0"
 source = { editable = "../pyo3_partition_tree" }
 dependencies = [
     { name = "numpy" },
-    { name = "polars" },
     { name = "pyarrow" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=2.0,<3.0" },
-    { name = "polars", specifier = ">=1.35.2,<2.0.0" },
     { name = "pyarrow", specifier = ">=23.0.0" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "polars", specifier = ">=1.35.2,<2.0.0" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "scikit-learn", specifier = ">=1.4" },
 ]

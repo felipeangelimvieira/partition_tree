@@ -1,3 +1,8 @@
+#[path = "../tests/support/flow_frame.rs"]
+mod flow_frame;
+use arrow_array::cast::AsArray;
+use estimators::PTFrame;
+use flow_frame::floats;
 use std::hint::black_box;
 use std::time::Duration;
 
@@ -6,7 +11,7 @@ use estimators::api::Estimator;
 use partition_tree::dataset_view::LogicalDType;
 use partition_tree::flow::{BaseCdfKind, FlowPartitionTree, ValidationCriterion};
 use partition_tree::x_split::XSplitBackend;
-use polars::prelude::*;
+
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -20,8 +25,8 @@ fn benchmark_x_backend() -> XSplitBackend {
     }
 }
 
-fn flow_data(n_rows: usize, n_features: usize) -> (DataFrame, DataFrame) {
-    let columns: Vec<Column> = (0..n_features)
+fn flow_data(n_rows: usize, n_features: usize) -> (PTFrame, PTFrame) {
+    let columns: Vec<_> = (0..n_features)
         .map(|feature| {
             let values: Vec<f64> = (0..n_rows)
                 .map(|row| {
@@ -31,26 +36,31 @@ fn flow_data(n_rows: usize, n_features: usize) -> (DataFrame, DataFrame) {
                     ((mixed >> 11) as f64 / ((1_u64 << 53) as f64)) * 2.0 - 1.0
                 })
                 .collect();
-            Column::new(format!("x{feature}").into(), values)
+            (format!("x{feature}"), floats(values))
         })
         .collect();
-    let x = DataFrame::new(columns).unwrap();
-    let x0 = x.column("x0").unwrap().f64().unwrap();
-    let x1 = x
-        .column(if n_features > 1 { "x1" } else { "x0" })
+    let x = PTFrame::from_columns(columns).unwrap();
+    let x0 = x
+        .batch()
+        .column_by_name("x0")
         .unwrap()
-        .f64()
-        .unwrap();
+        .as_primitive::<arrow_array::types::Float64Type>();
+    let x1 = x
+        .batch()
+        .column_by_name(if n_features > 1 { "x1" } else { "x0" })
+        .unwrap()
+        .as_primitive::<arrow_array::types::Float64Type>();
     let y_values: Vec<f64> = x0
-        .into_no_null_iter()
-        .zip(x1.into_no_null_iter())
+        .iter()
+        .map(Option::unwrap)
+        .zip(x1.iter().map(Option::unwrap))
         .enumerate()
         .map(|(row, (a, b))| {
             let noise = ((row.wrapping_mul(48271) % 1024) as f64 / 1024.0) - 0.5;
             2.0 * a + b.sin() + noise * (0.2 + a.abs())
         })
         .collect();
-    (x, df!["y" => y_values].unwrap())
+    (x, PTFrame::from_columns([("y", floats(y_values))]).unwrap())
 }
 
 fn flow_model(n_rounds: usize, x_split_backend: XSplitBackend) -> FlowPartitionTree {
@@ -80,20 +90,21 @@ fn flow_member_model(
     model
 }
 
-fn quantized_benchmark_data(n_rows: usize, quantized: bool) -> (DataFrame, DataFrame) {
+fn quantized_benchmark_data(n_rows: usize, quantized: bool) -> (PTFrame, PTFrame) {
     let (x, continuous) = flow_data(n_rows, 4);
     if !quantized {
         return (x, continuous);
     }
     let values = continuous
-        .column("y")
+        .batch()
+        .column_by_name("y")
         .unwrap()
-        .f64()
-        .unwrap()
-        .into_no_null_iter()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .iter()
+        .map(Option::unwrap)
         .map(|value| value.round().clamp(-3.0, 3.0))
         .collect::<Vec<_>>();
-    (x, df!["y" => values].unwrap())
+    (x, PTFrame::from_columns([("y", floats(values))]).unwrap())
 }
 
 fn continuous_benchmark_model() -> FlowPartitionTree {
@@ -138,20 +149,18 @@ fn validation_benchmark_model(
 }
 
 fn benchmark_training_fold(
-    x: &DataFrame,
-    y: &DataFrame,
+    x: &PTFrame,
+    y: &PTFrame,
     validation_fraction: f64,
     seed: u64,
-) -> (DataFrame, DataFrame) {
+) -> (PTFrame, PTFrame) {
     let n_validation = (validation_fraction * x.height() as f64).floor() as usize;
     let mut rows = (0..x.height()).collect::<Vec<_>>();
     rows.shuffle(&mut StdRng::seed_from_u64(seed));
-    let training = rows[n_validation..]
-        .iter()
-        .map(|&row| row as IdxSize)
-        .collect::<Vec<_>>();
-    let indices = IdxCa::from_vec("idx".into(), training);
-    (x.take(&indices).unwrap(), y.take(&indices).unwrap())
+    (
+        x.take(&rows[n_validation..]).unwrap(),
+        y.take(&rows[n_validation..]).unwrap(),
+    )
 }
 
 fn validation_regimes() -> [(&'static str, BaseCdfKind, bool); 2] {
@@ -285,7 +294,7 @@ fn bench_prediction_member(c: &mut Criterion) {
     let x_split_backend = benchmark_x_backend();
     let (x_train, y_train) = flow_data(4_000, 12);
     let (x_query, _) = flow_data(2_000, 12);
-    let x_one = x_query.head(Some(1));
+    let x_one = x_query.slice(0, 1);
     let alphas = [0.1, 0.5, 0.9];
 
     let mut group = c.benchmark_group("flow_predict_member");
@@ -507,7 +516,8 @@ fn bench_validation_early_stopping(c: &mut Criterion) {
     let (quantized_x, quantized_y) = quantized_benchmark_data(10_000, true);
     let regime = "quantized_uniform_nll";
     let make_model = || {
-        let mut model = validation_benchmark_model(100, BaseCdfKind::Marginal, true, ValidationCriterion::Nll);
+        let mut model =
+            validation_benchmark_model(100, BaseCdfKind::Marginal, true, ValidationCriterion::Nll);
         model.early_stopping_rounds = Some(5);
         model
     };

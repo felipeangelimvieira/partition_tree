@@ -3,6 +3,7 @@ import pickle
 import numpy as np
 import pandas as pd
 import polars as pl
+import pyarrow as pa
 import pytest
 from sklearn.base import clone
 from pyo3_partition_tree import (
@@ -233,9 +234,9 @@ def test_feature_only_density_preparation_preserves_fit_categories_and_rows():
         {"x": pd.Categorical(["b", "a"], categories=["a", "b", "new"])}
     )
     prepared = _prepare_density_feature_prediction_data(query, X_categories)
-    assert prepared.height == len(query)
-    assert prepared["x"].to_list() == ["b", "a"]
-    assert prepared["x"].dtype == pl.Categorical
+    assert prepared.shape[0] == len(query)
+    assert prepared.to_arrow()["x"].to_pylist() == ["b", "a"]
+    assert pa.types.is_dictionary(prepared.to_arrow()["x"].type)
 
 
 @pytest.mark.parametrize(
@@ -350,8 +351,8 @@ def test_density_preparation_keeps_overlapping_feature_and_treatment_categories(
         X, t, X_categories, t_categories
     )
 
-    assert X_pol["shared"].to_list() == ["north", "south"]
-    assert t_pol["shared"].to_list() == ["dose_a", "dose_b"]
+    assert X_pol.to_arrow()["shared"].to_pylist() == ["north", "south"]
+    assert t_pol.to_arrow()["shared"].to_pylist() == ["dose_a", "dose_b"]
 
 
 def test_density_prediction_preparation_preserves_unseen_treatment_labels():
@@ -367,7 +368,7 @@ def test_density_prediction_preparation_preserves_unseen_treatment_labels():
         pd.DataFrame({"x": [0]}), unseen, X_categories, t_categories
     )
 
-    assert unseen_pol["t"].to_list() == ["new"]
+    assert unseen_pol.to_arrow()["t"].to_pylist() == ["new"]
 
 
 def test_tree_clones_dtype_override_domains_and_converts_them_during_fit():

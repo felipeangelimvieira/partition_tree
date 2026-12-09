@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use polars::prelude::*;
+use arrow_array::{ArrayRef, Float64Array};
+use estimators::PTFrame;
 use rand::RngCore;
 use rand::SeedableRng;
 use rand::prelude::SliceRandom;
@@ -15,12 +16,11 @@ use estimators::api::{Estimator, FitError, PredictError};
 
 use crate::binning::{default_max_bins, validate_max_bins};
 use crate::conf::{original_target_name, target_name};
-use crate::dataset_view::{DatasetView, LogicalDType, PolarsDatasetView};
+use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::dtype_plugin::{ContinuousPlugin, DTypeRegistry};
 #[cfg(feature = "flow-fit-telemetry")]
 use crate::flow::FlowRoundTelemetry;
 use crate::flow::base_cdf::{BaseCdf, BaseCdfKind};
-use crate::flow::dataset::FlowFeatureView;
 use crate::flow::interval_state::ProjectedObservation;
 use crate::flow::member::{
     ContinuousValidationInputs, FlowMember, MemberFitInputs, ProjectedMemberFitInputs,
@@ -169,7 +169,7 @@ pub struct FlowPartitionTree {
     #[serde(default)]
     pub members: Vec<FlowMember>,
     pub y_col: Option<String>,
-    pub feature_schema: Option<Schema>,
+    pub feature_schema: Option<Vec<(String, LogicalDType)>>,
     #[serde(default)]
     pub n_jobs: crate::parallelism::WorkerBudget,
 }
@@ -223,8 +223,8 @@ impl Default for FlowPartitionTree {
 }
 
 struct PreparedFlowFit {
-    training_features: FlowFeatureView,
-    validation_view: Option<PolarsDatasetView>,
+    training_features: NativeDataset,
+    validation_view: Option<NativeDataset>,
     target: PreparedFlowTarget,
     feature_category_labels: HashMap<String, Vec<String>>,
     histogram_strategy: Option<HistogramXSplitStrategy>,
@@ -398,14 +398,6 @@ impl FlowPartitionTree {
         }
     }
 
-    fn dtype_overrides_for(&self, frame: &DataFrame) -> HashMap<String, LogicalDType> {
-        self.dtype_overrides
-            .iter()
-            .filter(|(name, _)| frame.column(name.as_str()).is_ok())
-            .map(|(name, dtype)| (name.clone(), *dtype))
-            .collect()
-    }
-
     fn validation_size(
         &self,
         n_rows: usize,
@@ -530,43 +522,32 @@ impl FlowPartitionTree {
 
     fn prepare_fit(
         &self,
-        x: &DataFrame,
-        y: &DataFrame,
+        x: &PTFrame,
+        y: &PTFrame,
         resolved_seed: Option<u64>,
-        external: Option<(&DataFrame, &DataFrame)>,
+        external: Option<(&PTFrame, &PTFrame)>,
     ) -> Result<(String, PreparedFlowFit), FitError> {
-        crate::estimators::validate_feature_names(x)?;
+        if let Some(name) = x
+            .column_names()
+            .find(|name| name.starts_with(crate::conf::TARGET_PREFIX))
+        {
+            return Err(FitError::InvalidInput(format!(
+                "feature {name:?} uses the reserved target prefix"
+            )));
+        }
         if y.width() != 1 {
             return Err(FitError::InvalidInput(format!(
                 "flow requires exactly one target column; got {}",
                 y.width()
             )));
         }
-        let y_name = y.get_column_names()[0].to_string();
-        let y_series = y
-            .column(&y_name)
-            .map_err(|error| FitError::InvalidInput(error.to_string()))?
-            .as_materialized_series();
-        let y_values = numeric_flow_outcomes(y_series)?;
-        let target_dtype = self
+        let y_name = y.batch().schema_ref().field(0).name().clone();
+        let target_override = self
             .dtype_overrides
-            .get(&y_name)
-            .copied()
-            .unwrap_or_else(|| {
-                if y_series.dtype().is_integer() {
-                    LogicalDType::Integer
-                } else {
-                    LogicalDType::Continuous
-                }
-            });
-        match target_dtype {
-            LogicalDType::Continuous | LogicalDType::QuantizedContinuous(_) => {}
-            LogicalDType::Categorical | LogicalDType::Integer => {
-                return Err(FitError::InvalidInput(format!(
-                    "flow target logical dtype must be Continuous or QuantizedContinuous; got {target_dtype:?}"
-                )));
-            }
-        }
+            .get(&target_name(&y_name))
+            .or_else(|| self.dtype_overrides.get(&y_name))
+            .copied();
+        let (target_dtype, y_values) = numeric_flow_outcomes(y, target_override)?;
         if x.height() != y_values.len() {
             return Err(FitError::InvalidInput(
                 "x and y must have the same number of rows".into(),
@@ -578,8 +559,8 @@ impl FlowPartitionTree {
                     "X_val and y_val must have the same number of rows".into(),
                 ));
             }
-            if x_val.get_column_names() != x.get_column_names()
-                || y_val.get_column_names() != y.get_column_names()
+            if x_val.column_names().ne(x.column_names())
+                || y_val.column_names().ne(y.column_names())
             {
                 return Err(FitError::InvalidInput(
                     "validation columns must match training columns".into(),
@@ -600,9 +581,7 @@ impl FlowPartitionTree {
             .map(|(training, _)| training.iter().map(|&idx| y_values[idx]).collect());
         let y_train = y_train_storage.as_deref().unwrap_or(&y_values);
         let y_validation = if let Some((_, y_val)) = external {
-            Some(numeric_flow_outcomes(
-                y_val.get_columns()[0].as_materialized_series(),
-            )?)
+            Some(numeric_flow_outcomes(y_val, Some(target_dtype))?.1)
         } else {
             split
                 .as_ref()
@@ -715,25 +694,33 @@ impl FlowPartitionTree {
             }
         };
 
-        let feature_overrides = self.dtype_overrides_for(x_train);
-        let training_features = FlowFeatureView::new(x_train, &feature_overrides)?;
-        let training_category_labels = training_features.dataset().category_labels();
+        let feature_overrides = x
+            .column_names()
+            .filter_map(|name| {
+                self.dtype_overrides
+                    .get(name)
+                    .map(|dtype| (name.to_owned(), *dtype))
+            })
+            .collect();
+        let training_features = NativeDataset::presorted(x_train, &feature_overrides)
+            .map_err(FitError::InvalidInput)?;
+        let training_category_labels = training_features.category_labels();
         let histogram_strategy = match self.x_split_backend {
             XSplitBackend::Exact => None,
             XSplitBackend::Histogram => Some(match split.as_ref() {
                 Some((training_indices, _)) => {
                     // Learn boundaries from the complete input, then compact only
                     // row routing to the post-holdout training-frame indexing.
-                    let setup_overrides = self.dtype_overrides_for(x);
-                    let setup_features = FlowFeatureView::new(x, &setup_overrides)?;
+                    let setup_features = NativeDataset::presorted(x, &feature_overrides)
+                        .map_err(FitError::InvalidInput)?;
                     HistogramXSplitStrategy::fit_and_take_rows(
-                        setup_features.dataset(),
+                        &setup_features,
                         self.x_max_bins,
                         training_indices,
                     )
                     .map_err(FitError::InvalidInput)?
                 }
-                None => HistogramXSplitStrategy::fit(training_features.dataset(), self.x_max_bins)
+                None => HistogramXSplitStrategy::fit(&training_features, self.x_max_bins)
                     .map_err(FitError::InvalidInput)?,
             }),
         };
@@ -746,7 +733,7 @@ impl FlowPartitionTree {
             .as_ref()
             .or_else(|| external.map(|(vx, _)| vx))
             .map(|x_validation| {
-                let training = training_features.dataset();
+                let training = &training_features;
                 let dtypes = training
                     .column_names()
                     .into_iter()
@@ -757,12 +744,8 @@ impl FlowPartitionTree {
                         )
                     })
                     .collect();
-                FlowFeatureView::with_category_labels(
-                    x_validation,
-                    &training_category_labels,
-                    &dtypes,
-                )
-                .map(FlowFeatureView::into_dataset)
+                NativeDataset::prediction(x_validation, &training_category_labels, &dtypes)
+                    .map_err(FitError::InvalidInput)
             })
             .transpose()?;
 
@@ -779,26 +762,26 @@ impl FlowPartitionTree {
         ))
     }
 
-    pub fn fit_frames(&mut self, x: &DataFrame, y: &DataFrame) -> Result<(), FitError> {
+    pub fn fit_frames(&mut self, x: &PTFrame, y: &PTFrame) -> Result<(), FitError> {
         self.fit_from_source(x, y, None)
     }
 
     /// Fit on training rows and score each attempted member layer on a separate holdout.
     pub fn fit_with_validation(
         &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        x_val: &DataFrame,
-        y_val: &DataFrame,
+        x: &PTFrame,
+        y: &PTFrame,
+        x_val: &PTFrame,
+        y_val: &PTFrame,
     ) -> Result<(), FitError> {
         self.fit_from_source(x, y, Some((x_val, y_val)))
     }
 
     fn fit_from_source(
         &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        external: Option<(&DataFrame, &DataFrame)>,
+        x: &PTFrame,
+        y: &PTFrame,
+        external: Option<(&PTFrame, &PTFrame)>,
     ) -> Result<(), FitError> {
         self.n_jobs
             .clone()
@@ -862,9 +845,9 @@ impl FlowPartitionTree {
 
     fn fit_in_pool(
         &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        external: Option<(&DataFrame, &DataFrame)>,
+        x: &PTFrame,
+        y: &PTFrame,
+        external: Option<(&PTFrame, &PTFrame)>,
     ) -> Result<(), FitError> {
         self.validate_params()?;
         let resolved_seed = self.resolved_fit_seed();
@@ -955,32 +938,47 @@ impl FlowPartitionTree {
         self.feature_category_labels = Some(prepared.feature_category_labels);
         self.members = members;
         self.y_col = Some(y_name);
-        self.feature_schema = Some(x.schema().as_ref().clone());
+        self.feature_schema = Some(
+            prepared
+                .training_features
+                .columns()
+                .into_iter()
+                .map(|column| (column.name().to_owned(), column.logical_dtype()))
+                .collect(),
+        );
         Ok(())
     }
 }
 
-fn numeric_flow_outcomes(series: &Series) -> Result<Vec<f64>, FitError> {
-    if !series.dtype().is_primitive_numeric() && series.dtype() != &DataType::Null {
-        return Err(FitError::InvalidInput(
-            "flow target logical dtype must be Continuous or QuantizedContinuous".into(),
-        ));
+fn numeric_flow_outcomes(
+    y: &PTFrame,
+    required: Option<LogicalDType>,
+) -> Result<(LogicalDType, Vec<f64>), FitError> {
+    let name = y.batch().schema_ref().field(0).name();
+    let overrides = required
+        .into_iter()
+        .map(|dtype| (name.clone(), dtype))
+        .collect();
+    let view = NativeDataset::prediction(y, &HashMap::new(), &overrides)
+        .map_err(|error| FitError::InvalidInput(format!("Flow target: {error}")))?;
+    let column = view.columns()[0];
+    let dtype = column.logical_dtype();
+    if !matches!(
+        dtype,
+        LogicalDType::Continuous | LogicalDType::QuantizedContinuous(_)
+    ) {
+        return Err(FitError::InvalidInput(format!(
+            "flow target logical dtype must be Continuous or QuantizedContinuous; got {dtype:?}"
+        )));
     }
-    if series.is_empty() {
+    if column.is_empty() {
         return Err(FitError::InvalidInput(
             "target column must not be empty".into(),
         ));
     }
-    let numeric = series
-        .cast(&DataType::Float64)
-        .map_err(|e| FitError::InvalidInput(e.to_string()))?;
-    numeric
-        .f64()
-        .map_err(|e| FitError::InvalidInput(e.to_string()))?
-        .into_iter()
-        .enumerate()
-        .map(|(row, value)| {
-            let value = value.ok_or_else(|| {
+    let values = (0..column.len())
+        .map(|row| {
+            let value = column.get_f64(row).ok_or_else(|| {
                 FitError::InvalidInput(format!(
                     "flow target outcomes must be non-null; found null at row {row}"
                 ))
@@ -992,7 +990,8 @@ fn numeric_flow_outcomes(series: &Series) -> Result<Vec<f64>, FitError> {
             }
             Ok(value)
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((dtype, values))
 }
 
 fn project_quantized_validation(
@@ -1025,7 +1024,7 @@ fn registry_for_member(pair_budget: Option<usize>, seed: Option<u64>) -> Arc<DTy
 }
 
 fn validate_prediction_outcomes(
-    x: &DataFrame,
+    x: &PTFrame,
     outcomes: &[f64],
     operation: &str,
 ) -> Result<(), PredictError> {
@@ -1111,45 +1110,44 @@ impl FlowPartitionTree {
         }
     }
 
-    fn prediction_features(&self, x: &DataFrame) -> Result<FlowFeatureView, PredictError> {
-        if let Some(schema) = &self.feature_schema {
-            if x.width() != schema.len()
-                || schema
-                    .iter_names()
-                    .any(|name| x.column(name.as_str()).is_err())
-            {
-                return Err(PredictError::InvalidInput(
-                    "query features do not match the fitted Flow feature columns".into(),
-                ));
-            }
+    fn prediction_features(&self, x: &PTFrame) -> Result<NativeDataset, PredictError> {
+        let schema = self
+            .feature_schema
+            .as_ref()
+            .ok_or(PredictError::NotFitted)?;
+        if x.width() != schema.len()
+            || schema
+                .iter()
+                .any(|(name, _)| x.batch().schema_ref().index_of(name).is_err())
+        {
+            return Err(PredictError::InvalidInput(
+                "query features do not match the fitted Flow feature columns".into(),
+            ));
         }
-        let category_labels = self
+        let labels = self
             .feature_category_labels
             .as_ref()
             .ok_or(PredictError::NotFitted)?;
-        let dtype_overrides = self.dtype_overrides_for(x);
-        FlowFeatureView::with_category_labels(x, category_labels, &dtype_overrides)
-            .map_err(|error| PredictError::InvalidInput(error.to_string()))
+        let dtypes = schema.iter().cloned().collect();
+        NativeDataset::prediction(x, labels, &dtypes).map_err(PredictError::InvalidInput)
     }
 
-    fn ensemble_terminal_maps(
-        &self,
-        x: &DataFrame,
-    ) -> Result<Vec<PiecewiseLinearMap>, PredictError> {
+    fn ensemble_terminal_maps(&self, x: &PTFrame) -> Result<Vec<PiecewiseLinearMap>, PredictError> {
         self.base()?;
         let features = self.prediction_features(x)?;
-        predict::ensemble_terminal_maps(&self.members, features.dataset())
+        predict::ensemble_terminal_maps(&self.members, &features)
     }
 
     /// One original-outcome-scale law per query row.
     pub fn predict_distribution(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<crate::ConditionalDistributions, PredictError> {
         use super::conditional::{FlowConditionalBatch, FlowLaws};
         self.n_jobs.install(PredictError::InvalidInput, || {
             let target = self.y_col.clone().ok_or(PredictError::NotFitted)?;
-            let laws = match self.base()? {
+            let base = self.base()?;
+            let laws = match base {
                 FlowOutcomeBase::Continuous(base) => FlowLaws::Continuous(
                     Arc::new(base.clone()),
                     self.ensemble_terminal_maps(x)?
@@ -1162,40 +1160,51 @@ impl FlowPartitionTree {
                 }
             };
             Ok(crate::ConditionalDistributions::from_batch(
-                FlowConditionalBatch { target, laws },
+                FlowConditionalBatch {
+                    target,
+                    dtype: base.logical_dtype(),
+                    laws,
+                },
             ))
         })
     }
 
     /// Paired original-scale density, with atom probability divided by bin width for quantized outcomes.
-    pub fn predict_density(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    pub fn predict_density(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             let base = self.base()?;
             let target = self.y_col.as_deref().ok_or(PredictError::NotFitted)?;
-            crate::predict::conditional::query_outcomes(target, y, x.height(), true, |values| {
-                let features = self.prediction_features(x)?;
-                match base {
-                    FlowOutcomeBase::Continuous(base) => predict::paired_continuous_density(
-                        base,
-                        &self.members,
-                        features.dataset(),
-                        values,
-                    ),
-                    FlowOutcomeBase::Quantized(base) => predict::paired_quantized_density(
-                        base,
-                        &self.members,
-                        features.dataset(),
-                        values,
-                    ),
-                }
-            })
+            crate::predict::conditional::query_outcomes(
+                target,
+                base.logical_dtype(),
+                y,
+                x.height(),
+                true,
+                |values| {
+                    let features = self.prediction_features(x)?;
+                    match base {
+                        FlowOutcomeBase::Continuous(base) => predict::paired_continuous_density(
+                            base,
+                            &self.members,
+                            &features,
+                            values,
+                        ),
+                        FlowOutcomeBase::Quantized(base) => predict::paired_quantized_density(
+                            base,
+                            &self.members,
+                            &features,
+                            values,
+                        ),
+                    }
+                },
+            )
         })
     }
 
     /// Sparse conditional distributions over a fitted quantized lattice.
     pub fn predict_quantized_proba(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<QuantizedRunDistribution>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.predict_quantized_proba_in_pool(x)
@@ -1204,7 +1213,7 @@ impl FlowPartitionTree {
 
     fn predict_quantized_proba_in_pool(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<QuantizedRunDistribution>, PredictError> {
         let base = self.quantized_base()?;
         let y_col = self.y_col.as_ref().ok_or(PredictError::NotFitted)?;
@@ -1218,7 +1227,7 @@ impl FlowPartitionTree {
     /// Packed sparse conditional distributions over a fitted Uniform quantized lattice.
     pub fn predict_quantized_proba_batch(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<QuantizedRunBatch, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.predict_quantized_proba_batch_in_pool(x)
@@ -1227,7 +1236,7 @@ impl FlowPartitionTree {
 
     fn predict_quantized_proba_batch_in_pool(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<QuantizedRunBatch, PredictError> {
         let base = self.quantized_base()?;
         let rows = self.predict_quantized_proba_in_pool(x)?;
@@ -1237,14 +1246,14 @@ impl FlowPartitionTree {
     #[cfg(test)]
     fn ensemble_terminal_maps_reference(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<PiecewiseLinearMap>, PredictError> {
         self.base()?;
         let features = self.prediction_features(x)?;
         let member_maps = self
             .members
             .iter()
-            .map(|member| member.terminal_maps_reference(features.dataset()))
+            .map(|member| member.terminal_maps_reference(&features))
             .collect::<Result<Vec<_>, _>>()?;
         let weights = vec![1.0 / self.members.len() as f64; self.members.len()];
         (0..x.height())
@@ -1262,7 +1271,7 @@ impl FlowPartitionTree {
     /// Composed interval probabilities at representable endpoints in outcome space.
     fn predict_physical_mass_segments(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<Vec<(f64, f64, f64)>>, PredictError> {
         let base = self.continuous_base()?;
         let terminal_maps = self.ensemble_terminal_maps(x)?;
@@ -1307,7 +1316,7 @@ impl FlowPartitionTree {
     #[cfg(test)]
     fn predict_unit_density_segments(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<Vec<(f64, f64, f64)>>, PredictError> {
         let base = self.continuous_base()?;
         let terminal_maps = self.ensemble_terminal_maps(x)?;
@@ -1337,7 +1346,7 @@ impl FlowPartitionTree {
     #[cfg(test)]
     fn predict_unit_density_segments_reference(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<Vec<(f64, f64, f64)>>, PredictError> {
         let base = self.continuous_base()?;
         let [member] = self.members.as_slice() else {
@@ -1349,7 +1358,7 @@ impl FlowPartitionTree {
         let maps_by_layer = member
             .layers
             .iter()
-            .map(|layer| layer.damped_maps(features.dataset()))
+            .map(|layer| layer.damped_maps(&features))
             .collect::<Result<Vec<_>, _>>()?;
         let n = x.height();
 
@@ -1406,7 +1415,7 @@ impl FlowPartitionTree {
     /// Composed piecewise-constant conditional PDF over y, one per query row.
     pub fn predict_density_grid(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<PiecewiseConstantDistribution>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.predict_density_grid_in_pool(x)
@@ -1415,7 +1424,7 @@ impl FlowPartitionTree {
 
     fn predict_density_grid_in_pool(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<PiecewiseConstantDistribution>, PredictError> {
         let y_col = self.y_col.clone().ok_or(PredictError::NotFitted)?;
         let target_name = target_name(&y_col);
@@ -1437,13 +1446,13 @@ impl FlowPartitionTree {
     }
 
     /// Conditional CDF `F̂_Y(y_i | x_i)` = composed transport of `F(y_i)`.
-    pub fn predict_cdf(&self, x: &DataFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
+    pub fn predict_cdf(&self, x: &PTFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.predict_cdf_in_pool(x, y)
         })
     }
 
-    fn predict_cdf_in_pool(&self, x: &DataFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
+    fn predict_cdf_in_pool(&self, x: &PTFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
         let base = self.base()?;
         validate_prediction_outcomes(x, y, "predict_cdf")?;
         match base {
@@ -1453,11 +1462,7 @@ impl FlowPartitionTree {
                     .map(|&outcome| base.probability(outcome))
                     .collect::<Vec<_>>();
                 let features = self.prediction_features(x)?;
-                predict::ensemble_transport_values(
-                    &self.members,
-                    features.dataset(),
-                    &initial_values,
-                )
+                predict::ensemble_transport_values(&self.members, &features, &initial_values)
             }
             FlowOutcomeBase::Quantized(_) => self
                 .predict_quantized_proba(x)?
@@ -1473,13 +1478,13 @@ impl FlowPartitionTree {
     }
 
     /// Probability mass for paired outcomes; zero for a continuous fitted law.
-    pub fn predict_pmf(&self, x: &DataFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
+    pub fn predict_pmf(&self, x: &PTFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.predict_pmf_in_pool(x, y)
         })
     }
 
-    fn predict_pmf_in_pool(&self, x: &DataFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
+    fn predict_pmf_in_pool(&self, x: &PTFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
         let base = self.base()?;
         validate_prediction_outcomes(x, y, "predict_pmf")?;
         match base {
@@ -1501,13 +1506,13 @@ impl FlowPartitionTree {
     }
 
     /// Density for paired outcomes; quantized mass is divided by resolution.
-    pub fn predict_pdf(&self, x: &DataFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
+    pub fn predict_pdf(&self, x: &PTFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.predict_pdf_in_pool(x, y)
         })
     }
 
-    fn predict_pdf_in_pool(&self, x: &DataFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
+    fn predict_pdf_in_pool(&self, x: &PTFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
         let base = self.base()?;
         validate_prediction_outcomes(x, y, "predict_pdf")?;
         match base {
@@ -1528,13 +1533,13 @@ impl FlowPartitionTree {
     }
 
     /// Log density for continuous fits and log probability mass for quantized fits.
-    pub fn predict_log_prob(&self, x: &DataFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
+    pub fn predict_log_prob(&self, x: &PTFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
             self.predict_log_prob_in_pool(x, y)
         })
     }
 
-    fn predict_log_prob_in_pool(&self, x: &DataFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
+    fn predict_log_prob_in_pool(&self, x: &PTFrame, y: &[f64]) -> Result<Vec<f64>, PredictError> {
         let base = self.base()?;
         validate_prediction_outcomes(x, y, "predict_log_prob")?;
         match base {
@@ -1563,7 +1568,7 @@ impl FlowPartitionTree {
     /// One conditional quantile probability per query row.
     pub fn predict_quantile_pairs(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         alphas: &[f64],
     ) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
@@ -1573,7 +1578,7 @@ impl FlowPartitionTree {
 
     fn predict_quantile_pairs_in_pool(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         alphas: &[f64],
     ) -> Result<Vec<f64>, PredictError> {
         if x.height() != alphas.len() {
@@ -1616,7 +1621,7 @@ impl FlowPartitionTree {
     /// Conditional quantiles: invert the averaged terminal map then F^{-1}.
     pub fn predict_quantiles(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         alphas: &[f64],
     ) -> Result<Vec<Vec<f64>>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
@@ -1626,7 +1631,7 @@ impl FlowPartitionTree {
 
     fn predict_quantiles_in_pool(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         alphas: &[f64],
     ) -> Result<Vec<Vec<f64>>, PredictError> {
         let base = self.base()?;
@@ -1670,22 +1675,27 @@ impl FlowPartitionTree {
 }
 
 impl Estimator for FlowPartitionTree {
-    fn _fit_impl(
+    fn fit(
         &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        _sample_weights: Option<&Float64Chunked>,
+        x: &PTFrame,
+        y: &PTFrame,
+        sample_weights: Option<&[f64]>,
     ) -> Result<Self, FitError> {
+        if sample_weights.is_some() {
+            return Err(FitError::InvalidInput(
+                "Flow does not support sample weights".into(),
+            ));
+        }
         self.fit_frames(x, y)?;
         Ok(self.clone())
     }
 
-    fn _predict_impl(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
+    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
         let y_col = self.y_col.clone().ok_or(PredictError::NotFitted)?;
         let means = match self.base()? {
             FlowOutcomeBase::Continuous(base) => {
                 let features = self.prediction_features(x)?;
-                predict::ensemble_means(&self.members, features.dataset(), base)?
+                predict::ensemble_means(&self.members, &features, base)?
             }
             FlowOutcomeBase::Quantized(_) => self
                 .predict_quantized_proba(x)?
@@ -1697,9 +1707,10 @@ impl Estimator for FlowPartitionTree {
                 })
                 .collect::<Result<Vec<_>, _>>()?,
         };
-        DataFrame::new(vec![
-            Series::new(original_target_name(&y_col).into(), means).into(),
-        ])
+        PTFrame::from_columns([(
+            original_target_name(&y_col),
+            Arc::new(Float64Array::from(means)) as ArrayRef,
+        )])
         .map_err(|error| PredictError::Numerical(error.to_string()))
     }
 }
@@ -1792,29 +1803,24 @@ fn holdout_indices(
     (training, validation)
 }
 
-/// Row-subset a DataFrame by positional indices.
-fn take_rows(df: &DataFrame, idx: &[usize]) -> Result<DataFrame, FitError> {
-    let idx_vec: Vec<IdxSize> = idx.iter().map(|&i| i as IdxSize).collect();
-    let ca = IdxCa::from_vec(PlSmallStr::from_str("idx"), idx_vec);
-    df.take(&ca)
-        .map_err(|e| FitError::InvalidInput(e.to_string()))
+fn take_rows(frame: &PTFrame, indices: &[usize]) -> Result<PTFrame, FitError> {
+    frame.take(indices).map_err(FitError::InvalidInput)
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::flow::test_frame::floats;
+    use arrow_array::cast::AsArray;
+
     use super::super::flow_target_name;
     use super::*;
     use crate::cell::Cell;
     use crate::dataset_view::{DatasetView, QuantizedContinuousSpec};
-    use crate::flow::dataset::FlowDatasetView;
     use crate::flow::layer::FlowLayer;
-    use crate::flow::projected_builder::build_projected_tree;
-    use crate::flow::projected_dataset::ProjectedFlowDataset;
-    use crate::loss::{CellStats, ConditionalLogLoss, SplitObjective};
+    use crate::loss::{CellStats, SplitObjective};
     use crate::rule::{DynRule, DynValue};
     use crate::split_result::SplitKind;
     use crate::tree::{FittedNode, Tree};
-    use crate::tree_builder::TreeBuilder;
     use crate::x_split::XSplitBackend;
 
     const DENSITY_EQUIVALENCE_ABSOLUTE_TOLERANCE: f64 = 1e-10;
@@ -1899,8 +1905,8 @@ mod tests {
 
     #[test]
     fn flow_fit_rejects_nonfinite_or_negative_min_gain() {
-        let x = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-        let y = df!["y" => [0.0, 0.25, 0.75, 1.0]].unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats([0.0, 0.25, 0.75, 1.0]))]).unwrap();
         for min_gain in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let error = FlowPartitionTree {
                 n_rounds: 1,
@@ -1951,11 +1957,11 @@ mod tests {
         eta: f64,
         split_gain_mode: FlowSplitGainMode,
     ) -> FlowPartitionTree {
-        let x = df!["x" => vec![0.0; 15]].unwrap();
+        let x = PTFrame::from_columns([("x", floats(vec![0.0; 15]))]).unwrap();
         let mut outcomes = vec![0.0];
         outcomes.extend(vec![0.5; 7]);
         outcomes.extend(vec![1.0; 7]);
-        let y = df!["y" => outcomes].unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
         let mut estimator = FlowPartitionTree {
             n_rounds: 1,
             n_members: 1,
@@ -2012,8 +2018,10 @@ mod tests {
 
     #[test]
     fn split_gain_modes_reject_objectives_without_supported_stationary_points() {
-        let x = df!["x" => [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]].unwrap();
-        let y = df!["y" => [0.1, 0.2, 0.8, 0.9, 0.15, 0.85, 0.3, 0.7]].unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]))])
+            .unwrap();
+        let y = PTFrame::from_columns([("y", floats([0.1, 0.2, 0.8, 0.9, 0.15, 0.85, 0.3, 0.7]))])
+            .unwrap();
         for mode in [
             FlowSplitGainMode::SmoothingAware,
             FlowSplitGainMode::LearningRateAware,
@@ -2146,7 +2154,7 @@ mod tests {
                     .iter()
                     .all(|split| split.gain.is_finite())
         }));
-        for distribution in estimator.predict_density_grid(&x.head(Some(5))).unwrap() {
+        for distribution in estimator.predict_density_grid(&x.slice(0, 5)).unwrap() {
             let mass = distribution
                 .pdf_segments()
                 .iter()
@@ -2162,8 +2170,10 @@ mod tests {
             objective: SplitObjective::SkewKl { weight: 1.0 },
             ..Default::default()
         };
-        let x = df!["x" => [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]].unwrap();
-        let y = df!["y" => [0.1, 0.2, 0.8, 0.9, 0.15, 0.85, 0.3, 0.7]].unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]))])
+            .unwrap();
+        let y = PTFrame::from_columns([("y", floats([0.1, 0.2, 0.8, 0.9, 0.15, 0.85, 0.3, 0.7]))])
+            .unwrap();
         assert!(
             estimator
                 .fit_frames(&x, &y)
@@ -2175,8 +2185,10 @@ mod tests {
 
     #[test]
     fn flow_continuous_fit_accepts_every_split_objective() {
-        let x = df!["x" => [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]].unwrap();
-        let y = df!["y" => [0.1, 0.2, 0.8, 0.9, 0.15, 0.85, 0.3, 0.7]].unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]))])
+            .unwrap();
+        let y = PTFrame::from_columns([("y", floats([0.1, 0.2, 0.8, 0.9, 0.15, 0.85, 0.3, 0.7]))])
+            .unwrap();
         for objective in [
             SplitObjective::Nll,
             SplitObjective::Mise,
@@ -2194,25 +2206,26 @@ mod tests {
             estimator.fit_frames(&x, &y).unwrap();
             assert_eq!(estimator.members.len(), 1);
             assert_eq!(estimator.members[0].layers.len(), 1);
-            let prediction = estimator._predict_impl(&x).unwrap();
+            let prediction = estimator.predict(&x).unwrap();
             assert!(
                 prediction
-                    .column("y")
+                    .batch()
+                    .column_by_name("y")
                     .unwrap()
-                    .f64()
-                    .unwrap()
-                    .into_no_null_iter()
+                    .as_primitive::<arrow_array::types::Float64Type>()
+                    .iter()
+                    .map(Option::unwrap)
                     .all(f64::is_finite)
             );
         }
     }
 
     fn fit_flow_objective_ranking_fixture(objective: Option<SplitObjective>) -> FlowPartitionTree {
-        let x = df!["x" => vec![0.0; 26]].unwrap();
+        let x = PTFrame::from_columns([("x", floats(vec![0.0; 26]))]).unwrap();
         let mut outcomes = vec![0.0; 14];
         outcomes.extend(vec![0.5; 11]);
         outcomes.push(1.0);
-        let y = df!["y" => outcomes].unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
         let mut estimator = FlowPartitionTree {
             n_rounds: 1,
             n_members: 1,
@@ -2293,9 +2306,10 @@ mod tests {
 
     #[test]
     fn fit_requires_exactly_one_target_column() {
-        let x = df!["x" => [0.0, 1.0]].unwrap();
-        let empty_y = DataFrame::empty();
-        let multiple_y = df!["y" => [0.0, 1.0], "z" => [1.0, 2.0]].unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 1.0]))]).unwrap();
+        let empty_y = x.select(&[]).unwrap();
+        let multiple_y =
+            PTFrame::from_columns([("y", floats([0.0, 1.0])), ("z", floats([1.0, 2.0]))]).unwrap();
 
         let empty_error = FlowPartitionTree::default()
             .fit_frames(&x, &empty_y)
@@ -2318,7 +2332,11 @@ mod tests {
 
     #[test]
     fn fit_rejects_nonfinite_target_outcomes_with_original_rows() {
-        let x = df!["x" => (0..21).map(|row| row as f64).collect::<Vec<_>>()].unwrap();
+        let x = PTFrame::from_columns([(
+            "x",
+            floats((0..21).map(|row| row as f64).collect::<Vec<_>>()),
+        )])
+        .unwrap();
         for dtype_overrides in [HashMap::new(), quantized_override(0.5)] {
             for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
                 // This ordering is the smallest prefix of the seeded Python
@@ -2328,7 +2346,7 @@ mod tests {
                     9.0, 7.0, 16.0, 8.0, 14.0, 11.0, 15.0,
                 ];
                 outcomes[5] = invalid;
-                let y = df!["y" => outcomes].unwrap();
+                let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
                 let error = FlowPartitionTree {
                     n_rounds: 1,
                     n_members: 1,
@@ -2340,7 +2358,7 @@ mod tests {
                 let FitError::InvalidInput(message) = error else {
                     panic!("expected FitError::InvalidInput, got {error:?}");
                 };
-                assert!(message.contains("must be finite"), "{message}");
+                assert!(message.contains("finite"), "{message}");
                 assert!(message.contains("row 5"), "{message}");
             }
         }
@@ -2348,8 +2366,9 @@ mod tests {
 
     #[test]
     fn fit_rejects_null_target_at_its_original_row() {
-        let x = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-        let y = df!["y" => [Some(0.0), Some(1.0), None, Some(3.0)]].unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats([Some(0.0), Some(1.0), None, Some(3.0)]))])
+            .unwrap();
         let error = FlowPartitionTree {
             n_rounds: 1,
             ..Default::default()
@@ -2369,8 +2388,12 @@ mod tests {
         let (_, validation) = holdout_indices(n_rows, 8, Some(seed));
         let mut outcomes = vec![0.0; n_rows];
         outcomes[validation[0]] = 100.0;
-        let x = df!["x" => (0..n_rows).map(|row| row as f64).collect::<Vec<_>>()].unwrap();
-        let y = df!["y" => outcomes].unwrap();
+        let x = PTFrame::from_columns([(
+            "x",
+            floats((0..n_rows).map(|row| row as f64).collect::<Vec<_>>()),
+        )])
+        .unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
         let mut estimator = FlowPartitionTree {
             n_rounds: 1,
             n_members: 1,
@@ -2397,8 +2420,16 @@ mod tests {
     #[test]
     fn quantized_fit_exposes_one_telemetry_record_per_attempted_round() {
         let n_rows = 16;
-        let x = df!["x" => (0..n_rows).map(|row| row as f64).collect::<Vec<_>>()].unwrap();
-        let y = df!["y" => (0..n_rows).map(|row| (row % 4) as f64).collect::<Vec<_>>()].unwrap();
+        let x = PTFrame::from_columns([(
+            "x",
+            floats((0..n_rows).map(|row| row as f64).collect::<Vec<_>>()),
+        )])
+        .unwrap();
+        let y = PTFrame::from_columns([(
+            "y",
+            floats((0..n_rows).map(|row| (row % 4) as f64).collect::<Vec<_>>()),
+        )])
+        .unwrap();
         let mut estimator = FlowPartitionTree {
             n_rounds: 2,
             n_members: 1,
@@ -2430,8 +2461,12 @@ mod tests {
         let (_, validation) = holdout_indices(n_rows, 8, Some(seed));
         let mut outcomes = vec![0.0; n_rows];
         outcomes[validation[0]] = 100.0;
-        let x = df!["x" => (0..n_rows).map(|row| row as f64).collect::<Vec<_>>()].unwrap();
-        let y = df!["y" => outcomes].unwrap();
+        let x = PTFrame::from_columns([(
+            "x",
+            floats((0..n_rows).map(|row| row as f64).collect::<Vec<_>>()),
+        )])
+        .unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
         for validation_criterion in [ValidationCriterion::Mae, ValidationCriterion::Crps] {
             let mut estimator = FlowPartitionTree {
                 n_rounds: 1,
@@ -2459,8 +2494,8 @@ mod tests {
 
     #[test]
     fn quantized_target_uses_equal_base_mass_across_the_grid() {
-        let x = df!["x" => [0.0, 1.0, 2.0, 3.0, 4.0]].unwrap();
-        let y = df!["y" => [-1.0, 0.0, 0.0, 1.0, 1.0]].unwrap();
+        let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0, 4.0]))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats([-1.0, 0.0, 0.0, 1.0, 1.0]))]).unwrap();
 
         for base_cdf_kind in [
             BaseCdfKind::Marginal,
@@ -2726,13 +2761,6 @@ mod tests {
         serde_json::to_vec(&serde_json::to_value(value).unwrap()).unwrap()
     }
 
-    fn continuous_train(prepared: &PreparedFlowFit) -> &[f64] {
-        let PreparedFlowTarget::Continuous { train, .. } = &prepared.target else {
-            panic!("continuous fixture must prepare continuous training states")
-        };
-        train
-    }
-
     #[test]
     fn prepared_member_inputs_borrow_the_same_shared_fit_artifacts() {
         let (x, y) = toy_data(80);
@@ -2794,29 +2822,25 @@ mod tests {
         );
 
         let (_, prepared) = est.prepare_fit(&x, &y, None, None).unwrap();
-        let direct = FlowFeatureView::new(&x, &est.dtype_overrides).unwrap();
+        let direct = NativeDataset::presorted(&x, &est.dtype_overrides).unwrap();
 
+        assert_eq!(prepared.training_features.n_rows(), direct.n_rows());
         assert_eq!(
-            prepared.training_features.dataset().n_rows(),
-            direct.dataset().n_rows()
+            prepared.training_features.column_names(),
+            direct.column_names()
         );
-        assert_eq!(
-            prepared.training_features.dataset().column_names(),
-            direct.dataset().column_names()
-        );
-        for name in direct.dataset().column_names() {
+        for name in direct.column_names() {
             assert_eq!(
                 prepared
                     .training_features
-                    .dataset()
                     .column(name)
                     .unwrap()
                     .logical_dtype(),
-                direct.dataset().column(name).unwrap().logical_dtype(),
+                direct.column(name).unwrap().logical_dtype(),
             );
             assert_eq!(
-                prepared.training_features.dataset().sorted_indices(name),
-                direct.dataset().sorted_indices(name)
+                prepared.training_features.sorted_indices(name),
+                direct.sorted_indices(name)
             );
         }
     }
@@ -2938,21 +2962,21 @@ mod tests {
         );
     }
 
-    fn toy_data(n: usize) -> (DataFrame, DataFrame) {
+    fn toy_data(n: usize) -> (PTFrame, PTFrame) {
         let x: Vec<f64> = (0..n).map(|i| (i % 10) as f64).collect();
         // Heteroscedastic-ish target depending on x.
         let y: Vec<f64> = (0..n)
             .map(|i| (i % 10) as f64 + ((i % 3) as f64) * 0.5)
             .collect();
-        let xdf = df!["x0" => x].unwrap();
-        let ydf = df!["y" => y].unwrap();
+        let xdf = PTFrame::from_columns([("x0", floats(x))]).unwrap();
+        let ydf = PTFrame::from_columns([("y", floats(y))]).unwrap();
         (xdf, ydf)
     }
 
     #[test]
     fn balanced_ensemble_maps_match_all_member_oracle() {
         let (x, y) = toy_data(160);
-        let query = x.head(Some(16));
+        let query = x.slice(0, 16);
 
         for n_members in [1_usize, 3, 9, 17] {
             let mut estimator = FlowPartitionTree {
@@ -2967,7 +2991,7 @@ mod tests {
             assert_eq!(estimator.n_members(), n_members);
 
             let expected = estimator.ensemble_terminal_maps_reference(&query).unwrap();
-            let view = PolarsDatasetView::new(&query);
+            let view = NativeDataset::presorted(&query, &Default::default()).unwrap();
             let actual = predict::ensemble_terminal_maps(&estimator.members, &view).unwrap();
             assert_eq!(actual.len(), query.height());
             assert_eq!(expected.len(), query.height());
@@ -3003,7 +3027,7 @@ mod tests {
             ..Default::default()
         };
         estimator.fit_frames(&x, &y).unwrap();
-        let query = x.head(Some(24));
+        let query = x.slice(0, 24);
         let outcomes = (0..query.height())
             .map(|row| -1.0 + row as f64 / 8.0)
             .collect::<Vec<_>>();
@@ -3020,7 +3044,7 @@ mod tests {
             .iter()
             .map(|&outcome| base.probability(outcome))
             .collect::<Vec<_>>();
-        let view = PolarsDatasetView::new(&query);
+        let view = NativeDataset::presorted(&query, &Default::default()).unwrap();
         let direct =
             predict::ensemble_transport_values(&estimator.members, &view, &initial_values).unwrap();
         let public = estimator.predict_cdf(&query, &outcomes).unwrap();
@@ -3034,7 +3058,7 @@ mod tests {
     #[test]
     fn direct_ensemble_means_match_exact_distribution() {
         let (x, y) = toy_data(160);
-        let query = x.head(Some(24));
+        let query = x.slice(0, 24);
 
         for base_kind in [
             BaseCdfKind::Affine,
@@ -3060,7 +3084,7 @@ mod tests {
                 .iter()
                 .map(|distribution| distribution.mean_vector()[&target_name][0])
                 .collect::<Vec<_>>();
-            let view = PolarsDatasetView::new(&query);
+            let view = NativeDataset::presorted(&query, &Default::default()).unwrap();
             let direct = predict::ensemble_means(
                 &estimator.members,
                 &view,
@@ -3070,11 +3094,12 @@ mod tests {
             let public = estimator
                 .predict(&query)
                 .unwrap()
-                .column("y")
+                .batch()
+                .column_by_name("y")
                 .unwrap()
-                .f64()
-                .unwrap()
-                .into_no_null_iter()
+                .as_primitive::<arrow_array::types::Float64Type>()
+                .iter()
+                .map(Option::unwrap)
                 .collect::<Vec<_>>();
             let tolerance = 1e-9;
 
@@ -3155,6 +3180,7 @@ mod tests {
                 hi: 1.0,
             })),
             target_kind: Some(FlowTargetKind::Continuous),
+            feature_schema: Some(vec![("x0".into(), LogicalDType::Continuous)]),
             feature_category_labels: Some(HashMap::new()),
             members: vec![
                 FlowMember {
@@ -3185,8 +3211,8 @@ mod tests {
     fn conditional_queries_follow_the_layer_chain_rule_on_the_outcome_scale() {
         let mut estimator = only_member(&hand_built_two_member_estimator(), 0);
         estimator.members[0].layers = vec![hand_built_layer(0.5, 0.25)];
-        let x = df!["x" => [1.0, 2.0]].unwrap();
-        let y = df!["y" => [0.25, 0.75]].unwrap();
+        let x = PTFrame::from_columns([("x0", floats([1.0, 2.0]))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats([0.25, 0.75]))]).unwrap();
         for (expected_pdf, expected_cdf) in [
             ([0.5, 1.5], [0.125, 0.625]),
             ([0.25, 2.25], [0.0625, 0.4375]),
@@ -3199,11 +3225,12 @@ mod tests {
                 (
                     laws.quantile(&expected_cdf)
                         .unwrap()
-                        .column("y")
+                        .batch()
+                        .column_by_name("y")
                         .unwrap()
-                        .f64()
-                        .unwrap()
-                        .into_no_null_iter()
+                        .as_primitive::<arrow_array::types::Float64Type>()
+                        .iter()
+                        .map(Option::unwrap)
                         .collect(),
                     [0.25, 0.75],
                 ),
@@ -3225,6 +3252,7 @@ mod tests {
         let domain_idx = base.domain_indices();
         FlowPartitionTree {
             base_cdf: Some(FlowOutcomeBase::Quantized(base)),
+            feature_schema: Some(vec![("x".into(), LogicalDType::Continuous)]),
             target_kind: Some(FlowTargetKind::QuantizedContinuous {
                 resolution: 1.0,
                 domain_idx,
@@ -3262,8 +3290,8 @@ mod tests {
         let ensemble = hand_built_two_member_estimator();
         let first = only_member(&ensemble, 0);
         let second = only_member(&ensemble, 1);
-        let query = df!["x0" => [0.0, 1.0, 2.0]].unwrap();
-        let view = PolarsDatasetView::new(&query);
+        let query = PTFrame::from_columns([("x0", floats([0.0, 1.0, 2.0]))]).unwrap();
+        let view = NativeDataset::presorted(&query, &Default::default()).unwrap();
         let first_maps = first.members[0].terminal_maps(&view).unwrap();
         let second_maps = second.members[0].terminal_maps(&view).unwrap();
         let ensemble_density = ensemble.predict_density_grid(&query).unwrap();
@@ -3293,7 +3321,7 @@ mod tests {
     #[test]
     fn ensemble_quantile_inverts_the_mixture_instead_of_averaging_member_quantiles() {
         let ensemble = hand_built_two_member_estimator();
-        let query = df!["x0" => [0.0]].unwrap();
+        let query = PTFrame::from_columns([("x0", floats([0.0]))]).unwrap();
 
         let mixture_median = ensemble.predict_quantiles(&query, &[0.5]).unwrap()[0][0];
         let first_median = only_member(&ensemble, 0)
@@ -3310,7 +3338,7 @@ mod tests {
     #[test]
     fn quantized_ensemble_quantile_inverts_mixture_instead_of_averaging_members() {
         let ensemble = hand_built_two_member_quantized_estimator();
-        let query = df!["x" => [0.0]].unwrap();
+        let query = PTFrame::from_columns([("x", floats([0.0]))]).unwrap();
 
         let mixture = ensemble.predict_quantiles(&query, &[0.5]).unwrap()[0][0];
         let first = only_member(&ensemble, 0)
@@ -3332,7 +3360,7 @@ mod tests {
         let mut estimator = hand_built_two_member_estimator();
         estimator.members[0].layers = vec![hand_built_layer(low, 0.2)];
         estimator.members[1].layers = vec![hand_built_layer(high, 0.9)];
-        let query = df!["x0" => [0.0]].unwrap();
+        let query = PTFrame::from_columns([("x0", floats([0.0]))]).unwrap();
 
         let segments = estimator.predict_unit_density_segments(&query).unwrap();
         let averaged = estimator.ensemble_terminal_maps(&query).unwrap();
@@ -3362,12 +3390,12 @@ mod tests {
             ..Default::default()
         };
         estimator.fit_frames(&x, &y).unwrap();
-        let query = df!["x0" => [1.0, 4.0, 8.0]].unwrap();
+        let query = PTFrame::from_columns([("x0", floats([1.0, 4.0, 8.0]))]).unwrap();
         let outcomes = [1.5, 5.0, 8.5];
         let alphas = [0.1, 0.5, 0.9];
         let base = estimator.continuous_base().unwrap();
         let terminal_maps = estimator.members[0]
-            .terminal_maps(&PolarsDatasetView::new(&query))
+            .terminal_maps(&NativeDataset::presorted(&query, &Default::default()).unwrap())
             .unwrap();
 
         let cdf = estimator.predict_cdf(&query, &outcomes).unwrap();
@@ -3579,8 +3607,14 @@ mod tests {
         let outcomes: Vec<f64> = (0..n)
             .map(|row| x0[row] + 0.4 * x1[row] + ((row * 11) % 7) as f64 * (0.1 + x0[row] / 32.0))
             .collect();
-        let x = df!["x0" => x0, "x1" => x1, "x2" => x2, "x3" => x3].unwrap();
-        let y = df!["y" => outcomes].unwrap();
+        let x = PTFrame::from_columns([
+            ("x0", floats(x0)),
+            ("x1", floats(x1)),
+            ("x2", floats(x2)),
+            ("x3", floats(x3)),
+        ])
+        .unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
         for backend in [XSplitBackend::Exact, XSplitBackend::Histogram] {
             for quantized in [false, true] {
                 let fit = || {
@@ -3704,8 +3738,8 @@ mod tests {
                 2.0 * a + 1.5 * b * b - 0.75 * b + noise * (0.2 + a)
             })
             .collect();
-        let x = df!["x0" => x0, "x1" => x1].unwrap();
-        let y = df!["y" => y].unwrap();
+        let x = PTFrame::from_columns([("x0", floats(x0)), ("x1", floats(x1))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats(y))]).unwrap();
         let mut estimator = FlowPartitionTree {
             n_rounds: 30,
             n_members: 1,
@@ -3742,16 +3776,16 @@ mod tests {
         // Keep the exact backend's prediction surface covered alongside the
         // fit-state determinism checks above. Two covariate points, each evaluated at
         // increasing outcomes, exercise real (non-endpoint) CDF values.
-        let query = df![
-            "x0" => vec![0.15, 0.15, 0.15, 0.85, 0.85, 0.85],
-            "x1" => vec![0.25, 0.25, 0.25, 0.70, 0.70, 0.70],
-        ]
+        let query = PTFrame::from_columns([
+            ("x0", floats(vec![0.15, 0.15, 0.15, 0.85, 0.85, 0.85])),
+            ("x1", floats(vec![0.25, 0.25, 0.25, 0.70, 0.70, 0.70])),
+        ])
         .unwrap();
         let outcomes = [0.0, 1.0, 2.0, 0.0, 1.0, 2.0];
         let cdf = estimator.predict_cdf(&query, &outcomes).unwrap();
         let base = estimator.continuous_base().unwrap();
         let terminal_maps = estimator.members[0]
-            .terminal_maps(&PolarsDatasetView::new(&query))
+            .terminal_maps(&NativeDataset::presorted(&query, &Default::default()).unwrap())
             .unwrap();
         for (row, ((&actual, map), &outcome)) in
             cdf.iter().zip(&terminal_maps).zip(&outcomes).enumerate()
@@ -3796,8 +3830,8 @@ mod tests {
 
     #[test]
     fn fit_rejects_empty_target_without_validation() {
-        let x = df!["x0" => Vec::<f64>::new()].unwrap();
-        let y = df!["y" => Vec::<f64>::new()].unwrap();
+        let x = PTFrame::from_columns([("x0", floats(Vec::<f64>::new()))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats(Vec::<f64>::new()))]).unwrap();
         let mut est = FlowPartitionTree::default();
 
         let err = est.fit_frames(&x, &y).unwrap_err();
@@ -3807,8 +3841,8 @@ mod tests {
 
     #[test]
     fn fit_rejects_empty_target_before_validation_split() {
-        let x = df!["x0" => Vec::<f64>::new()].unwrap();
-        let y = df!["y" => Vec::<f64>::new()].unwrap();
+        let x = PTFrame::from_columns([("x0", floats(Vec::<f64>::new()))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats(Vec::<f64>::new()))]).unwrap();
         let mut est = FlowPartitionTree {
             validation_fraction: Some(0.2),
             ..Default::default()
@@ -3906,7 +3940,7 @@ mod tests {
             }
         }
 
-        let query = x.head(Some(20));
+        let query = x.slice(0, 20);
         let outcomes = vec![5.0; query.height()];
         assert_eq!(
             first.predict_cdf(&query, &outcomes).unwrap(),
@@ -3983,7 +4017,9 @@ mod tests {
             is_validation[idx] = true;
         }
 
-        let x = df!["x0" => (0..n).map(|i| i as f64).collect::<Vec<_>>()].unwrap();
+        let x =
+            PTFrame::from_columns([("x0", floats((0..n).map(|i| i as f64).collect::<Vec<_>>()))])
+                .unwrap();
         let outcomes: Vec<f64> = (0..n)
             .map(|i| {
                 if is_validation[i] {
@@ -3993,7 +4029,7 @@ mod tests {
                 }
             })
             .collect();
-        let y = df!["y" => outcomes].unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
         let mut est = FlowPartitionTree {
             n_rounds: 1,
             base_cdf_kind: BaseCdfKind::Marginal,
@@ -4034,8 +4070,8 @@ mod tests {
             .map(|i| if is_validation[i] { i as f64 } else { 0.0 })
             .collect();
         let outcomes: Vec<f64> = (0..n).map(|i| (i % 9) as f64).collect();
-        let x = df!["validation_only_signal" => signal].unwrap();
-        let y = df!["y" => outcomes].unwrap();
+        let x = PTFrame::from_columns([("validation_only_signal", floats(signal))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
         for x_split_backend in [XSplitBackend::Exact, XSplitBackend::Histogram] {
             let mut est = FlowPartitionTree {
                 n_rounds: 2,
@@ -4103,10 +4139,12 @@ mod tests {
         let outcomes: Vec<f64> = (0..n)
             .map(|row| x0[row] + 0.35 * x1[row] + ((row * 13) % 5) as f64 * 0.2)
             .collect();
-        let reference_x = df!["x0" => x0, "x1" => x1].unwrap();
-        let outlier_x = df!["x0" => x0_outlier, "x1" => x1_outlier].unwrap();
-        let y = df!["y" => outcomes].unwrap();
-        let fit = |features: &DataFrame| {
+        let reference_x = PTFrame::from_columns([("x0", floats(x0)), ("x1", floats(x1))]).unwrap();
+        let outlier_x =
+            PTFrame::from_columns([("x0", floats(x0_outlier)), ("x1", floats(x1_outlier))])
+                .unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
+        let fit = |features: &PTFrame| {
             let mut estimator = FlowPartitionTree {
                 n_rounds: 1,
                 max_depth: 4,
@@ -4191,12 +4229,12 @@ mod tests {
             outcomes[row] = 4.0 * category as f64 + (position % 2) as f64;
         }
 
-        let categories = FrozenCategories::new(["a", "b", "c"]).unwrap();
-        let category = Series::new("category".into(), labels)
-            .cast(&DataType::from_frozen_categories(categories))
-            .unwrap();
-        let x = DataFrame::new(vec![category.into()]).unwrap();
-        let y = df!["y" => outcomes.clone()].unwrap();
+        let x = PTFrame::from_columns([(
+            "category",
+            Arc::new(arrow_array::StringArray::from(labels)) as ArrayRef,
+        )])
+        .unwrap();
+        let y = PTFrame::from_columns([("y", floats(outcomes.clone()))]).unwrap();
         let mut est = FlowPartitionTree {
             n_rounds: 1,
             learning_rate: 1.0.into(),
@@ -4210,11 +4248,14 @@ mod tests {
         est.fit_frames(&x, &y).unwrap();
 
         let x_train = take_rows(&x, &training).unwrap();
-        let training_labels = PolarsDatasetView::new(&x_train).category_labels();
+        let training_labels = NativeDataset::presorted(&x_train, &Default::default())
+            .unwrap()
+            .category_labels();
         let x_validation = take_rows(&x, &validation).unwrap();
         let aligned_validation_view =
-            PolarsDatasetView::with_category_labels(&x_validation, &training_labels);
-        let independently_coded_validation_view = PolarsDatasetView::new(&x_validation);
+            NativeDataset::prediction(&x_validation, &training_labels, &HashMap::new()).unwrap();
+        let independently_coded_validation_view =
+            NativeDataset::presorted(&x_validation, &Default::default()).unwrap();
         let base = est.continuous_base().unwrap();
         let u_validation: Vec<f64> = validation
             .iter()
@@ -4295,7 +4336,7 @@ mod tests {
         // The composed CDF must be a valid, monotone non-decreasing map into [0,1]
         // over a sorted grid of y at a fixed x.
         let ys: Vec<f64> = (0..=20).map(|i| i as f64 * 0.5).collect();
-        let xq = df!["x0" => vec![4.0_f64; ys.len()]].unwrap();
+        let xq = PTFrame::from_columns([("x0", floats(vec![4.0_f64; ys.len()]))]).unwrap();
         let cdfs = est.predict_cdf(&xq, &ys).unwrap();
         let mut prev = f64::NEG_INFINITY;
         for &c in &cdfs {
@@ -4320,7 +4361,7 @@ mod tests {
         est.fit_frames(&x, &y).unwrap();
 
         // Single query row.
-        let xq = x.head(Some(1));
+        let xq = x.slice(0, 1);
         let dist = est.predict_density_grid(&xq).unwrap().remove(0);
         let mut segs = dist.pdf_segments(); // (density, low, high)
         segs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
@@ -4387,7 +4428,7 @@ mod tests {
             ..Default::default()
         };
         est.fit_frames(&x, &y).unwrap();
-        let query = x.head(Some(20));
+        let query = x.slice(0, 20);
 
         let reference = est.predict_unit_density_segments_reference(&query).unwrap();
         let optimized = est.predict_unit_density_segments(&query).unwrap();
@@ -4456,7 +4497,7 @@ mod tests {
         };
         est.fit_frames(&x, &y).unwrap();
         // Query a few points.
-        let xq = df!["x0" => vec![2.0, 5.0, 8.0]].unwrap();
+        let xq = PTFrame::from_columns([("x0", floats(vec![2.0, 5.0, 8.0]))]).unwrap();
         let yq = vec![2.0, 5.5, 8.0];
         let cdfs = est.predict_cdf(&xq, &yq).unwrap();
         for &c in &cdfs {
@@ -4479,8 +4520,12 @@ mod tests {
         let fitted = est.fit(&x, &y, None).unwrap();
         let out = fitted.predict(&x).unwrap();
         assert_eq!(out.width(), 1);
-        let col = out.column("y").unwrap().f64().unwrap();
-        assert!(col.into_no_null_iter().all(|v| v.is_finite()));
+        let col = out
+            .batch()
+            .column_by_name("y")
+            .unwrap()
+            .as_primitive::<arrow_array::types::Float64Type>();
+        assert!(col.iter().map(Option::unwrap).all(|v| v.is_finite()));
     }
 
     #[test]
@@ -4514,7 +4559,7 @@ mod tests {
             est_b.members[0].validation_losses
         );
 
-        let xq = x.head(Some(10));
+        let xq = x.slice(0, 10);
         let cdf_a = est_a.predict_cdf(&xq, &vec![5.0; 10]).unwrap();
         let cdf_b = est_b.predict_cdf(&xq, &vec![5.0; 10]).unwrap();
         assert_eq!(cdf_a, cdf_b);

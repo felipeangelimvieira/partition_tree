@@ -6,11 +6,12 @@ use std::time::Instant;
 use estimators::api::{FitError, PredictError};
 use serde::{Deserialize, Serialize};
 
-use crate::dataset_view::{DatasetView, PolarsDatasetView};
+use crate::dataset_view::DatasetView;
+use crate::dataset_view::NativeDataset;
 use crate::dtype_plugin::DTypeRegistry;
 #[cfg(feature = "flow-fit-telemetry")]
 use crate::flow::FlowRoundTelemetry;
-use crate::flow::dataset::{FlowDatasetView, FlowFeatureView};
+use crate::flow::dataset::FlowDatasetView;
 use crate::flow::fiber_law::ProjectedLaw;
 use crate::flow::flow_tree::FlowPartitionTree;
 use crate::flow::interval_state::ProjectedObservation;
@@ -44,7 +45,9 @@ pub struct FlowMember {
 impl FlowMember {
     pub(super) fn fitted_layers(&self) -> Result<&[FlowLayer], PredictError> {
         if self.layers.is_empty() {
-            Err(PredictError::Numerical("fitted flow member has no retained layers".into()))
+            Err(PredictError::Numerical(
+                "fitted flow member has no retained layers".into(),
+            ))
         } else {
             Ok(&self.layers)
         }
@@ -65,14 +68,14 @@ impl FlowMember {
     #[cfg(test)]
     pub(crate) fn terminal_maps(
         &self,
-        view: &PolarsDatasetView,
+        view: &dyn DatasetView,
     ) -> Result<Vec<PiecewiseLinearMap>, PredictError> {
         self.terminal_maps_with_parallelism(view, true)
     }
 
     pub(super) fn terminal_maps_with_parallelism(
         &self,
-        view: &PolarsDatasetView,
+        view: &dyn DatasetView,
         parallel: bool,
     ) -> Result<Vec<PiecewiseLinearMap>, PredictError> {
         self.fitted_layers()?;
@@ -85,7 +88,7 @@ impl FlowMember {
 
     pub(crate) fn transport_values(
         &self,
-        view: &PolarsDatasetView,
+        view: &dyn DatasetView,
         initial_values: &[f64],
     ) -> Result<Vec<f64>, PredictError> {
         self.fitted_layers()?;
@@ -143,7 +146,7 @@ impl FlowMember {
 
     fn try_terminal_maps(
         &self,
-        view: &PolarsDatasetView,
+        view: &dyn DatasetView,
         parallel: bool,
     ) -> Result<Vec<PiecewiseLinearMap>, PredictError> {
         let mut maps = compose_layer_range(&self.layers, view, parallel)?;
@@ -171,7 +174,7 @@ impl FlowMember {
     #[cfg(test)]
     pub(crate) fn terminal_maps_reference(
         &self,
-        view: &PolarsDatasetView,
+        view: &dyn DatasetView,
     ) -> Result<Vec<PiecewiseLinearMap>, PredictError> {
         let maps_by_layer = self
             .layers
@@ -193,7 +196,7 @@ impl FlowMember {
 
 fn compose_layer_range(
     layers: &[FlowLayer],
-    view: &PolarsDatasetView,
+    view: &dyn DatasetView,
     parallel: bool,
 ) -> Result<Vec<Option<PiecewiseLinearMap>>, PredictError> {
     match layers {
@@ -274,7 +277,7 @@ pub(super) fn validate_terminal_map(map: &PiecewiseLinearMap) -> Result<(), Pred
 }
 
 pub(super) struct MemberFitInputs<'a> {
-    pub training_features: &'a FlowFeatureView,
+    pub training_features: &'a NativeDataset,
     pub initial_u_train: &'a [f64],
     pub validation: Option<ContinuousValidationInputs<'a>>,
     pub x_strategy: Option<&'a dyn XSplitStrategy>,
@@ -283,13 +286,13 @@ pub(super) struct MemberFitInputs<'a> {
 }
 
 pub(super) struct ContinuousValidationInputs<'a> {
-    pub view: &'a PolarsDatasetView,
+    pub view: &'a dyn DatasetView,
     pub payload: ContinuousValidationPayload<'a>,
 }
 
 pub(super) struct ProjectedMemberFitInputs<'a> {
     pub target_policy: ProjectedTargetCandidatePolicy,
-    pub training_features: &'a FlowFeatureView,
+    pub training_features: &'a NativeDataset,
     pub initial_train: &'a [ProjectedObservation],
     pub validation: Option<QuantizedValidationInputs<'a>>,
     pub x_strategy: Option<&'a dyn XSplitStrategy>,
@@ -298,7 +301,7 @@ pub(super) struct ProjectedMemberFitInputs<'a> {
 }
 
 pub(super) struct QuantizedValidationInputs<'a> {
-    pub view: &'a PolarsDatasetView,
+    pub view: &'a dyn DatasetView,
     pub payload: QuantizedValidationPayload<'a>,
 }
 
@@ -551,11 +554,11 @@ fn transport_projected_laws(
 
 #[cfg(test)]
 mod tests {
+    use crate::flow::test_frame::floats;
+    use estimators::PTFrame;
+
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use polars::df;
-    use polars::prelude::DataFrame;
 
     use crate::cell::Cell;
     use crate::dataset_view::{ColumnView, LogicalDTypeKind};
@@ -591,7 +594,7 @@ mod tests {
         }
     }
 
-    fn fitted_member_fixture(n_rounds: usize) -> (FlowMember, DataFrame) {
+    fn fitted_member_fixture(n_rounds: usize) -> (FlowMember, PTFrame) {
         let x0 = (0..96).map(|row| row as f64 / 95.0).collect::<Vec<_>>();
         let x1 = (0..96)
             .map(|row| ((row * 17) % 96) as f64 / 95.0)
@@ -601,8 +604,8 @@ mod tests {
             .zip(&x1)
             .map(|(&a, &b)| 2.0 * a + (3.0 * b).sin())
             .collect::<Vec<_>>();
-        let x = df!["x0" => x0, "x1" => x1].unwrap();
-        let y = df!["y" => y_values].unwrap();
+        let x = PTFrame::from_columns([("x0", floats(x0)), ("x1", floats(x1))]).unwrap();
+        let y = PTFrame::from_columns([("y", floats(y_values))]).unwrap();
         let mut estimator = FlowPartitionTree {
             n_rounds,
             max_depth: 3,
@@ -611,16 +614,16 @@ mod tests {
             ..Default::default()
         };
         estimator.fit_frames(&x, &y).unwrap();
-        (estimator.members.remove(0), x.head(Some(12)))
+        (estimator.members.remove(0), x.slice(0, 12))
     }
 
     #[test]
     fn recursive_terminal_maps_match_layer_matrix_reference() {
         for n_rounds in [1, 6, 15] {
             let (member, query) = fitted_member_fixture(n_rounds);
-            let features = FlowFeatureView::new(&query, &HashMap::new()).unwrap();
-            let expected = member.terminal_maps_reference(features.dataset()).unwrap();
-            let actual = member.terminal_maps(features.dataset()).unwrap();
+            let features = NativeDataset::presorted(&query, &HashMap::new()).unwrap();
+            let expected = member.terminal_maps_reference(&features).unwrap();
+            let actual = member.terminal_maps(&features).unwrap();
 
             assert_eq!(actual.len(), expected.len());
             for (actual, expected) in actual.iter().zip(&expected) {
@@ -638,19 +641,17 @@ mod tests {
     #[test]
     fn direct_member_transport_matches_terminal_map_evaluation() {
         let (member, query) = fitted_member_fixture(7);
-        let features = FlowFeatureView::new(&query, &HashMap::new()).unwrap();
+        let features = NativeDataset::presorted(&query, &HashMap::new()).unwrap();
         let initial = (0..query.height())
             .map(|row| 0.05 + 0.9 * row as f64 / query.height() as f64)
             .collect::<Vec<_>>();
-        let maps = member.terminal_maps_reference(features.dataset()).unwrap();
+        let maps = member.terminal_maps_reference(&features).unwrap();
         let expected = maps
             .iter()
             .zip(&initial)
             .map(|(map, &value)| map.eval(value))
             .collect::<Vec<_>>();
-        let actual = member
-            .transport_values(features.dataset(), &initial)
-            .unwrap();
+        let actual = member.transport_values(&features, &initial).unwrap();
 
         for (actual, expected) in actual.iter().zip(expected) {
             assert!((actual - expected).abs() <= 1e-12);
@@ -660,9 +661,9 @@ mod tests {
     #[test]
     fn direct_member_transport_rejects_row_length_mismatch() {
         let (member, query) = fitted_member_fixture(1);
-        let features = FlowFeatureView::new(&query, &HashMap::new()).unwrap();
+        let features = NativeDataset::presorted(&query, &HashMap::new()).unwrap();
         assert!(matches!(
-            member.transport_values(features.dataset(), &[0.5]),
+            member.transport_values(&features, &[0.5]),
             Err(PredictError::InvalidInput(_))
         ));
     }
@@ -741,11 +742,11 @@ mod tests {
 
     #[test]
     fn projected_fit_stops_after_patience_and_returns_best_prefix() {
-        let training_frame = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-        let validation_frame = df!["x" => [4.0]].unwrap();
+        let training_frame = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+        let validation_frame = PTFrame::from_columns([("x", floats([4.0]))]).unwrap();
         let labels = HashMap::new();
-        let training_features = FlowFeatureView::new(&training_frame, &labels).unwrap();
-        let validation_features = FlowFeatureView::new(&validation_frame, &labels).unwrap();
+        let training_features = NativeDataset::presorted(&training_frame, &labels).unwrap();
+        let validation_features = NativeDataset::presorted(&validation_frame, &labels).unwrap();
         let initial_train = [
             ProjectedObservation::new(0.0, 0.0).unwrap(),
             ProjectedObservation::new(0.25, 0.5).unwrap(),
@@ -771,7 +772,7 @@ mod tests {
                 training_features: &training_features,
                 initial_train: &initial_train,
                 validation: Some(QuantizedValidationInputs {
-                    view: validation_features.dataset(),
+                    view: &validation_features,
                     payload: QuantizedValidationPayload::Nll {
                         initial: &validation_state,
                     },

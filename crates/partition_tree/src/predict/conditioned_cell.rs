@@ -28,9 +28,10 @@ use crate::tree::FittedNode;
 /// let density = cell.conditional_density();
 /// let means = cell.mean_map();
 /// ```
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct ConditionedCell {
     /// Target rules only (column name → DynRule).
+    #[serde(with = "crate::serde::rules")]
     pub target_rules: HashMap<String, Box<dyn DynRule>>,
     /// Conditional mass: $w_{xy} / w_x$ for this cell.
     pub mass: f64,

@@ -3,10 +3,11 @@
 //! ```rust
 //! use estimators::api::Estimator;
 //! use partition_tree::PartitionTree;
-//! use polars::df;
+//! use estimators::PTFrame;
+//! use arrow_array::record_batch;
 //!
-//! let x = df!("x" => [0., 1., 2., 3.]).unwrap();
-//! let y = df!("y" => [0., 0.5, 1., 1.5]).unwrap();
+//! let x = PTFrame::from_batch(record_batch!(("x", Float64, [0., 1., 2., 3.])).unwrap()).unwrap();
+//! let y = PTFrame::from_batch(record_batch!(("y", Float64, [0., 0.5, 1., 1.5])).unwrap()).unwrap();
 //! let model = PartitionTree::with_defaults().fit(&x, &y, None).unwrap();
 //! let density = model.predict_density(&x, &y).unwrap();
 //! assert_eq!(density.len(), x.height());
@@ -27,14 +28,13 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+use estimators::PTFrame;
 use estimators::api::{Estimator, FitError, PredictError};
-use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::artifact::{ArtifactOptions, LoadError, LoadOptions, ModelPersistence, SaveError};
 use crate::binning::{default_max_bins, validate_max_bins};
-use crate::conf::{TARGET_PREFIX, original_target_name, target_name};
-use crate::dataset_view::{LogicalDType, PolarsDatasetView};
+use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::dtype_plugin::DTypeRegistry;
 use crate::estimators::partition_state::{
     PartitionResearchDiagnostics, PartitionTreeFittedState, PartitionTreePredictor,
@@ -42,8 +42,8 @@ use crate::estimators::partition_state::{
 };
 use crate::estimators::target_join::{join_targets, validate_target_dtypes};
 use crate::loss::{ConditionalLogLoss, LossFunc};
-use crate::predict::piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
 use crate::predict::PredictionSchema;
+use crate::predict::piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
 use crate::split_result::SplitRestrictions;
 use crate::tree::SplitRecord;
 use crate::tree_builder::{TreeBuilder, TreeBuilderConfig};
@@ -122,7 +122,8 @@ impl Clone for PartitionTreeParams {
             max_depth: self.max_depth,
             min_samples_split: self.min_samples_split,
             row_subsampling_per_tree: self.row_subsampling_per_tree,
-            row_subsampling_per_tree_with_replacement: self.row_subsampling_per_tree_with_replacement,
+            row_subsampling_per_tree_with_replacement: self
+                .row_subsampling_per_tree_with_replacement,
             col_subsample_per_node: self.col_subsample_per_node,
             max_candidate_split_points: self.max_candidate_split_points,
             x_split_backend: self.x_split_backend,
@@ -154,7 +155,10 @@ impl fmt::Debug for PartitionTreeParams {
             .field("max_depth", &self.max_depth)
             .field("min_samples_split", &self.min_samples_split)
             .field("row_subsampling_per_tree", &self.row_subsampling_per_tree)
-            .field("row_subsampling_per_tree_with_replacement", &self.row_subsampling_per_tree_with_replacement)
+            .field(
+                "row_subsampling_per_tree_with_replacement",
+                &self.row_subsampling_per_tree_with_replacement,
+            )
             .field("col_subsample_per_node", &self.col_subsample_per_node)
             .field(
                 "max_candidate_split_points",
@@ -184,7 +188,8 @@ impl PartialEq for PartitionTreeParams {
             && self.max_depth == other.max_depth
             && self.min_samples_split == other.min_samples_split
             && self.row_subsampling_per_tree == other.row_subsampling_per_tree
-            && self.row_subsampling_per_tree_with_replacement == other.row_subsampling_per_tree_with_replacement
+            && self.row_subsampling_per_tree_with_replacement
+                == other.row_subsampling_per_tree_with_replacement
             && self.col_subsample_per_node == other.col_subsample_per_node
             && self.max_candidate_split_points == other.max_candidate_split_points
             && self.x_split_backend == other.x_split_backend
@@ -373,7 +378,7 @@ impl PartitionTree {
     /// Return a queryable conditional law for each complete feature row.
     pub fn predict_distribution(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<crate::ConditionalDistributions, PredictError> {
         self.predict_marginal(x, &[])
     }
@@ -381,28 +386,31 @@ impl PartitionTree {
     /// Predict the conditional law from all leaves reachable across splits on `over`.
     pub fn predict_marginal(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         over: &[String],
     ) -> Result<crate::ConditionalDistributions, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || {
-            let predictor = self.fitted_predictor()?;
-            let dataset = self.prediction_dataset(x, over)?;
-            let laws = predictor.shared_distributions(&dataset)?;
+        self.with_query(x, Some(over), |predictor, dataset| {
             Ok(crate::ConditionalDistributions::new(
-                predictor.shared_schema().clone(), laws, self.params.n_jobs.clone(),
+                predictor.shared_schema().clone(),
+                predictor.shared_distributions(dataset)?,
+                self.params.n_jobs.clone(),
             ))
         })
     }
 
     /// Evaluate one conditional density per paired feature and target row.
-    pub fn predict_density(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    pub fn predict_density(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.params.n_jobs.install(PredictError::InvalidInput, || {
             let predictor = self.fitted_predictor()?;
             let dataset = self.prediction_dataset(x, &[])?;
-            crate::predict::conditional::paired_density(std::iter::once(predictor), &dataset, y, predictor.schema())
+            crate::predict::conditional::paired_density(
+                std::iter::once(predictor),
+                &dataset,
+                y,
+                predictor.schema(),
+            )
         })
     }
-
 
     /// Predict conditional distributions for every row of `x`.
     ///
@@ -411,7 +419,7 @@ impl PartitionTree {
     /// `pdf_segments`, `category_probabilities`, etc.
     pub fn predict_proba(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<PiecewiseConstantDistribution>, PredictError> {
         self.predict_proba_marginal(x, &[])
     }
@@ -419,7 +427,7 @@ impl PartitionTree {
     /// Return the target cells reached by the supplied features, combining both branches at omitted splits.
     pub fn predict_proba_marginal(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         over: &[String],
     ) -> Result<Vec<PiecewiseConstantDistribution>, PredictError> {
         self.params.n_jobs.install(PredictError::InvalidInput, || {
@@ -430,11 +438,13 @@ impl PartitionTree {
     }
 
     /// Predict mean vectors for every row of `x`.
-    pub fn predict_mean_vectors(&self, x: &DataFrame) -> Result<Vec<MeanVector>, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self.predict_mean_vectors_in_pool(x))
+    pub fn predict_mean_vectors(&self, x: &PTFrame) -> Result<Vec<MeanVector>, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || {
+            self.predict_mean_vectors_in_pool(x)
+        })
     }
 
-    fn predict_mean_vectors_in_pool(&self, x: &DataFrame) -> Result<Vec<MeanVector>, PredictError> {
+    fn predict_mean_vectors_in_pool(&self, x: &PTFrame) -> Result<Vec<MeanVector>, PredictError> {
         let predictor = self.fitted_predictor()?;
         let dataset = self.prediction_dataset(x, &[])?;
         predictor.predict_mean_vectors(&dataset)
@@ -460,16 +470,8 @@ impl PartitionTree {
     /// region, so rows commonly map to several leaves — the same set backing
     /// [`predict_proba`](Self::predict_proba). Use [`apply_xy`](Self::apply_xy)
     /// when the targets are known and a single leaf per row is wanted.
-    pub fn apply_x(&self, x: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self.apply_x_in_pool(x))
-    }
-
-    fn apply_x_in_pool(&self, x: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
-        let predictor = self.fitted_predictor()?;
-        let schema = predictor.schema();
-        schema.validate_feature_subset(x.schema())?;
-        let dataset = schema.query_dataset(x, &self.params.dtype_overrides)?;
-        predictor.apply_x(&dataset)
+    pub fn apply_x(&self, x: &PTFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+        self.with_query(x, None, PartitionTreePredictor::apply_x)
     }
 
     /// Leaf indices for each row's **joint (x, y)** position.
@@ -481,17 +483,23 @@ impl PartitionTree {
     ///
     /// Rows map to a single leaf unless a *feature* column the tree splits on
     /// is missing from `x`.
-    pub fn apply_xy(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self.apply_xy_in_pool(x, y))
+    pub fn apply_xy(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+        self.params
+            .n_jobs
+            .install(PredictError::InvalidInput, || self.apply_xy_in_pool(x, y))
     }
 
-    fn apply_xy_in_pool(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<Vec<usize>>, PredictError> {
+    fn apply_xy_in_pool(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<Vec<usize>>, PredictError> {
         let predictor = self.fitted_predictor()?;
-        predictor.schema().validate_feature_subset(x.schema())?;
+        predictor
+            .schema()
+            .validate_feature_subset(&x.column_names().collect())?;
         let target_schema = predictor.target_schema();
         let required: Vec<String> = target_schema.iter().map(|(name, _)| name.clone()).collect();
         let xy = join_targets(x, y, &required)?;
-        let dataset = predictor.schema().query_dataset(&xy, &self.params.dtype_overrides)?;
+        let dataset = predictor
+            .schema()
+            .query_dataset(&xy, &self.params.dtype_overrides)?;
         validate_target_dtypes(&dataset, &target_schema)?;
         predictor.apply_xy(&dataset)
     }
@@ -533,13 +541,66 @@ impl PartitionTree {
         Ok(self.fitted_state_or_error()?.predictor())
     }
 
-    fn prediction_dataset(&self, x: &DataFrame, over: &[String]) -> Result<PolarsDatasetView, PredictError> {
-        let schema = self.fitted_predictor()?.schema();
-        schema.validate_marginal_features(x.schema(), over)?;
-        schema.query_dataset(x, &self.params.dtype_overrides)
+    fn prediction_dataset(
+        &self,
+        x: &PTFrame,
+        over: &[String],
+    ) -> Result<NativeDataset, PredictError> {
+        self.fitted_predictor()?.schema().frame_query(x, Some(over))
     }
 
-    /// Build the `TreeBuilderConfig` from our fields.
+    fn fit_dataset(&self, dataset: &dyn DatasetView) -> Result<Self, FitError> {
+        crate::tree_builder::validate_sampling_fraction(
+            "col_subsample_per_node",
+            self.params.col_subsample_per_node,
+        )?;
+        validate_max_bins("x_max_bins", self.params.x_max_bins).map_err(FitError::InvalidInput)?;
+        let prediction_schema =
+            PredictionSchema::from_training(dataset, &self.params.dtype_overrides, &HashMap::new())
+                .map_err(save_as_fit)?;
+
+        let config = self.build_config();
+        // Clone the loss non-destructively so `self.loss` is preserved for
+        // future `fit` calls and so we can return it in the fitted struct.
+        let loss: Box<dyn LossFunc> = self
+            .params
+            .loss
+            .as_deref()
+            .map(|l| l.clone_box())
+            .unwrap_or_else(|| Box::new(ConditionalLogLoss));
+        let registry = Arc::new(DTypeRegistry::default());
+
+        let builder = TreeBuilder::new(config, loss.clone_box(), registry);
+        let tree = builder.build(dataset);
+
+        // ── 4. Convert and drop the fit-oriented builder tree ─────────
+        let fitted = PartitionTreeFittedState::try_from_tree_with_shared_schema(
+            &tree,
+            Arc::new(prediction_schema),
+        )
+        .map_err(save_as_fit)?;
+        drop(tree);
+
+        Ok(PartitionTree {
+            params: self.params.clone(),
+            fitted: Some(fitted),
+        })
+    }
+
+    /// Prepare a query in the fitted axes' domains before traversing the compact tree.
+    fn with_query<T: Send>(
+        &self,
+        x: &PTFrame,
+        over: Option<&[String]>,
+        query: impl FnOnce(&PartitionTreePredictor, &dyn DatasetView) -> Result<T, PredictError> + Send,
+    ) -> Result<T, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || {
+            let predictor = self.fitted_predictor()?;
+            let dataset = predictor.schema().frame_query(x, over)?;
+            query(predictor, &dataset)
+        })
+    }
+
     fn build_config(&self) -> TreeBuilderConfig {
         TreeBuilderConfig {
             max_leaves: self.params.max_leaves,
@@ -556,7 +617,9 @@ impl PartitionTree {
                 min_samples_split: self.params.min_samples_split,
             },
             row_subsampling_per_tree: self.params.row_subsampling_per_tree,
-            row_subsampling_per_tree_with_replacement: self.params.row_subsampling_per_tree_with_replacement,
+            row_subsampling_per_tree_with_replacement: self
+                .params
+                .row_subsampling_per_tree_with_replacement,
             col_subsample_per_tree: None,
             col_subsample_per_node: self.params.col_subsample_per_node,
             max_candidate_split_points: self.params.max_candidate_split_points,
@@ -574,113 +637,16 @@ impl PartitionTree {
 // ---------------------------------------------------------------------------
 
 impl Estimator for PartitionTree {
-    fn fit(
-        &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        sample_weights: Option<&Float64Chunked>,
-    ) -> Result<Self, FitError> {
-        self.params.n_jobs.clone().install(FitError::InvalidInput, || self._fit_impl(x, y, sample_weights))
-    }
-
-    fn _fit_impl(
-        &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        sample_weights: Option<&Float64Chunked>,
-    ) -> Result<Self, FitError> {
-        super::validate_feature_names(x)?;
-        crate::tree_builder::validate_sampling_fraction(
-            "col_subsample_per_node",
-            self.params.col_subsample_per_node,
-        )?;
-        validate_max_bins("x_max_bins", self.params.x_max_bins).map_err(FitError::InvalidInput)?;
-        if x.height() == 0 || x.height() != y.height() || y.width() == 0 {
-            return Err(FitError::InvalidInput("expected aligned nonempty feature and target rows".into()));
-        }
-
-        // ── 1. Prefix target columns with TARGET_PREFIX if needed ──────
-        let mut y = y.clone();
-        let column_names: Vec<String> = y
-            .get_column_names()
-            .iter()
-            .map(|name| name.to_string())
-            .collect();
-
-        for col_name in column_names {
-            if !col_name.starts_with(TARGET_PREFIX) {
-                y.rename(&col_name, target_name(&col_name).into())
-                    .map_err(|e| FitError::InvalidInput(e.to_string()))?;
-            }
-        }
-
-        // ── 2. Join X and Y horizontally ──────────────────────────────
-        let xy = polars::functions::concat_df_horizontal(&[x.clone(), y], true)
-            .map_err(|e| FitError::InvalidInput(e.to_string()))?;
-
-        // ── 3. Build tree ─────────────────────────────────────────────
-        let dataset = match super::sample_weight_values(sample_weights, x.height())? {
-            Some(weights) => PolarsDatasetView::try_with_weights_and_dtype_overrides(&xy, weights, &self.params.dtype_overrides),
-            None => PolarsDatasetView::try_with_dtype_overrides(&xy, &self.params.dtype_overrides),
-        }.map_err(FitError::InvalidInput)?;
-
-        // Extract category label mappings before the tree consumes the dataset.
-        let cat_labels = dataset.category_labels();
-        let prediction_schema =
-            PredictionSchema::from_training(&dataset, &self.params.dtype_overrides, &cat_labels)
-                .map_err(save_as_fit)?;
-
-        let config = self.build_config();
-        // Clone the loss non-destructively so `self.loss` is preserved for
-        // future `fit` calls and so we can return it in the fitted struct.
-        let loss: Box<dyn LossFunc> = self
-            .params
-            .loss
-            .as_deref()
-            .map(|l| l.clone_box())
-            .unwrap_or_else(|| Box::new(ConditionalLogLoss));
-        let registry = Arc::new(DTypeRegistry::default());
-
-        let builder = TreeBuilder::new(config, loss.clone_box(), registry);
-        let tree = builder.build(&dataset);
-
-        // ── 4. Convert and drop the fit-oriented builder tree ─────────
-        let fitted = PartitionTreeFittedState::try_from_tree_with_shared_schema(
-            &tree,
-            Arc::new(prediction_schema),
-        )
-        .map_err(save_as_fit)?;
-        drop(tree);
-
-        Ok(PartitionTree {
-            params: self.params.clone(),
-            fitted: Some(fitted),
+    fn fit(&mut self, x: &PTFrame, y: &PTFrame, weights: Option<&[f64]>) -> Result<Self, FitError> {
+        self.params.n_jobs.install(FitError::InvalidInput, || {
+            let dataset = NativeDataset::training(x, y, weights, &self.params.dtype_overrides)
+                .map_err(FitError::InvalidInput)?;
+            self.fit_dataset(&dataset)
         })
     }
 
-    fn predict(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self._predict_impl(x))
-    }
-
-    fn _predict_impl(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
-        let predictor = self.fitted_predictor()?;
-        let dataset = self.prediction_dataset(x, &[])?;
-
-        let mut out = predictor.predict_mean(&dataset)?;
-
-        // Restore caller target column names.
-        let new_names: Vec<String> = out
-            .get_column_names()
-            .iter()
-            .map(|&name| original_target_name(name.as_str()).to_owned())
-            .collect();
-        out.set_column_names(&new_names).map_err(|error| {
-            PredictError::InvalidInput(format!(
-                "failed to restore prediction column names: {error}"
-            ))
-        })?;
-
-        Ok(out)
+    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
+        self.with_query(x, Some(&[]), PartitionTreePredictor::predict_frame)
     }
 }
 
@@ -694,13 +660,15 @@ fn save_as_fit(error: SaveError) -> FitError {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use crate::DEFAULT_HISTOGRAM_MAX_BINS;
     use crate::conf::target_name;
     use crate::predict::{CompactNode, CompactRule};
+    use arrow_array::{ArrayRef, Float64Array};
     use estimators::api::Estimator;
 
-    fn make_xy() -> (DataFrame, DataFrame) {
+    fn make_xy() -> (PTFrame, PTFrame) {
         let x1: Vec<Option<f64>> = (0..100)
             .map(|i| Some(if i % 4 < 2 { 1.0 } else { 2.0 }))
             .collect();
@@ -711,13 +679,14 @@ mod tests {
             .map(|i| Some(if i % 4 < 2 { 2.0 } else { 4.0 }))
             .collect();
 
-        let x = DataFrame::new(vec![
-            Column::new(PlSmallStr::from_static("x1"), x1),
-            Column::new(PlSmallStr::from_static("x2"), x2),
+        let x = PTFrame::from_columns([
+            ("x1", Arc::new(Float64Array::from(x1)) as ArrayRef),
+            ("x2", Arc::new(Float64Array::from(x2)) as ArrayRef),
         ])
         .unwrap();
 
-        let y_df = DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y)]).unwrap();
+        let y_df =
+            PTFrame::from_columns([("y", Arc::new(Float64Array::from(y)) as ArrayRef)]).unwrap();
 
         (x, y_df)
     }
@@ -734,9 +703,9 @@ mod tests {
 
     #[test]
     fn fit_and_predict_roundtrip() {
-        let (mut x, mut y) = make_xy();
-        x.rename("x1", "targeting_score".into()).unwrap();
-        y.rename("y", "target_score".into()).unwrap();
+        let (x, y) = make_xy();
+        let x = x.rename("x1", "targeting_score").unwrap();
+        let y = y.rename("y", "target_score").unwrap();
         let mut model = PartitionTree::new(
             13,
             0.0,
@@ -759,7 +728,7 @@ mod tests {
 
         assert_eq!(preds.height(), x.height());
         assert!(
-            preds.column("target_score").is_ok(),
+            preds.batch().column_by_name("target_score").is_some(),
             "prediction should preserve the target label"
         );
         assert_eq!(fitted.target_schema().unwrap().len(), 1);
@@ -781,9 +750,9 @@ mod tests {
 
     #[test]
     fn fit_reports_reserved_feature_names() {
-        let (mut x, y) = make_xy();
+        let (x, y) = make_xy();
         let reserved = target_name("score");
-        x.rename("x1", reserved.clone().into()).unwrap();
+        let x = x.rename("x1", &reserved).unwrap();
         let mut model = PartitionTree::with_defaults();
         let error = model
             .fit(&x, &y, None)
@@ -836,8 +805,10 @@ mod tests {
             .map(|i| Some(if i < 50 { 1.0 } else { 9.0 }))
             .collect();
 
-        let x = DataFrame::new(vec![Column::new(PlSmallStr::from_static("x1"), x1)]).unwrap();
-        let y = DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y_vals)]).unwrap();
+        let x =
+            PTFrame::from_columns([("x1", Arc::new(Float64Array::from(x1)) as ArrayRef)]).unwrap();
+        let y = PTFrame::from_columns([("y", Arc::new(Float64Array::from(y_vals)) as ArrayRef)])
+            .unwrap();
 
         let mut model = PartitionTree::with_defaults();
         let fitted = model.fit(&x, &y, None).unwrap();
@@ -917,11 +888,9 @@ mod tests {
     #[test]
     fn not_fitted_returns_error() {
         let model = PartitionTree::with_defaults();
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            vec![1.0f64],
-        )])
-        .unwrap();
+        let x =
+            PTFrame::from_columns([("x1", Arc::new(Float64Array::from(vec![1.0f64])) as ArrayRef)])
+                .unwrap();
 
         assert!(matches!(model.predict(&x), Err(PredictError::NotFitted)));
         assert!(matches!(
@@ -959,13 +928,25 @@ mod tests {
         let fitted = model.fit(&x, &y, None).unwrap();
         let preds = fitted.predict(&x).unwrap();
 
-        let pred_col = preds.column("y").unwrap().f64().unwrap();
-        let y_col = y.column("y").unwrap().f64().unwrap();
+        let pred_col = preds
+            .batch()
+            .column_by_name("y")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
+        let y_col = y
+            .batch()
+            .column_by_name("y")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
 
         // Predictions should be in a plausible range (midpoint of leaf interval)
         for i in 0..x.height() {
-            let p = pred_col.get(i).unwrap();
-            let a = y_col.get(i).unwrap();
+            let p = pred_col.value(i);
+            let a = y_col.value(i);
             assert!(
                 (p - a).abs() <= 2.0,
                 "row {i}: predicted {p} vs actual {a} differs by more than 2.0"
@@ -1015,12 +996,24 @@ mod tests {
         // ── Predictions should be identical ──
         let preds_orig = fitted.predict(&x).unwrap();
         let preds_rest = restored.predict(&x).unwrap();
-        let col_orig = preds_orig.column("y").unwrap().f64().unwrap();
-        let col_rest = preds_rest.column("y").unwrap().f64().unwrap();
+        let col_orig = preds_orig
+            .batch()
+            .column_by_name("y")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
+        let col_rest = preds_rest
+            .batch()
+            .column_by_name("y")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
 
         for i in 0..x.height() {
-            let a = col_orig.get(i).unwrap();
-            let b = col_rest.get(i).unwrap();
+            let a = col_orig.value(i);
+            let b = col_rest.value(i);
             assert!(
                 (a - b).abs() < 1e-12,
                 "row {i}: original {a} vs cloned {b} differ"
@@ -1030,14 +1023,16 @@ mod tests {
 
     #[test]
     fn fit_uses_dtype_overrides_for_named_columns() {
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            &[1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0],
+        let x = PTFrame::from_columns([(
+            "x1",
+            Arc::new(Float64Array::from(vec![1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0])) as ArrayRef,
         )])
         .unwrap();
-        let y = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("y"),
-            &[10.0_f64, 10.0, 20.0, 20.0, 30.0, 30.0],
+        let y = PTFrame::from_columns([(
+            "y",
+            Arc::new(Float64Array::from(vec![
+                10.0_f64, 10.0, 20.0, 20.0, 30.0, 30.0,
+            ])) as ArrayRef,
         )])
         .unwrap();
 
@@ -1080,14 +1075,16 @@ mod tests {
 
     #[test]
     fn fit_uses_quantized_continuous_override_for_named_columns() {
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            &[0.0_f64, 0.5, 1.0, 1.5, 2.0, 2.5],
+        let x = PTFrame::from_columns([(
+            "x1",
+            Arc::new(Float64Array::from(vec![0.0_f64, 0.5, 1.0, 1.5, 2.0, 2.5])) as ArrayRef,
         )])
         .unwrap();
-        let y = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("y"),
-            &[10.0_f64, 10.0, 20.0, 20.0, 30.0, 30.0],
+        let y = PTFrame::from_columns([(
+            "y",
+            Arc::new(Float64Array::from(vec![
+                10.0_f64, 10.0, 20.0, 20.0, 30.0, 30.0,
+            ])) as ArrayRef,
         )])
         .unwrap();
 
@@ -1129,14 +1126,16 @@ mod tests {
 
     #[test]
     fn quantized_continuous_resolution_one_matches_integer_override() {
-        let x = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("x1"),
-            &[1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0],
+        let x = PTFrame::from_columns([(
+            "x1",
+            Arc::new(Float64Array::from(vec![1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0])) as ArrayRef,
         )])
         .unwrap();
-        let y = DataFrame::new(vec![Column::new(
-            PlSmallStr::from_static("y"),
-            &[10.0_f64, 10.0, 20.0, 20.0, 30.0, 30.0],
+        let y = PTFrame::from_columns([(
+            "y",
+            Arc::new(Float64Array::from(vec![
+                10.0_f64, 10.0, 20.0, 20.0, 30.0, 30.0,
+            ])) as ArrayRef,
         )])
         .unwrap();
 
@@ -1206,12 +1205,24 @@ mod tests {
         let preds_quantized = fitted_quantized
             .predict(&x)
             .expect("quantized predict should succeed");
-        let integer_col = preds_integer.column("y").unwrap().f64().unwrap();
-        let quantized_col = preds_quantized.column("y").unwrap().f64().unwrap();
+        let integer_col = preds_integer
+            .batch()
+            .column_by_name("y")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
+        let quantized_col = preds_quantized
+            .batch()
+            .column_by_name("y")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap();
 
         for row in 0..x.height() {
-            let a = integer_col.get(row).unwrap();
-            let b = quantized_col.get(row).unwrap();
+            let a = integer_col.value(row);
+            let b = quantized_col.value(row);
             assert!(
                 (a - b).abs() < 1e-12,
                 "row {row}: integer prediction {a} differs from quantized prediction {b}"
@@ -1228,12 +1239,27 @@ mod tests {
     fn quantized_target_zero_expansion_preserves_large_negative_odd_domain() {
         let low_value = -9_000_000_000_000_129_i64;
         let high_value = -9_000_000_000_000_001_i64;
-        let x = df!["x1" => (0..16).map(|i| i as f64).collect::<Vec<_>>()].unwrap();
-        let y = df![
-            "y" => (0..16)
-                .map(|i| if i % 2 == 0 { low_value as f64 } else { high_value as f64 })
-                .collect::<Vec<_>>()
-        ]
+        let x = PTFrame::from_columns([(
+            "x1",
+            Arc::new(Float64Array::from(
+                (0..16).map(|i| i as f64).collect::<Vec<_>>(),
+            )) as ArrayRef,
+        )])
+        .unwrap();
+        let y = PTFrame::from_columns([(
+            "y",
+            Arc::new(Float64Array::from(
+                (0..16)
+                    .map(|i| {
+                        if i % 2 == 0 {
+                            low_value as f64
+                        } else {
+                            high_value as f64
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            )) as ArrayRef,
+        )])
         .unwrap();
         let mut model = PartitionTree::with_defaults();
         model.params_mut().max_leaves = 1;
@@ -1264,15 +1290,15 @@ mod tests {
     }
     // ── Histogram X split backend ──────────────────────────────────────
 
-    fn make_step_xy(n: usize, step_at: f64) -> (DataFrame, DataFrame) {
+    fn make_step_xy(n: usize, step_at: f64) -> (PTFrame, PTFrame) {
         let x1: Vec<f64> = (0..n).map(|i| i as f64).collect();
         let y: Vec<f64> = x1
             .iter()
             .map(|&v| if v < step_at { 2.0 } else { 4.0 })
             .collect();
         (
-            DataFrame::new(vec![Column::new(PlSmallStr::from_static("x1"), x1)]).unwrap(),
-            DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y)]).unwrap(),
+            PTFrame::from_columns([("x1", Arc::new(Float64Array::from(x1)) as ArrayRef)]).unwrap(),
+            PTFrame::from_columns([("y", Arc::new(Float64Array::from(y)) as ArrayRef)]).unwrap(),
         )
     }
 

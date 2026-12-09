@@ -1,17 +1,18 @@
+use arrow_array::{ArrayRef, Float64Array, record_batch};
+use estimators::PTFrame;
 use estimators::api::{Estimator, PredictError};
 use partition_tree::conf::target_name;
+use partition_tree::dataset_view::NativeDataset;
 use partition_tree::rules::ContinuousInterval;
-use partition_tree::{
-    DatasetView, BalancingPartitionForest, BalancingPartitionTree,
-    PolarsDatasetView,
-};
-use polars::df;
-use polars::prelude::{Float64Chunked, NewChunkedArray};
+use partition_tree::{BalancingPartitionForest, BalancingPartitionTree, DatasetView};
+use std::sync::Arc;
 
 #[test]
 fn bootstrap_members_share_one_prediction_reference_measure() {
-    let x = df!("x" => [0_i64, 0, 0, 1, 1, 1, 1, 1]).unwrap();
-    let y = df!("t" => [0_i64, 0, 1, 0, 1, 1, 1, 1]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 0, 1, 1, 1, 1, 1])).unwrap())
+        .unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 0, 1, 0, 1, 1, 1, 1])).unwrap())
+        .unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 5;
     forest.row_subsampling_per_tree = Some(0.75);
@@ -31,8 +32,10 @@ fn bootstrap_members_share_one_prediction_reference_measure() {
 
 #[test]
 fn forest_mi_is_mean_log_ensemble_ratio_on_training_pairs() {
-    let x = df!("x" => [0_i64, 0, 0, 1, 1, 1, 1, 1]).unwrap();
-    let y = df!("t" => [0_i64, 0, 1, 0, 1, 1, 1, 1]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 0, 1, 1, 1, 1, 1])).unwrap())
+        .unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 0, 1, 0, 1, 1, 1, 1])).unwrap())
+        .unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 5;
     forest.max_leaves = Some(4);
@@ -68,10 +71,12 @@ fn forest_mi_is_mean_log_ensemble_ratio_on_training_pairs() {
 
 #[test]
 fn forest_mi_uses_training_sample_weights() {
-    let x = df!("x" => [0_i64, 0, 0, 1, 1, 1, 1, 1]).unwrap();
-    let y = df!("t" => [0_i64, 0, 1, 0, 1, 1, 1, 1]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 0, 1, 1, 1, 1, 1])).unwrap())
+        .unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 0, 1, 0, 1, 1, 1, 1])).unwrap())
+        .unwrap();
     let weight_values = [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
-    let weights = Float64Chunked::from_slice("weights".into(), &weight_values);
+    let weights = weight_values;
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 5;
     forest.max_leaves = Some(4);
@@ -94,9 +99,9 @@ fn forest_mi_uses_training_sample_weights() {
 
 #[test]
 fn forest_mi_ignores_unsupported_zero_weight_training_pairs() {
-    let x = df!("x" => [0_i64, 1, 0, 1]).unwrap();
-    let y = df!("t" => [0_i64, 1, 1, 0]).unwrap();
-    let weights = Float64Chunked::from_slice("weights".into(), &[1.0, 1.0, 0.0, 0.0]);
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 1, 0, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
+    let weights = [1.0, 1.0, 0.0, 0.0];
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 2;
     forest.max_leaves = Some(4);
@@ -115,9 +120,9 @@ fn forest_mi_ignores_unsupported_zero_weight_training_pairs() {
 
 #[test]
 fn forest_mi_does_not_predict_unsupported_zero_weight_feature_rows() {
-    let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("t" => [0_i64, 1, 0, 1]).unwrap();
-    let weights = Float64Chunked::from_slice("weights".into(), &[1.0, 1.0, 0.0, 0.0]);
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 0, 1])).unwrap()).unwrap();
+    let weights = [1.0, 1.0, 0.0, 0.0];
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 2;
     forest.max_leaves = Some(4);
@@ -130,12 +135,21 @@ fn forest_mi_does_not_predict_unsupported_zero_weight_feature_rows() {
 
 #[test]
 fn parallel_members_preserve_member_index_seed_order() {
-    let x = df!("x" => (0..24).map(f64::from).collect::<Vec<_>>()).unwrap();
-    let y = df!(
-        "t" => (0..24)
-            .map(|index| ((index * 7) % 24) as f64)
-            .collect::<Vec<_>>(),
-    )
+    let x = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(
+            (0..24).map(f64::from).collect::<Vec<_>>(),
+        )) as ArrayRef,
+    )])
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "t",
+        Arc::new(Float64Array::from(
+            (0..24)
+                .map(|index| ((index * 7) % 24) as f64)
+                .collect::<Vec<_>>(),
+        )) as ArrayRef,
+    )])
     .unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 4;
@@ -163,12 +177,21 @@ fn parallel_members_preserve_member_index_seed_order() {
 
 #[test]
 fn one_member_forest_matches_tree_in_all_four_numeric_modes() {
-    let x = df!("x" => (0..18).map(f64::from).collect::<Vec<_>>()).unwrap();
-    let y = df!(
-        "t" => (0..18)
-            .map(|index| ((index * 7) % 18) as f64)
-            .collect::<Vec<_>>(),
-    )
+    let x = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(
+            (0..18).map(f64::from).collect::<Vec<_>>(),
+        )) as ArrayRef,
+    )])
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "t",
+        Arc::new(Float64Array::from(
+            (0..18)
+                .map(|index| ((index * 7) % 18) as f64)
+                .collect::<Vec<_>>(),
+        )) as ArrayRef,
+    )])
     .unwrap();
 
     for (x_max_bins, y_max_bins) in [
@@ -203,9 +226,10 @@ fn one_member_forest_matches_tree_in_all_four_numeric_modes() {
 
 #[test]
 fn zero_mass_bootstrap_member_fails_during_fit() {
-    let x = df!("x" => [0_i64, 1, 2, 3]).unwrap();
-    let y = df!("t" => [0.0_f64, 1.0, 2.0, 3.0]).unwrap();
-    let weights = Float64Chunked::from_slice("weights".into(), &[0.0, 0.0, 0.0, 1.0]);
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 1, 2, 3])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Float64, [0.0_f64, 1.0, 2.0, 3.0])).unwrap())
+        .unwrap();
+    let weights = [0.0, 0.0, 0.0, 1.0];
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 64;
     forest.max_leaves = Some(2);
@@ -221,8 +245,9 @@ fn zero_mass_bootstrap_member_fails_during_fit() {
 
 #[test]
 fn prediction_schema_checks_match_the_tree_contract() {
-    let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("t" => [0.0_f64, 1.0, 10.0, 11.0]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Float64, [0.0_f64, 1.0, 10.0, 11.0])).unwrap())
+        .unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 2;
     forest.max_leaves = Some(4);
@@ -230,19 +255,26 @@ fn prediction_schema_checks_match_the_tree_contract() {
 
     assert!(
         fitted
-            .predict_proba(&df!("other" => [0_i64]).unwrap())
+            .predict_proba(
+                &PTFrame::from_batch(record_batch!(("other", Int64, [0_i64])).unwrap()).unwrap()
+            )
             .is_err()
     );
     assert!(
         fitted
-            .predict_proba(&df!("x" => [0_i64], "extra" => [true]).unwrap())
+            .predict_proba(
+                &PTFrame::from_batch(
+                    record_batch!(("x", Int64, [0_i64]), ("extra", Boolean, [true])).unwrap()
+                )
+                .unwrap()
+            )
             .is_err()
     );
     assert!(
         fitted
             .predict_density_ratio(
-                &df!("x" => [0_i64]).unwrap(),
-                &df!("t" => ["not numeric"]).unwrap(),
+                &PTFrame::from_batch(record_batch!(("x", Int64, [0_i64])).unwrap()).unwrap(),
+                &PTFrame::from_batch(record_batch!(("t", Utf8, ["not numeric"])).unwrap()).unwrap(),
             )
             .is_err()
     );
@@ -250,8 +282,10 @@ fn prediction_schema_checks_match_the_tree_contract() {
 
 #[test]
 fn fitted_forest_round_trips_and_supports_forest_apis() {
-    let x = df!("signal" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("t" => [0.0_f64, 1.0, 10.0, 11.0]).unwrap();
+    let x =
+        PTFrame::from_batch(record_batch!(("signal", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Float64, [0.0_f64, 1.0, 10.0, 11.0])).unwrap())
+        .unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 3;
     forest.max_leaves = Some(4);
@@ -300,8 +334,8 @@ fn forest_histogram_limits_default_to_256_and_survive_bincode() {
 
 #[test]
 fn per_tree_density_ratios_preserve_member_and_aligned_row_order() {
-    let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("t" => [0_i64, 1, 1, 0]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 3;
     forest.max_leaves = Some(4);
@@ -310,8 +344,10 @@ fn per_tree_density_ratios_preserve_member_and_aligned_row_order() {
 
     let ratios = fitted.predict_trees_density_ratio(&x, &y).unwrap();
     let distributions = fitted.predict_trees_proba(&x).unwrap();
-    let prefixed_y = df!(target_name("t") => [0_i64, 1, 1, 0]).unwrap();
-    let target_dataset = PolarsDatasetView::new(&prefixed_y);
+    let prefixed_y =
+        PTFrame::from_batch(record_batch!((target_name("t"), Int64, [0_i64, 1, 1, 0])).unwrap())
+            .unwrap();
+    let target_dataset = NativeDataset::presorted(&prefixed_y, &Default::default()).unwrap();
     let target_columns = target_dataset.target_columns();
 
     assert_eq!(ratios.len(), fitted.n_trees());
@@ -330,8 +366,10 @@ fn per_tree_density_ratios_preserve_member_and_aligned_row_order() {
 
 #[test]
 fn forest_direct_pair_ratios_equal_piecewise_ensemble_evaluation() {
-    let x = df!("x" => [0_i64, 0, 0, 1, 1, 1, 2, 2]).unwrap();
-    let y = df!("t" => [0_i64, 1, 2, 0, 1, 2, 0, 2]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 0, 1, 1, 1, 2, 2])).unwrap())
+        .unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 2, 0, 1, 2, 0, 2])).unwrap())
+        .unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 5;
     forest.max_leaves = Some(7);
@@ -346,8 +384,11 @@ fn forest_direct_pair_ratios_equal_piecewise_ensemble_evaluation() {
     first_tree.nodes[first_leaf].w_xy *= 0.5;
 
     let distributions = fitted.predict_proba(&x).unwrap();
-    let prefixed_y = df!(target_name("t") => [0_i64, 1, 2, 0, 1, 2, 0, 2]).unwrap();
-    let target_dataset = PolarsDatasetView::new(&prefixed_y);
+    let prefixed_y = PTFrame::from_batch(
+        record_batch!((target_name("t"), Int64, [0_i64, 1, 2, 0, 1, 2, 0, 2])).unwrap(),
+    )
+    .unwrap();
+    let target_dataset = NativeDataset::presorted(&prefixed_y, &Default::default()).unwrap();
     let target_columns = target_dataset.target_columns();
     let expected: Vec<f64> = distributions
         .iter()
@@ -363,8 +404,8 @@ fn forest_direct_pair_ratios_equal_piecewise_ensemble_evaluation() {
 
 #[test]
 fn forest_direct_pair_ratios_preserve_matching_overflow_from_piecewise_ensemble() {
-    let x = df!("x" => [0_i64, 0]).unwrap();
-    let y = df!("t" => [0.0_f64, 1.0]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Float64, [0.0_f64, 1.0])).unwrap()).unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 1;
     forest.max_leaves = Some(2);
@@ -390,11 +431,13 @@ fn forest_direct_pair_ratios_preserve_matching_overflow_from_piecewise_ensemble(
         reference.nodes[leaf].mass = 3e-309;
     }
 
-    let query_x = df!("x" => [0_i64]).unwrap();
-    let query_y = df!("t" => [0.5_f64]).unwrap();
+    let query_x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64])).unwrap()).unwrap();
+    let query_y = PTFrame::from_batch(record_batch!(("t", Float64, [0.5_f64])).unwrap()).unwrap();
     let distributions = fitted.predict_proba(&query_x).unwrap();
-    let prefixed_y = df!(target_name("t") => [0.5_f64]).unwrap();
-    let target_dataset = PolarsDatasetView::new(&prefixed_y);
+    let prefixed_y =
+        PTFrame::from_batch(record_batch!((target_name("t"), Float64, [0.5_f64])).unwrap())
+            .unwrap();
+    let target_dataset = NativeDataset::presorted(&prefixed_y, &Default::default()).unwrap();
     let target_columns = target_dataset.target_columns();
     let expected = distributions[0].density_ratio(&target_columns, &[0])[0];
     assert!(expected.is_infinite() && expected.is_sign_positive());
@@ -405,8 +448,8 @@ fn forest_direct_pair_ratios_preserve_matching_overflow_from_piecewise_ensemble(
 
 #[test]
 fn forest_member_pair_prediction_validates_target_before_model_cells() {
-    let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("t" => [0_i64, 1, 1, 0]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 3;
     forest.max_leaves = Some(4);
@@ -422,7 +465,8 @@ fn forest_member_pair_prediction_validates_target_before_model_cells() {
             reference.nodes[leaf].mass = f64::NAN;
         }
     }
-    let invalid_target = df!("wrong" => [0_i64, 1, 1, 0]).unwrap();
+    let invalid_target =
+        PTFrame::from_batch(record_batch!(("wrong", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
 
     let actual = fitted
         .predict_trees_density_ratio(&x, &invalid_target)
@@ -432,8 +476,8 @@ fn forest_member_pair_prediction_validates_target_before_model_cells() {
 
 #[test]
 fn forest_pair_predictions_reject_invalid_model_cells_with_valid_target() {
-    let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("t" => [0_i64, 1, 1, 0]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 3;
     forest.max_leaves = Some(4);
@@ -459,8 +503,8 @@ fn forest_pair_predictions_reject_invalid_model_cells_with_valid_target() {
 
 #[test]
 fn forest_pair_prediction_validates_target_before_ensemble_cells() {
-    let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("t" => [0_i64, 1, 1, 0]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 3;
     forest.max_leaves = Some(4);
@@ -477,7 +521,8 @@ fn forest_pair_prediction_validates_target_before_ensemble_cells() {
             reference.nodes[leaf].mass = smallest_subnormal;
         }
     }
-    let invalid_target = df!("wrong" => [0_i64, 1, 1, 0]).unwrap();
+    let invalid_target =
+        PTFrame::from_batch(record_batch!(("wrong", Int64, [0_i64, 1, 1, 0])).unwrap()).unwrap();
 
     let actual = fitted
         .predict_density_ratio(&x, &invalid_target)
@@ -487,15 +532,18 @@ fn forest_pair_prediction_validates_target_before_ensemble_cells() {
 
 #[test]
 fn forest_unknown_categorical_targets_use_unit_ratio_for_every_member() {
-    let x = df!("x" => [0_i64, 0, 1, 1]).unwrap();
-    let y = df!("t" => ["a", "b", "b", "a"]).unwrap();
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(record_batch!(("t", Utf8, ["a", "b", "b", "a"])).unwrap()).unwrap();
     let mut forest = BalancingPartitionForest::with_defaults();
     forest.n_estimators = 3;
     forest.max_leaves = Some(4);
     forest.seed = Some(23);
     let fitted = forest.fit(&x, &y, None).unwrap();
 
-    let unknown_y = df!("t" => ["unseen", "unseen", "unseen", "unseen"]).unwrap();
+    let unknown_y = PTFrame::from_batch(
+        record_batch!(("t", Utf8, ["unseen", "unseen", "unseen", "unseen"])).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         fitted.predict_density_ratio(&x, &unknown_y).unwrap(),
         vec![1.0; x.height()]
@@ -508,15 +556,34 @@ fn forest_unknown_categorical_targets_use_unit_ratio_for_every_member() {
 
 #[test]
 fn forest_gives_unit_ratios_to_undetermined_leaves_and_rows_without_joint_mass() {
-    let x = df!("x" => [0_i64, 0, 1, 1, 0, 1]).unwrap();
-    let y = df!("t" => [0.0_f64, 1.0, 1.0, 0.0, 0.0, 1.0]).unwrap();
-    let prefixed_y = df!(target_name("t") => [0.0_f64, 1.0, 1.0, 0.0, 0.0, 1.0]).unwrap();
-    let xy = df!(
-        "x" => [0_i64, 0, 1, 1, 0, 1],
-        target_name("t") => [0.0_f64, 1.0, 1.0, 0.0, 0.0, 1.0],
+    let x =
+        PTFrame::from_batch(record_batch!(("x", Int64, [0_i64, 0, 1, 1, 0, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(
+        record_batch!(("t", Float64, [0.0_f64, 1.0, 1.0, 0.0, 0.0, 1.0])).unwrap(),
     )
     .unwrap();
-    let target_dataset = PolarsDatasetView::new(&prefixed_y);
+    let prefixed_y = PTFrame::from_batch(
+        record_batch!((
+            target_name("t"),
+            Float64,
+            [0.0_f64, 1.0, 1.0, 0.0, 0.0, 1.0]
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let xy = PTFrame::from_batch(
+        record_batch!(
+            ("x", Int64, [0_i64, 0, 1, 1, 0, 1]),
+            (
+                target_name("t"),
+                Float64,
+                [0.0_f64, 1.0, 1.0, 0.0, 0.0, 1.0]
+            )
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let target_dataset = NativeDataset::presorted(&prefixed_y, &Default::default()).unwrap();
     let target_columns = target_dataset.target_columns();
     let fit = || {
         let mut forest = BalancingPartitionForest::with_defaults();
@@ -539,7 +606,9 @@ fn forest_gives_unit_ratios_to_undetermined_leaves_and_rows_without_joint_mass()
     for zero_w_x in [true, false] {
         let mut fitted = fit();
         for tree in fitted.trees.as_mut().unwrap() {
-            let leaf = tree.predict_leaves_xy(&PolarsDatasetView::new(&xy))[0][0];
+            let leaf = tree
+                .predict_leaves_xy(&NativeDataset::presorted(&xy, &Default::default()).unwrap())[0]
+                [0];
             let node = &mut tree.nodes[leaf];
             node.w_xy = 0.0;
             if zero_w_x {
@@ -553,7 +622,10 @@ fn forest_gives_unit_ratios_to_undetermined_leaves_and_rows_without_joint_mass()
 
     let mut fitted = fit();
     for tree in fitted.trees.as_mut().unwrap() {
-        for leaf in tree.predict_leaves_x(&PolarsDatasetView::new(&x))[0].clone() {
+        for leaf in tree
+            .predict_leaves_x(&NativeDataset::presorted(&x, &Default::default()).unwrap())[0]
+            .clone()
+        {
             tree.nodes[leaf].w_xy = 0.0;
         }
     }

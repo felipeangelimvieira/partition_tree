@@ -12,13 +12,14 @@ name = "pyo3_partition_tree"
 crate-type = ["cdylib"]
 
 [dependencies]
+arrow-array = "56"
+arrow-cast = "56"
+arrow-schema = "56"
+arrow-pyarrow = "56"
 bincode = "1.3"
 estimators = { version = "0.0.2", path = "../crates/estimators" }
 partition_tree = { version = "0.1.0", path = "../crates/partition_tree" }
-polars = { version = "0.51.0", features = ["full"] }
-polars-core = "0.51.0"
 numpy = "0.25.0"
 pyo3 = { version = "0.25.1", features = ["extension-module"] }
-pyo3-polars = "0.24"
 rayon = "1.11.0"
 serde = { version = "1.0", features = ["derive"] }

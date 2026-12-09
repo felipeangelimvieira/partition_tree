@@ -118,11 +118,11 @@ class TestForestNumericTargetFitPredict:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert isinstance(preds, pl.DataFrame)
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_columns == 1
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_wine_predict_shape_and_finiteness(self):
         """Wine dataset (3-class, 13 features)."""
@@ -130,10 +130,10 @@ class TestForestNumericTargetFitPredict:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_breast_cancer_binary_predict(self):
         """Binary classification on breast cancer (2-class, 30 features)."""
@@ -141,10 +141,10 @@ class TestForestNumericTargetFitPredict:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_synthetic_multiclass_predict(self):
         """Synthetic 5-class dataset."""
@@ -159,10 +159,10 @@ class TestForestNumericTargetFitPredict:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_predictions_differ_between_classes(self):
         """Iris class-0 samples should get different predictions from class-2."""
@@ -170,9 +170,9 @@ class TestForestNumericTargetFitPredict:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        preds_np = preds.to_series(0).to_numpy()
+        preds_np = preds.column(0).to_numpy()
         mean_class0 = np.mean(preds_np[:50])
         mean_class2 = np.mean(preds_np[100:])
         assert abs(mean_class0 - mean_class2) > 0.5, (
@@ -203,9 +203,9 @@ class TestForestNumericTargetGeneralisation:
         x_test_df, _ = _to_polars_x_y(X_test, y_test)
 
         model = _fit_forest(x_train_df, y_train_df)
-        preds = model.predict(x_test_df)
+        preds = model.predict(x_test_df).to_arrow()
 
-        y_pred = preds.to_series(0).to_numpy()
+        y_pred = preds.column(0).to_numpy()
         acc = _rounded_label_accuracy(y_test, y_pred)
         assert acc >= 0.60, f"Iris test accuracy {acc:.2%} is too low (expected >=60%)"
 
@@ -223,9 +223,9 @@ class TestForestNumericTargetGeneralisation:
         x_test_df, _ = _to_polars_x_y(X_test, y_test)
 
         model = _fit_forest(x_train_df, y_train_df)
-        preds = model.predict(x_test_df)
+        preds = model.predict(x_test_df).to_arrow()
 
-        y_pred = preds.to_series(0).to_numpy()
+        y_pred = preds.column(0).to_numpy()
         acc = _rounded_label_accuracy(y_test, y_pred)
         assert acc >= 0.50, f"Wine test accuracy {acc:.2%} is too low (expected >=50%)"
 
@@ -243,9 +243,9 @@ class TestForestNumericTargetGeneralisation:
         x_test_df, _ = _to_polars_x_y(X_test, y_test)
 
         model = _fit_forest(x_train_df, y_train_df)
-        preds = model.predict(x_test_df)
+        preds = model.predict(x_test_df).to_arrow()
 
-        y_pred = preds.to_series(0).to_numpy()
+        y_pred = preds.column(0).to_numpy()
         acc = _rounded_label_accuracy(y_test, y_pred)
         assert (
             acc >= 0.70
@@ -270,9 +270,9 @@ class TestForestNumericTargetGeneralisation:
         x_test_df, _ = _to_polars_x_y(X_test, y_test)
 
         model = _fit_forest(x_train_df, y_train_df)
-        preds = model.predict(x_test_df)
+        preds = model.predict(x_test_df).to_arrow()
 
-        y_pred = preds.to_series(0).to_numpy()
+        y_pred = preds.column(0).to_numpy()
         acc = _rounded_label_accuracy(y_test, y_pred)
         assert (
             acc >= 0.55
@@ -465,10 +465,10 @@ class TestForestNumericTargetLossFunctions:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df, loss=loss_name)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     @pytest.mark.parametrize(
         "loss_name", ["conditional_log_loss", "balanced_log_loss", "mise"]
@@ -491,10 +491,10 @@ class TestForestNumericTargetLossFunctions:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df, loss="balanced_log_loss")
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_invalid_loss_raises(self):
         """An unrecognized loss string should raise ValueError."""
@@ -536,9 +536,9 @@ class TestForestNumericTargetSampleWeights:
         )
         model.fit(x_df, y_df, w_df)
 
-        preds = model.predict(x_df)
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        preds = model.predict(x_df).to_arrow()
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
         proba = model.predict_proba(x_df)
         assert len(proba) == x_df.height
@@ -572,9 +572,9 @@ class TestForestNumericTargetSampleWeights:
             seed=42,
         )
         model.fit(x_df, y_df, w_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
 
 # ---------------------------------------------------------------------------
@@ -650,11 +650,11 @@ class TestForestNumericTargetPickle:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds_before = model.predict(x_df)
+        preds_before = model.predict(x_df).to_arrow()
 
         pickled = pickle.dumps(model)
         restored = pickle.loads(pickled)
-        preds_after = restored.predict(x_df)
+        preds_after = restored.predict(x_df).to_arrow()
 
         assert preds_before.equals(
             preds_after
@@ -799,9 +799,9 @@ class TestForestNumericTargetImbalanced:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_imbalanced_multiclass_predictions_finite(self):
         """Imbalanced 3-class dataset should yield finite predictions."""
@@ -817,10 +817,10 @@ class TestForestNumericTargetImbalanced:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_balanced_loss_on_imbalanced_data(self):
         """balanced_log_loss should work on imbalanced data without errors."""
@@ -835,10 +835,10 @@ class TestForestNumericTargetImbalanced:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df, loss="balanced_log_loss")
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == x_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == x_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
 
 # ---------------------------------------------------------------------------
@@ -867,10 +867,10 @@ class TestForestNumericTargetEdgeCases:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df, n_estimators=5, max_leaves=10)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == 8
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == 8
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_single_class_dataset(self):
         """When all targets are the same class, the model should still work."""
@@ -879,10 +879,10 @@ class TestForestNumericTargetEdgeCases:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df, n_estimators=5)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == 50
-        preds_np = preds.to_series(0).to_numpy()
+        assert preds.num_rows == 50
+        preds_np = preds.column(0).to_numpy()
         assert np.all(np.isfinite(preds_np))
         # With only one class, all predictions should be close to 0
         assert np.all(np.abs(preds_np) < 1.0)
@@ -900,9 +900,9 @@ class TestForestNumericTargetEdgeCases:
         X_extreme[10:20] = X.min(axis=0) * 3  # far below training range
         x_extreme_df, _ = _to_polars_x_y(X_extreme, y)
 
-        preds = model.predict(x_extreme_df)
-        assert preds.height == x_extreme_df.height
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        preds = model.predict(x_extreme_df).to_arrow()
+        assert preds.num_rows == x_extreme_df.height
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
 
     def test_many_classes(self):
         """Predict a numeric target with ten distinct encoded labels."""
@@ -917,12 +917,12 @@ class TestForestNumericTargetEdgeCases:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df)
+        preds = model.predict(x_df).to_arrow()
 
-        assert preds.height == 1000
-        assert np.all(np.isfinite(preds.to_series(0).to_numpy()))
+        assert preds.num_rows == 1000
+        assert np.all(np.isfinite(preds.column(0).to_numpy()))
         # Predictions should not be constant
-        unique_preds = len(set(preds.to_series(0).to_list()))
+        unique_preds = len(set(preds.column(0).to_pylist()))
         assert unique_preds > 1
 
 
@@ -1277,7 +1277,7 @@ class TestForestNumericTargetLogLoss:
         x_df, y_df = _to_polars_x_y(X, y)
 
         model = _fit_forest(x_df, y_df)
-        preds = model.predict(x_df).to_series(0).to_numpy()
+        preds = model.predict(x_df).to_arrow().column(0).to_numpy()
         proba_dists = model.predict_proba(x_df)
 
         pred_classes = np.round(preds).astype(int).clip(0, n_classes - 1)

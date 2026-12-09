@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::dataset_view::QuantizedContinuousSpec;
+use crate::dataset_view::{LogicalDType, QuantizedContinuousSpec};
 use crate::dtype_plugin::quantized_continuous::{
     MAX_EXACT_QUANTIZED_DOMAIN_SPAN, expand_quantized_target_bounds,
 };
@@ -16,6 +16,15 @@ pub(super) const QUANTIZED_FLOW_OUTSIDE_FITTED_DOMAIN_ERROR: &str =
 pub enum FlowOutcomeBase {
     Continuous(BaseCdf),
     Quantized(QuantizedFlowBase),
+}
+
+impl FlowOutcomeBase {
+    pub(super) fn logical_dtype(&self) -> LogicalDType {
+        match self {
+            Self::Continuous(_) => LogicalDType::Continuous,
+            Self::Quantized(base) => LogicalDType::QuantizedContinuous(base.spec),
+        }
+    }
 }
 
 /// A uniform CDF over every lattice bin in a fitted quantized target domain.

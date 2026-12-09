@@ -90,7 +90,7 @@ def _fitted_raw_partition_forest() -> tuple[PyPartitionForest, pl.DataFrame]:
 
 def test_raw_partition_tree_pickle_is_production_artifact() -> None:
     model, query = _fitted_raw_partition_tree()
-    before = model.predict(query).to_numpy().tolist()
+    before = model.predict(query).to_arrow().to_pylist()
     fitted_nodes = model.get_nodes_info()
     fitted_history = model.get_split_history()
     fitted_leaves = model.get_leaves_info()
@@ -106,7 +106,7 @@ def test_raw_partition_tree_pickle_is_production_artifact() -> None:
     )
 
     restored = pickle.loads(pickle.dumps(model, protocol=5))
-    assert restored.predict(query).to_numpy().tolist() == before
+    assert restored.predict(query).to_arrow().to_pylist() == before
     assert restored.__getstate__() == state
     assert restored.get_leaves_info() == fitted_leaves
     assert fitted_nodes
@@ -125,7 +125,7 @@ def test_raw_partition_tree_pickle_is_production_artifact() -> None:
 
 def test_raw_partition_forest_pickle_is_production_artifact() -> None:
     model, query = _fitted_raw_partition_forest()
-    before = model.predict(query).to_numpy().tolist()
+    before = model.predict(query).to_arrow().to_pylist()
     fitted_nodes = model.get_nodes_info()
     fitted_history = model.get_split_history()
 
@@ -140,7 +140,7 @@ def test_raw_partition_forest_pickle_is_production_artifact() -> None:
     )
 
     restored = pickle.loads(pickle.dumps(model, protocol=5))
-    assert restored.predict(query).to_numpy().tolist() == before
+    assert restored.predict(query).to_arrow().to_pylist() == before
     assert restored.__getstate__() == state
     assert fitted_nodes
     assert fitted_history
@@ -164,8 +164,8 @@ def test_typed_loaders_report_corruption_and_wrong_kind() -> None:
 
     restored = PyPartitionTree.from_bytes(tree_state)
     assert (
-        restored.predict(query).to_numpy().tolist()
-        == tree.predict(query).to_numpy().tolist()
+        restored.predict(query).to_arrow().to_pylist()
+        == tree.predict(query).to_arrow().to_pylist()
     )
     assert restored.to_bytes() == tree_state
 
@@ -214,8 +214,8 @@ def test_unfitted_artifact_load_retains_parameters_for_refit(
     loaded.fit(x, y, None)
 
     assert (
-        loaded.predict(query).to_numpy().tolist()
-        == configured.predict(query).to_numpy().tolist()
+        loaded.predict(query).to_arrow().to_pylist()
+        == configured.predict(query).to_arrow().to_pylist()
     )
     assert loaded.to_bytes() == configured.to_bytes()
     assert loaded.artifact_metadata()["model_kind"] == kind
@@ -266,7 +266,7 @@ def test_standalone_research_file_retains_split_history(factory, tmp_path):
     assert path.read_bytes() == model.to_bytes(profile="research")
     restored = type(model).load(path)
     assert restored.get_split_history() == model.get_split_history()
-    np.testing.assert_array_equal(restored.predict(query).to_numpy(), model.predict(query).to_numpy())
+    np.testing.assert_array_equal(restored.predict(query).to_arrow().column(0).to_numpy(), model.predict(query).to_arrow().column(0).to_numpy())
 
 
 @pytest.mark.parametrize("framework", ["sklearn", "skpro"])

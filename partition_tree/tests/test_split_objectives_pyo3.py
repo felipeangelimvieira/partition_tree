@@ -57,8 +57,8 @@ def test_pyo3_split_objective_fitted_pickle_round_trip(factory):
     model.fit(x, y, None)
     restored = pickle.loads(pickle.dumps(model))
     np.testing.assert_allclose(
-        restored.predict(x).to_numpy(),
-        model.predict(x).to_numpy(),
+        restored.predict(x).to_arrow().column(0).to_numpy(),
+        model.predict(x).to_arrow().column(0).to_numpy(),
         atol=0.0,
         rtol=0.0,
     )

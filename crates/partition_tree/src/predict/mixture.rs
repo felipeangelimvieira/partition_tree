@@ -2,8 +2,10 @@
 
 use std::sync::Arc;
 
+use arrow_array::{Array, ArrayRef, Float64Array, Int64Array};
+use arrow_schema::DataType;
+use estimators::PTFrame;
 use estimators::api::PredictError;
-use polars::prelude::*;
 
 use super::conditional::ConditionalBatch;
 use super::marginal_reference::normalize_positive_weights;
@@ -13,9 +15,9 @@ use super::{ConditionalDistributions, MarginalReference};
 pub trait MarginalPredict {
     fn predict_marginal_with_reference(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         over: &[String],
-        reference: &DataFrame,
+        reference: &PTFrame,
         weights: Option<&[f64]>,
     ) -> Result<ConditionalDistributions, PredictError>;
 }
@@ -24,7 +26,7 @@ macro_rules! marginal_predict {
     ($($model:ty),+) => {$(
         impl MarginalPredict for $model {
             fn predict_marginal_with_reference(
-                &self, x: &DataFrame, over: &[String], reference: &DataFrame, weights: Option<&[f64]>,
+                &self, x: &PTFrame, over: &[String], reference: &PTFrame, weights: Option<&[f64]>,
             ) -> Result<ConditionalDistributions, PredictError> {
                 let plan = MarginalReference::new(x, over, reference, weights)?;
                 let laws = self.predict_distribution(&plan.features)?;
@@ -128,27 +130,22 @@ impl Mixtures {
     }
 
     /// Pair each requested outcome with every component of its row's mixture.
-    fn expanded(&self) -> Result<(ConditionalDistributions, IdxCa), PredictError> {
+    fn expanded(&self) -> Result<(ConditionalDistributions, Vec<usize>), PredictError> {
         let mut components = Vec::new();
         let mut rows = Vec::new();
         for (row, group) in self.group_rows().enumerate() {
-            let row = IdxSize::try_from(row)
-                .map_err(|_| PredictError::InvalidInput("too many mixture rows".into()))?;
             for &(i, _) in group {
                 components.push(i);
                 rows.push(row);
             }
         }
-        Ok((
-            self.components.take(&components)?,
-            IdxCa::from_vec("".into(), rows),
-        ))
+        Ok((self.components.take(&components)?, rows))
     }
 
     fn evaluate(
         &self,
-        y: &DataFrame,
-        evaluate: fn(&ConditionalDistributions, &DataFrame) -> Result<Vec<f64>, PredictError>,
+        y: &PTFrame,
+        evaluate: fn(&ConditionalDistributions, &PTFrame) -> Result<Vec<f64>, PredictError>,
     ) -> Result<Vec<f64>, PredictError> {
         if y.height() != self.len() {
             return Err(PredictError::InvalidInput(format!(
@@ -162,8 +159,8 @@ impl Mixtures {
         let mut values = Vec::with_capacity(self.len());
         for (start, batch) in self.batches() {
             let (components, rows) = batch.expanded()?;
+            let rows = rows.into_iter().map(|row| row + start).collect::<Vec<_>>();
             let y = y
-                .slice(start as i64, batch.len())
                 .take(&rows)
                 .map_err(|e| PredictError::InvalidInput(e.to_string()))?;
             values.extend(batch.average(&evaluate(&components, &y)?));
@@ -226,15 +223,15 @@ impl ConditionalBatch for Mixtures {
         Ok(self.rows.iter().map(|&g| grouped[g]).collect())
     }
 
-    fn density(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.evaluate(y, ConditionalDistributions::density)
     }
 
-    fn probability_mass(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.evaluate(y, ConditionalDistributions::probability_mass)
     }
 
-    fn cdf(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn cdf(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         Ok(self
             .evaluate(y, ConditionalDistributions::cdf)?
             .into_iter()
@@ -242,47 +239,64 @@ impl ConditionalBatch for Mixtures {
             .collect())
     }
 
-    fn quantile(&self, p: &[f64]) -> Result<DataFrame, PredictError> {
+    fn quantile(&self, p: &[f64]) -> Result<PTFrame, PredictError> {
         if p.len() != self.len() || p.iter().any(|v| !(0.0..=1.0).contains(v)) {
             return Err(PredictError::InvalidInput(
                 "expected one probability in [0, 1] per row".into(),
             ));
         }
-        let mut batches = self
+        let batches = self
             .batches()
-            .map(|(start, batch)| batch.quantile_batch(&p[start..start + batch.len()]));
-        let Some(first) = batches.next() else {
+            .map(|(start, batch)| batch.quantile_batch(&p[start..start + batch.len()]))
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some(first) = batches.first() else {
             return self.components.take(&[])?.quantile(&[]);
         };
-        let mut result = first?;
-        for frame in batches {
-            result
-                .vstack_mut(&frame?)
-                .map_err(|e| PredictError::InvalidInput(e.to_string()))?;
+        if batches.len() == 1 {
+            return Ok(first.clone());
         }
-        Ok(result)
+        let arrays = batches
+            .iter()
+            .map(|batch| batch.batch().column(0).as_ref())
+            .collect::<Vec<_>>();
+        let array = arrow_select::concat::concat(&arrays)
+            .map_err(|error| PredictError::Numerical(error.to_string()))?;
+        PTFrame::from_columns([(first.batch().schema_ref().field(0).name(), array)])
+            .map_err(PredictError::InvalidInput)
     }
 }
 
 impl Mixtures {
-    fn quantile_batch(&self, p: &[f64]) -> Result<DataFrame, PredictError> {
+    fn quantile_batch(&self, p: &[f64]) -> Result<PTFrame, PredictError> {
         let (components, rows) = self.expanded()?;
-        let expanded_p: Vec<f64> = rows.into_no_null_iter().map(|i| p[i as usize]).collect();
+        let expanded_p: Vec<f64> = rows.iter().map(|&i| p[i]).collect();
         let component_q = components.quantile(&expanded_p)?;
-        let column = &component_q.get_columns()[0];
-        let integer = column.dtype() == &DataType::Int64;
-        let keys = |q: &DataFrame| -> Result<Vec<u64>, PredictError> {
-            let c = &q.get_columns()[0];
+        let field = component_q.batch().schema_ref().field(0);
+        let integer = field.data_type() == &DataType::Int64;
+        let keys = |q: &PTFrame| -> Result<Vec<u64>, PredictError> {
+            let array = q.batch().column(0);
+            let invalid =
+                || PredictError::Numerical("expected finite-domain numeric quantile column".into());
+            if array.null_count() != 0 {
+                return Err(invalid());
+            }
             if integer {
-                Ok(c.i64()
-                    .map_err(|e| PredictError::Numerical(e.to_string()))?
-                    .into_no_null_iter()
-                    .map(|v| v as u64 ^ SIGN)
+                Ok(array
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .ok_or_else(invalid)?
+                    .values()
+                    .iter()
+                    .map(|&v| v as u64 ^ SIGN)
                     .collect())
             } else {
-                Ok(c.f64()
-                    .map_err(|e| PredictError::Numerical(e.to_string()))?
-                    .into_no_null_iter()
+                Ok(array
+                    .as_any()
+                    .downcast_ref::<Float64Array>()
+                    .ok_or_else(invalid)?
+                    .values()
+                    .iter()
+                    .copied()
                     .map(float_key)
                     .collect())
             }
@@ -291,18 +305,16 @@ impl Mixtures {
         let minima = keys(&components.quantile(&vec![0.; rows.len()])?)?;
         let maxima = keys(&components.quantile(&vec![1.; rows.len()])?)?;
         let as_frame = |values: &[u64]| {
-            let column = if integer {
-                Column::new(
-                    column.name().clone(),
-                    values.iter().map(|v| (v ^ SIGN) as i64).collect::<Vec<_>>(),
-                )
+            let array: ArrayRef = if integer {
+                Arc::new(Int64Array::from_iter_values(
+                    values.iter().map(|v| (v ^ SIGN) as i64),
+                ))
             } else {
-                Column::new(
-                    column.name().clone(),
-                    values.iter().copied().map(key_float).collect::<Vec<_>>(),
-                )
+                Arc::new(Float64Array::from_iter_values(
+                    values.iter().copied().map(key_float),
+                ))
             };
-            DataFrame::new(vec![column]).map_err(|e| PredictError::InvalidInput(e.to_string()))
+            PTFrame::from_columns([(field.name(), array)]).map_err(PredictError::InvalidInput)
         };
 
         // The component support bounds bracket the inverse, including when a

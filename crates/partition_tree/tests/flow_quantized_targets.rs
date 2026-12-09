@@ -1,6 +1,11 @@
+#[path = "support/flow_frame.rs"]
+mod flow_frame;
+use arrow_array::cast::AsArray;
+use estimators::PTFrame;
 use estimators::api::{Estimator, PredictError};
+use flow_frame::floats;
 use partition_tree::conf::target_name;
-use partition_tree::dataset_view::{LogicalDType, PolarsDatasetView};
+use partition_tree::dataset_view::{LogicalDType, NativeDataset};
 use partition_tree::flow::{
     BaseCdfKind, FlowPartitionTree, FlowSplitGainMode, FlowTargetKind, PiecewiseLinearMap,
     QuantizedMassRun, QuantizedRunBatch, QuantizedRunBatchView, QuantizedRunDistribution,
@@ -9,8 +14,7 @@ use partition_tree::flow::{
 use partition_tree::rules::ContinuousInterval;
 use partition_tree::split_result::SplitKind;
 use partition_tree::x_split::XSplitBackend;
-use polars::df;
-use polars::prelude::{DataFrame, UInt32Chunked};
+
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -51,8 +55,8 @@ fn one_round_affine_fibers_match_endpoint_uniform_oracle() {
     // masses 3 and 1.  Before any transport the exact law is therefore the
     // endpoint-uniform law, independently giving correction densities 3/2
     // and 1/2 and atom probabilities 3/4 and 1/4.
-    let x = df!["x" => vec![0.0; 4]].unwrap();
-    let y = df!["y" => [0.0, 0.0, 0.0, 1.0]].unwrap();
+    let x = PTFrame::from_columns([("x", floats(vec![0.0; 4]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats([0.0, 0.0, 0.0, 1.0]))]).unwrap();
     let mut fitted = quantized_estimator(1.0);
     fitted.n_rounds = 1;
     fitted.base_cdf_kind = BaseCdfKind::Affine;
@@ -96,7 +100,7 @@ fn one_round_affine_fibers_match_endpoint_uniform_oracle() {
         assert_close(interval.high, high, &format!("node {index} target high"));
     }
 
-    let query = df!["x" => [0.0, 0.0]].unwrap();
+    let query = PTFrame::from_columns([("x", floats([0.0, 0.0]))]).unwrap();
     let pmf = fitted.predict_pmf(&query, &[0.0, 1.0]).unwrap();
     assert_close(pmf[0], 0.75, "lower-bin predicted mass");
     assert_close(pmf[1], 0.25, "upper-bin predicted mass");
@@ -104,12 +108,12 @@ fn one_round_affine_fibers_match_endpoint_uniform_oracle() {
 
 #[test]
 fn conditional_quantized_batch_and_paired_queries_agree_at_atoms() {
-    let x = df!["x" => vec![0.0; 6]].unwrap();
-    let train = df!["y" => [0.0, 0.0, 0.0, 0.5, 0.5, 1.0]].unwrap();
+    let x = PTFrame::from_columns([("x", floats(vec![0.0; 6]))]).unwrap();
+    let train = PTFrame::from_columns([("y", floats([0.0, 0.0, 0.0, 0.5, 0.5, 1.0]))]).unwrap();
     let mut estimator = quantized_estimator(0.5);
     estimator.fit_frames(&x, &train).unwrap();
-    let query = x.head(Some(3));
-    let y = df!["y" => [0.0, 0.5, 1.0]].unwrap();
+    let query = x.slice(0, 3);
+    let y = PTFrame::from_columns([("y", floats([0.0, 0.5, 1.0]))]).unwrap();
     let laws = estimator.predict_distribution(&query).unwrap();
     let masses = laws.probability_mass(&y).unwrap();
     let mean = masses[1] * 0.5 + masses[2];
@@ -127,7 +131,7 @@ fn conditional_quantized_batch_and_paired_queries_agree_at_atoms() {
         assert_close(paired[i], density[i], "paired density");
         assert_close(
             estimator
-                .predict_density(&query.slice(i as i64, 1), &y.slice(i as i64, 1))
+                .predict_density(&query.slice(i, 1), &y.slice(i, 1))
                 .unwrap()[0],
             density[i],
             "one-row density",
@@ -135,11 +139,11 @@ fn conditional_quantized_batch_and_paired_queries_agree_at_atoms() {
         interior.push((previous + cdf[i]) * 0.5);
         previous = cdf[i];
     }
-    assert_eq!(laws.quantile(&interior).unwrap(), y);
-    assert!(laws.cdf(&y.head(Some(2))).is_err());
+    assert_eq!(laws.quantile(&interior).unwrap().batch(), y.batch());
+    assert!(laws.cdf(&y.slice(0, 2)).is_err());
     assert!(
         estimator
-            .predict_distribution(&x.head(Some(0)))
+            .predict_distribution(&x.slice(0, 0))
             .unwrap()
             .is_empty()
     );
@@ -165,8 +169,10 @@ fn endpoint_reuniformized_mass_after_maps(
 
 #[test]
 fn third_round_statistics_use_endpoint_reuniformized_mass() {
-    let x = df!["x" => [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]].unwrap();
-    let y = df!["y" => [0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0]].unwrap();
+    let x =
+        PTFrame::from_columns([("x", floats([0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]))]).unwrap();
+    let y =
+        PTFrame::from_columns([("y", floats([0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0]))]).unwrap();
     let fit = || {
         let mut estimator = quantized_estimator(1.0);
         estimator.n_rounds = 3;
@@ -184,15 +190,16 @@ fn third_round_statistics_use_endpoint_reuniformized_mass() {
         bincode::serialize(&repeated.members).unwrap(),
     );
 
-    let view = PolarsDatasetView::new(&x);
+    let view = NativeDataset::presorted(&x, &Default::default()).unwrap();
     let first_maps = fitted.members[0].layers[0].damped_maps(&view).unwrap();
     let second_maps = fitted.members[0].layers[1].damped_maps(&view).unwrap();
     let initial_fibers = y
-        .column("y")
+        .batch()
+        .column_by_name("y")
         .unwrap()
-        .f64()
-        .unwrap()
-        .into_no_null_iter()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .iter()
+        .map(Option::unwrap)
         .map(|outcome| {
             if outcome == 0.0 {
                 (0.0, 0.5)
@@ -351,8 +358,8 @@ fn pairwise_quantized_early_stopping_matrix_is_normalized_and_deterministic() {
             (center + jitter).clamp(-2, 2) as f64 * 0.5
         })
         .collect::<Vec<_>>();
-    let x = df!["x" => x_values].unwrap();
-    let y = df!["y" => y_values].unwrap();
+    let x = PTFrame::from_columns([("x", floats(x_values))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats(y_values))]).unwrap();
 
     for case in cases {
         let fit = || {
@@ -408,7 +415,9 @@ fn pairwise_quantized_early_stopping_matrix_is_normalized_and_deterministic() {
             .map(|index| index as f64 * resolution)
             .collect::<Vec<_>>();
         for &query_x in &[0.1, 0.5, 0.9] {
-            let query = df!["x" => vec![query_x; representatives.len()]].unwrap();
+            let query =
+                PTFrame::from_columns([("x", floats(vec![query_x; representatives.len()]))])
+                    .unwrap();
             let pmf = first.predict_pmf(&query, &representatives).unwrap();
             assert!(
                 pmf.iter().all(|mass| mass.is_finite() && *mass >= 0.0),
@@ -426,11 +435,11 @@ fn pairwise_quantized_early_stopping_matrix_is_normalized_and_deterministic() {
 
 #[test]
 fn smoothing_aware_mode_changes_quantized_projected_growth_and_preserves_pmf() {
-    let x = df!["x" => vec![0.0; 15]].unwrap();
+    let x = PTFrame::from_columns([("x", floats(vec![0.0; 15]))]).unwrap();
     let mut outcomes = vec![0.0];
     outcomes.extend(vec![0.5; 7]);
     outcomes.extend(vec![1.0; 7]);
-    let y = df!["y" => outcomes].unwrap();
+    let y = PTFrame::from_columns([("y", floats(outcomes))]).unwrap();
 
     let fit = |split_gain_mode| {
         let mut estimator = FlowPartitionTree {
@@ -465,7 +474,7 @@ fn smoothing_aware_mode_changes_quantized_projected_growth_and_preserves_pmf() {
         bincode::serialize(&smoothed.members[0].layers[0].tree.split_history).unwrap(),
     );
 
-    let query = df!["x" => vec![0.0; 3]].unwrap();
+    let query = PTFrame::from_columns([("x", floats(vec![0.0; 3]))]).unwrap();
     let query_outcomes = [0.0, 0.5, 1.0];
     for estimator in [&ordinary, &smoothed, &realized] {
         let pmf = estimator.predict_pmf(&query, &query_outcomes).unwrap();
@@ -517,7 +526,7 @@ fn pinball(tau: f64, residual: f64) -> f64 {
 
 fn retained_quantized_prefix_losses(
     fitted: &FlowPartitionTree,
-    validation_x: &DataFrame,
+    validation_x: &PTFrame,
     observations: &[f64],
     criterion: ValidationCriterion,
 ) -> Vec<f64> {
@@ -577,8 +586,8 @@ fn quantized_quantile_histories_match_prefix_scores_at_representatives() {
         x_values.push(feature);
         raw_outcomes.push(representative + 0.2);
     }
-    let x = df!["x" => x_values].unwrap();
-    let y = df!["y" => raw_outcomes.clone()].unwrap();
+    let x = PTFrame::from_columns([("x", floats(x_values))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats(raw_outcomes.clone()))]).unwrap();
 
     for validation_criterion in [ValidationCriterion::Mae, ValidationCriterion::Crps] {
         let mut estimator = quantized_estimator(resolution);
@@ -689,10 +698,21 @@ fn quantized_lattice_representatives(fitted: &FlowPartitionTree) -> Vec<f64> {
 
 #[test]
 fn quantized_quantiles_choose_the_first_representative_at_cdf_edges() {
-    let x = df!["x" => (0..80).map(|row| row as f64).collect::<Vec<_>>()].unwrap();
-    let y = df!["y" => (0..80).map(|row| if row < 40 { -1.0 } else { 1.0 }).collect::<Vec<_>>()]
-        .unwrap();
-    let query = df!["x" => [0.0]].unwrap();
+    let x = PTFrame::from_columns([(
+        "x",
+        floats((0..80).map(|row| row as f64).collect::<Vec<_>>()),
+    )])
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "y",
+        floats(
+            (0..80)
+                .map(|row| if row < 40 { -1.0 } else { 1.0 })
+                .collect::<Vec<_>>(),
+        ),
+    )])
+    .unwrap();
+    let query = PTFrame::from_columns([("x", floats([0.0]))]).unwrap();
 
     let mut fitted = quantized_estimator(0.5);
     fitted.n_rounds = 5;
@@ -793,18 +813,14 @@ fn validation_indices(n_rows: usize, fraction: f64, seed: u64) -> Vec<usize> {
     indices
 }
 
-fn take_rows_for_test(frame: &DataFrame, indices: &[usize]) -> DataFrame {
-    let indices = UInt32Chunked::from_vec(
-        "idx".into(),
-        indices.iter().map(|&index| index as u32).collect(),
-    );
-    frame.take(&indices).unwrap()
+fn take_rows_for_test(frame: &PTFrame, indices: &[usize]) -> PTFrame {
+    frame.take(indices).unwrap()
 }
 
 #[test]
 fn repeated_continuous_values_stay_continuous() {
-    let x = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-    let y = df!["y" => [0.0, 0.0, 1.0, 1.0]].unwrap();
+    let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats([0.0, 0.0, 1.0, 1.0]))]).unwrap();
     let mut estimator = FlowPartitionTree {
         n_rounds: 1,
         ..Default::default()
@@ -815,8 +831,8 @@ fn repeated_continuous_values_stay_continuous() {
 
 #[test]
 fn explicit_quantized_singletons_use_projected_fit() {
-    let x = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-    let y = df!["y" => [-0.5, 0.0, 0.5, 1.0]].unwrap();
+    let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats([-0.5, 0.0, 0.5, 1.0]))]).unwrap();
     let mut estimator = quantized_estimator(0.5);
     estimator.fit_frames(&x, &y).unwrap();
     assert!(matches!(
@@ -838,7 +854,7 @@ fn explicit_quantized_singletons_use_projected_fit() {
     );
     assert_eq!(bincode::serialize(&restored).unwrap(), bytes);
 
-    let query = df!["x" => [0.5, 2.5]].unwrap();
+    let query = PTFrame::from_columns([("x", floats([0.5, 2.5]))]).unwrap();
     let expected_segments = estimator
         .predict_quantized_proba(&query)
         .unwrap()
@@ -856,8 +872,13 @@ fn explicit_quantized_singletons_use_projected_fit() {
 
 #[test]
 fn integer_target_dtype_is_rejected() {
-    let x = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-    let y = df!["y" => [0_i64, 1, 2, 3]].unwrap();
+    let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+    let y = PTFrame::from_columns([(
+        "y",
+        std::sync::Arc::new(arrow_array::Int64Array::from_iter([0_i64, 1, 2, 3]))
+            as arrow_array::ArrayRef,
+    )])
+    .unwrap();
     let mut estimator = FlowPartitionTree {
         n_rounds: 1,
         ..Default::default()
@@ -874,9 +895,9 @@ fn integer_target_dtype_is_rejected() {
 
 #[test]
 fn quantized_target_rejects_continuous_density_grid() {
-    let x = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-    let y = df!["y" => [-0.5, 0.0, 0.5, 1.0]].unwrap();
-    let query = df!["x" => [0.5]].unwrap();
+    let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats([-0.5, 0.0, 0.5, 1.0]))]).unwrap();
+    let query = PTFrame::from_columns([("x", floats([0.5]))]).unwrap();
     let mut estimator = quantized_estimator(0.5);
     estimator.fit_frames(&x, &y).unwrap();
 
@@ -888,21 +909,19 @@ fn quantized_target_rejects_continuous_density_grid() {
 }
 
 fn fit_five_bin_estimator() -> FlowPartitionTree {
-    let x = df![
-        "x" => [
-            0.0, 1.0, 2.0, 3.0, 4.0,
-            5.0, 6.0, 7.0, 8.0, 9.0,
-            10.0, 11.0, 12.0, 13.0, 14.0,
-        ]
-    ]
+    let x = PTFrame::from_columns([(
+        "x",
+        floats([
+            0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0,
+        ]),
+    )])
     .unwrap();
-    let y = df![
-        "y" => [
-            -1.0, -0.5, 0.0, 0.5, 1.0,
-            -1.0, -0.5, 0.0, 0.5, 1.0,
-            -1.0, -0.5, 0.0, 0.5, 1.0,
-        ]
-    ]
+    let y = PTFrame::from_columns([(
+        "y",
+        floats([
+            -1.0, -0.5, 0.0, 0.5, 1.0, -1.0, -0.5, 0.0, 0.5, 1.0, -1.0, -0.5, 0.0, 0.5, 1.0,
+        ]),
+    )])
     .unwrap();
     let mut estimator = quantized_estimator(0.5);
     estimator.fit_frames(&x, &y).unwrap();
@@ -913,7 +932,7 @@ fn fit_five_bin_estimator() -> FlowPartitionTree {
 #[test]
 fn quantized_flow_exports_one_flat_run_batch() {
     let estimator = fit_five_bin_estimator();
-    let query = df!["x" => [2.5, 12.5]].unwrap();
+    let query = PTFrame::from_columns([("x", floats([2.5, 12.5]))]).unwrap();
 
     let batch = estimator.predict_quantized_proba_batch(&query).unwrap();
 
@@ -933,7 +952,7 @@ fn quantized_flow_exports_one_flat_run_batch() {
 #[test]
 fn empty_quantized_query_exports_an_empty_batch() {
     let estimator = fit_five_bin_estimator();
-    let query = df!["x" => Vec::<f64>::new()].unwrap();
+    let query = PTFrame::from_columns([("x", floats(Vec::<f64>::new()))]).unwrap();
     let batch = estimator.predict_quantized_proba_batch(&query).unwrap();
 
     assert_eq!(batch.row_offsets(), &[0]);
@@ -943,7 +962,7 @@ fn empty_quantized_query_exports_an_empty_batch() {
 #[test]
 fn quantized_predict_proba_returns_packed_rows() {
     let estimator = fit_five_bin_estimator();
-    let query = df!["x" => [2.5]].unwrap();
+    let query = PTFrame::from_columns([("x", floats([2.5]))]).unwrap();
     let rows = estimator.predict_quantized_proba(&query).unwrap();
     let _: &[QuantizedRunDistribution] = &rows;
     assert!(!rows[0].runs().is_empty());
@@ -952,7 +971,7 @@ fn quantized_predict_proba_returns_packed_rows() {
 #[test]
 fn quantized_batch_evaluators_match_the_existing_rows() {
     let estimator = fit_five_bin_estimator();
-    let query = df!["x" => [2.5, 12.5]].unwrap();
+    let query = PTFrame::from_columns([("x", floats([2.5, 12.5]))]).unwrap();
     let rows = estimator.predict_quantized_proba(&query).unwrap();
     let batch = estimator.predict_quantized_proba_batch(&query).unwrap();
     let outcomes = [0.24, 0.74];
@@ -1168,7 +1187,7 @@ fn enumerated_quantile(atoms: &[(f64, f64)], alpha: f64) -> f64 {
 #[test]
 fn sparse_public_predictions_match_five_bin_enumeration() {
     let estimator = fit_five_bin_estimator();
-    let query = df!["x" => [2.5, 12.5, 2.5, 12.5]].unwrap();
+    let query = PTFrame::from_columns([("x", floats([2.5, 12.5, 2.5, 12.5]))]).unwrap();
     let outcomes = [0.24, 0.74, 0.24, 0.74];
     let paired_alphas = [0.35, 0.8, -0.25, 1.25];
     let all_alphas = [-0.25, 0.0, 0.35, 0.8, 1.0, 1.25];
@@ -1176,11 +1195,12 @@ fn sparse_public_predictions_match_five_bin_enumeration() {
     let means = estimator
         .predict(&query)
         .unwrap()
-        .column("y")
+        .batch()
+        .column_by_name("y")
         .unwrap()
-        .f64()
-        .unwrap()
-        .into_no_null_iter()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .iter()
+        .map(Option::unwrap)
         .collect::<Vec<_>>();
     let cdfs = estimator.predict_cdf(&query, &outcomes).unwrap();
     let paired_quantiles = estimator
@@ -1232,7 +1252,7 @@ fn sparse_public_predictions_match_five_bin_enumeration() {
 #[test]
 fn mass_quantizes_raw_values_but_cdf_orders_lattice_representatives() {
     let estimator = fit_five_bin_estimator();
-    let same_query = df!["x" => [7.0, 7.0, 7.0]].unwrap();
+    let same_query = PTFrame::from_columns([("x", floats([7.0, 7.0, 7.0]))]).unwrap();
     let outcomes = [0.02, 0.24, 0.26];
     let masses = estimator.predict_pmf(&same_query, &outcomes).unwrap();
     let cdfs = estimator.predict_cdf(&same_query, &outcomes).unwrap();
@@ -1245,9 +1265,9 @@ fn mass_quantizes_raw_values_but_cdf_orders_lattice_representatives() {
 
 #[test]
 fn continuous_paired_probability_methods_keep_density_semantics() {
-    let x = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-    let y = df!["y" => [-1.0, 0.0, 1.0, 2.0]].unwrap();
-    let query = df!["x" => [0.5, 2.5]].unwrap();
+    let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats([-1.0, 0.0, 1.0, 2.0]))]).unwrap();
+    let query = PTFrame::from_columns([("x", floats([0.5, 2.5]))]).unwrap();
     let outcomes = [0.0, 1.0];
     let mut estimator = FlowPartitionTree {
         n_rounds: 1,
@@ -1276,12 +1296,19 @@ fn continuous_paired_probability_methods_keep_density_semantics() {
 
 #[test]
 fn quantized_target_fits_random_pair_members_and_preserves_anchor() {
-    let x = df!["x" => (0..60).map(|value| value as f64).collect::<Vec<_>>()].unwrap();
-    let y = df![
-        "y" => (0..60)
-            .map(|row| [-1.0, -0.5, 0.0, 0.5, 1.0][row % 5])
-            .collect::<Vec<_>>()
-    ]
+    let x = PTFrame::from_columns([(
+        "x",
+        floats((0..60).map(|value| value as f64).collect::<Vec<_>>()),
+    )])
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "y",
+        floats(
+            (0..60)
+                .map(|row| [-1.0, -0.5, 0.0, 0.5, 1.0][row % 5])
+                .collect::<Vec<_>>(),
+        ),
+    )])
     .unwrap();
 
     let mut ensemble = quantized_estimator(0.5);
@@ -1302,14 +1329,21 @@ fn quantized_target_fits_random_pair_members_and_preserves_anchor() {
 
 #[test]
 fn quantized_ensemble_predictions_are_exact_member_law_mixtures() {
-    let x = df!["x" => (0..75).map(|value| value as f64).collect::<Vec<_>>()].unwrap();
-    let y = df![
-        "y" => (0..75)
-            .map(|row| [-1.0, -0.5, 0.0, 0.0, 0.5][row % 5])
-            .collect::<Vec<_>>()
-    ]
+    let x = PTFrame::from_columns([(
+        "x",
+        floats((0..75).map(|value| value as f64).collect::<Vec<_>>()),
+    )])
     .unwrap();
-    let query = df!["x" => [5.0, 35.0, 70.0]].unwrap();
+    let y = PTFrame::from_columns([(
+        "y",
+        floats(
+            (0..75)
+                .map(|row| [-1.0, -0.5, 0.0, 0.0, 0.5][row % 5])
+                .collect::<Vec<_>>(),
+        ),
+    )])
+    .unwrap();
+    let query = PTFrame::from_columns([("x", floats([5.0, 35.0, 70.0]))]).unwrap();
     let outcomes = [-0.5, 0.0, 0.5];
     let mut estimator = quantized_estimator(0.5);
     estimator.n_members = 5;
@@ -1320,11 +1354,12 @@ fn quantized_ensemble_predictions_are_exact_member_law_mixtures() {
     let mean = estimator
         .predict(&query)
         .unwrap()
-        .column("y")
+        .batch()
+        .column_by_name("y")
         .unwrap()
-        .f64()
-        .unwrap()
-        .into_no_null_iter()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .iter()
+        .map(Option::unwrap)
         .collect::<Vec<_>>();
     let singleton_predictions = (0..estimator.members.len())
         .map(|member| {
@@ -1332,11 +1367,12 @@ fn quantized_ensemble_predictions_are_exact_member_law_mixtures() {
             let member_mean = singleton
                 .predict(&query)
                 .unwrap()
-                .column("y")
+                .batch()
+                .column_by_name("y")
                 .unwrap()
-                .f64()
-                .unwrap()
-                .into_no_null_iter()
+                .as_primitive::<arrow_array::types::Float64Type>()
+                .iter()
+                .map(Option::unwrap)
                 .collect::<Vec<_>>();
             (
                 singleton.predict_pmf(&query, &outcomes).unwrap(),
@@ -1383,8 +1419,8 @@ fn quantized_random_pair_members_are_seeded_deterministically_and_diversify_targ
         .map(|row| 0.05 * (row % 6) as f64)
         .chain((0..30).map(|row| 0.75 + 0.05 * (row % 6) as f64))
         .collect::<Vec<_>>();
-    let x = df!["x" => vec![0.0; y_values.len()]].unwrap();
-    let y = df!["y" => y_values].unwrap();
+    let x = PTFrame::from_columns([("x", floats(vec![0.0; y_values.len()]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats(y_values))]).unwrap();
     let mut first = quantized_estimator(0.05);
     first.n_members = 5;
     first.n_rounds = 2;
@@ -1437,8 +1473,8 @@ fn quantized_members_record_independent_early_stopping_histories() {
             (center + jitter).clamp(-2, 2) as f64 * 0.5
         })
         .collect::<Vec<_>>();
-    let x = df!["x" => x_values].unwrap();
-    let y = df!["y" => y_values].unwrap();
+    let x = PTFrame::from_columns([("x", floats(x_values))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats(y_values))]).unwrap();
     for criterion in [ValidationCriterion::Mae, ValidationCriterion::Crps] {
         let fit = || {
             let mut estimator = quantized_estimator(0.5);
@@ -1483,8 +1519,20 @@ fn quantized_members_record_independent_early_stopping_histories() {
 
 #[test]
 fn quantized_even_member_count_is_supported() {
-    let x = df!["x" => (0..24).map(|value| value as f64).collect::<Vec<_>>()].unwrap();
-    let y = df!["y" => (0..24).map(|row| [-0.5, 0.0, 0.5][row % 3]).collect::<Vec<_>>()].unwrap();
+    let x = PTFrame::from_columns([(
+        "x",
+        floats((0..24).map(|value| value as f64).collect::<Vec<_>>()),
+    )])
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "y",
+        floats(
+            (0..24)
+                .map(|row| [-0.5, 0.0, 0.5][row % 3])
+                .collect::<Vec<_>>(),
+        ),
+    )])
+    .unwrap();
     let mut estimator = quantized_estimator(0.5);
     estimator.n_members = 4;
     estimator.fit_frames(&x, &y).unwrap();
@@ -1492,20 +1540,21 @@ fn quantized_even_member_count_is_supported() {
 
 #[test]
 fn quantized_failed_refit_preserves_fitted_predictions_and_metadata() {
-    let x = df!["x" => [0.0, 1.0, 2.0, 3.0]].unwrap();
-    let y = df!["y" => [-0.5, 0.0, 0.5, 1.0]].unwrap();
-    let query = df!["x" => [0.25, 2.75]].unwrap();
+    let x = PTFrame::from_columns([("x", floats([0.0, 1.0, 2.0, 3.0]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats([-0.5, 0.0, 0.5, 1.0]))]).unwrap();
+    let query = PTFrame::from_columns([("x", floats([0.25, 2.75]))]).unwrap();
     let mut estimator = quantized_estimator(0.5);
     estimator.fit_frames(&x, &y).unwrap();
 
     let before_predictions = estimator
         .predict(&query)
         .unwrap()
-        .column("y")
+        .batch()
+        .column_by_name("y")
         .unwrap()
-        .f64()
-        .unwrap()
-        .into_no_null_iter()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .iter()
+        .map(Option::unwrap)
         .collect::<Vec<_>>();
     let before_segments = estimator
         .predict_quantized_proba(&query)
@@ -1527,10 +1576,10 @@ fn quantized_failed_refit_preserves_fitted_predictions_and_metadata() {
         "y".to_string(),
         LogicalDType::quantized_continuous(1.0).unwrap(),
     );
-    let refit_x = df!["x" => [0.0, 1.0]].unwrap();
-    let refit_y = df!["y" => [0.0, 1.0]].unwrap();
-    let validation_x = df!["x" => [0.5]].unwrap();
-    let validation_y = df!["y" => [2.0]].unwrap();
+    let refit_x = PTFrame::from_columns([("x", floats([0.0, 1.0]))]).unwrap();
+    let refit_y = PTFrame::from_columns([("y", floats([0.0, 1.0]))]).unwrap();
+    let validation_x = PTFrame::from_columns([("x", floats([0.5]))]).unwrap();
+    let validation_y = PTFrame::from_columns([("y", floats([2.0]))]).unwrap();
     let error = estimator
         .fit_with_validation(&refit_x, &refit_y, &validation_x, &validation_y)
         .unwrap_err()
@@ -1555,11 +1604,12 @@ fn quantized_failed_refit_preserves_fitted_predictions_and_metadata() {
     let after_predictions = estimator
         .predict(&query)
         .unwrap()
-        .column("y")
+        .batch()
+        .column_by_name("y")
         .unwrap()
-        .f64()
-        .unwrap()
-        .into_no_null_iter()
+        .as_primitive::<arrow_array::types::Float64Type>()
+        .iter()
+        .map(Option::unwrap)
         .collect::<Vec<_>>();
     let after_segments = estimator
         .predict_quantized_proba(&query)
@@ -1574,7 +1624,7 @@ fn quantized_failed_refit_preserves_fitted_predictions_and_metadata() {
 #[test]
 fn quantized_paired_predictions_validate_lengths_and_finite_inputs() {
     let estimator = fit_five_bin_estimator();
-    let query = df!["x" => [0.5, 4.5]].unwrap();
+    let query = PTFrame::from_columns([("x", floats([0.5, 4.5]))]).unwrap();
 
     let length_errors = [
         (
@@ -1639,7 +1689,7 @@ fn quantized_paired_predictions_validate_lengths_and_finite_inputs() {
 #[test]
 fn quantized_quantiles_validate_paired_lengths_and_nonfinite_inputs() {
     let estimator = fit_five_bin_estimator();
-    let query = df!["x" => [0.5, 4.5]].unwrap();
+    let query = PTFrame::from_columns([("x", floats([0.5, 4.5]))]).unwrap();
 
     let length_error = estimator
         .predict_quantile_pairs(&query, &[0.5])

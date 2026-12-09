@@ -87,7 +87,8 @@ impl PartitionForestParamsV0 {
                 SaveError::not_representable("forest seed cannot be represented as u64")
             })?,
             row_subsampling_per_tree: params.row_subsampling_per_tree,
-            row_subsampling_per_tree_with_replacement: params.row_subsampling_per_tree_with_replacement,
+            row_subsampling_per_tree_with_replacement: params
+                .row_subsampling_per_tree_with_replacement,
             col_subsample_per_node: params.col_subsample_per_node,
             max_candidate_split_points: params
                 .max_candidate_split_points
@@ -150,7 +151,8 @@ impl PartitionForestParamsV0 {
                 .map(|value| checked_usize(value, "params.seed"))
                 .transpose()?,
             row_subsampling_per_tree: self.row_subsampling_per_tree,
-            row_subsampling_per_tree_with_replacement: self.row_subsampling_per_tree_with_replacement,
+            row_subsampling_per_tree_with_replacement: self
+                .row_subsampling_per_tree_with_replacement,
             col_subsample_per_node: self.col_subsample_per_node,
             max_candidate_split_points,
             x_split_backend: self.x_split_backend.into(),
@@ -373,16 +375,21 @@ fn checked_usize(value: u64, path: &str) -> Result<usize, LoadError> {
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
+    use arrow_array::record_batch;
+    use estimators::PTFrame;
     use estimators::api::Estimator;
-    use polars::prelude::*;
 
     use crate::artifact::codec::encode_enveloped;
 
     use super::*;
 
     fn fitted_model() -> PartitionForest {
-        let x = df!("x" => &[0.0_f64, 1.0, 2.0, 3.0]).unwrap();
-        let y = df!("y" => &[0.0_f64, 0.0, 1.0, 1.0]).unwrap();
+        let x =
+            PTFrame::from_batch(record_batch!(("x", Float64, [0.0_f64, 1.0, 2.0, 3.0])).unwrap())
+                .unwrap();
+        let y =
+            PTFrame::from_batch(record_batch!(("y", Float64, [0.0_f64, 0.0, 1.0, 1.0])).unwrap())
+                .unwrap();
         let mut model = PartitionForest::with_defaults();
         model.params_mut().n_estimators = 3;
         model.params_mut().max_leaves = 3;

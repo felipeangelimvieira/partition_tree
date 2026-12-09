@@ -972,12 +972,14 @@ mod tests {
     use crate::conf::target_name;
     use std::sync::Arc;
 
-    use polars::prelude::*;
+    use crate::dataset_view::NativeDataset;
+    use arrow_array::record_batch;
+    use estimators::PTFrame;
 
     use super::*;
     use crate::balancing::{BalancingHistogramCache, CoordinateScan};
     use crate::loss::{BalancedLogLoss, ConditionalLogLoss};
-    use crate::{Cell, DTypeRegistry, PolarsDatasetView};
+    use crate::{Cell, DTypeRegistry};
 
     /// Reference winner for one coordinate, computed from
     /// [`coordinate_candidates`] exactly the way `best_gain_split` reduces
@@ -1144,23 +1146,42 @@ mod tests {
     /// `w_x / 2`. Under `ConditionalLogLoss` that symmetry makes the two
     /// scores a literal swap of the same two summands, so they are bit-equal.
     /// `x_dense` adds a second, null-free, repeated-value coordinate.
-    fn tie_fixture() -> DataFrame {
-        df!(
-            "x_sparse" => [
-                Some(0.0_f64), Some(1.0), Some(2.0), Some(5.0), Some(6.0), Some(7.0),
-                Some(3.0), Some(4.0), None, None,
-            ],
-            "x_dense" => [
-                0.0_f64, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0,
-            ],
-            target_name("y").as_str() => [
-                0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0,
-            ],
+    fn tie_fixture() -> PTFrame {
+        PTFrame::from_batch(
+            record_batch!(
+                (
+                    "x_sparse",
+                    Float64,
+                    [
+                        Some(0.0_f64),
+                        Some(1.0),
+                        Some(2.0),
+                        Some(5.0),
+                        Some(6.0),
+                        Some(7.0),
+                        Some(3.0),
+                        Some(4.0),
+                        None,
+                        None
+                    ]
+                ),
+                (
+                    "x_dense",
+                    Float64,
+                    [0.0_f64, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0]
+                ),
+                (
+                    target_name("y").as_str(),
+                    Float64,
+                    [0.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+                )
+            )
+            .unwrap(),
         )
         .unwrap()
     }
 
-    fn root_node(dataset: &PolarsDatasetView) -> Node {
+    fn root_node(dataset: &NativeDataset) -> Node {
         let registry = Arc::new(DTypeRegistry::default());
         let mut cell = Cell::new();
         for column in dataset.columns() {
@@ -1175,7 +1196,7 @@ mod tests {
     }
 
     /// Split `node` on `target y` at 0.5, returning `(left, right)`.
-    fn y_split_children(node: &Node, dataset: &PolarsDatasetView) -> (Node, Node) {
+    fn y_split_children(node: &Node, dataset: &NativeDataset) -> (Node, Node) {
         let op = ContinuousSplitOp {
             threshold: 0.5,
             k_candidate: 5,
@@ -1198,7 +1219,7 @@ mod tests {
     fn most_balanced_numeric_candidate_matches_the_reference_selection_on_every_numeric_coordinate()
     {
         let frame = tie_fixture();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let order = CoordinateOrder::interleaved(&dataset);
         let root = root_node(&dataset);
         let (left, right) = y_split_children(&root, &dataset);
@@ -1277,7 +1298,7 @@ mod tests {
     #[test]
     fn best_gain_candidate_matches_the_reference_selection_on_every_numeric_coordinate() {
         let frame = tie_fixture();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let order = CoordinateOrder::interleaved(&dataset);
         let restrictions = SplitRestrictions::default();
         let root = root_node(&dataset);
@@ -1347,7 +1368,7 @@ mod tests {
         // coordinate genuinely ties `(op_i, false)` against `(op_k, true)`
         // with `i < k`. Pin that this fixture does.
         let frame = tie_fixture();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let order = CoordinateOrder::interleaved(&dataset);
         let root = root_node(&dataset);
         let (left, _right) = y_split_children(&root, &dataset);
@@ -1476,19 +1497,19 @@ mod tests {
 
     #[test]
     fn categorical_exploration_orders_levels_by_first_row_occurrence() {
-        let x_categories = FrozenCategories::new(["a", "b", "c", "d"]).unwrap();
-        let x = Series::new("x".into(), ["c", "a", "d", "b", "c", "a", "d", "b"])
-            .cast(&DataType::from_frozen_categories(x_categories))
-            .unwrap();
-        let y_categories = FrozenCategories::new(["n", "y"]).unwrap();
-        let y = Series::new(
-            target_name("y").as_str().into(),
-            ["n", "n", "y", "y", "n", "y", "n", "y"],
+        let frame = PTFrame::from_batch(
+            record_batch!(
+                ("x", Utf8, ["c", "a", "d", "b", "c", "a", "d", "b"]),
+                (
+                    target_name("y"),
+                    Utf8,
+                    ["n", "n", "y", "y", "n", "y", "n", "y"]
+                )
+            )
+            .unwrap(),
         )
-        .cast(&DataType::from_frozen_categories(y_categories))
         .unwrap();
-        let frame = DataFrame::new(vec![x.into(), y.into()]).unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let registry = Arc::new(DTypeRegistry::default());
         let mut cell = Cell::new();
         for column in dataset.columns() {
@@ -1531,18 +1552,27 @@ mod tests {
 
         use crate::BalancingTreeBuilderConfig;
 
-        let frame = df!(
-            "x" => [None, Some(0.0_f64), Some(1.0), Some(2.0), Some(3.0)],
-            target_name("y").as_str() => [0.0_f64, 0.0, 1.0, 1.0, 0.0],
+        let frame = PTFrame::from_batch(
+            record_batch!(
+                (
+                    "x",
+                    Float64,
+                    [None, Some(0.0_f64), Some(1.0), Some(2.0), Some(3.0)]
+                ),
+                (
+                    target_name("y").as_str(),
+                    Float64,
+                    [0.0_f64, 0.0, 1.0, 1.0, 0.0]
+                )
+            )
+            .unwrap(),
         )
         .unwrap();
         let weights = vec![0.5, 1.0, 1.5, 2.0, 2.5];
-        let dataset = PolarsDatasetView::with_weights(
-            &frame,
-            Some(weights.clone()),
-            Some(weights.clone()),
-            Some(weights),
-        );
+        let dataset = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+            .unwrap();
         let registry = Arc::new(DTypeRegistry::default());
         let mut cell = Cell::new();
         for column in dataset.columns() {
@@ -1645,12 +1675,15 @@ mod tests {
 
     #[test]
     fn ascending_joint_rows_is_row_index_sorted_with_multiplicity() {
-        let frame = df!(
-            "x" => [3.0_f64, 1.0, 2.0, 0.0],
-            target_name("y").as_str() => [1.0_f64, 0.0, 1.0, 0.0],
+        let frame = PTFrame::from_batch(
+            record_batch!(
+                ("x", Float64, [3.0_f64, 1.0, 2.0, 0.0]),
+                (target_name("y").as_str(), Float64, [1.0_f64, 0.0, 1.0, 0.0])
+            )
+            .unwrap(),
         )
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let registry = Arc::new(DTypeRegistry::default());
         let mut cell = Cell::new();
         for column in dataset.columns() {

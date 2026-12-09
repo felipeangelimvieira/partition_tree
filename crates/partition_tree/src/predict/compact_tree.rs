@@ -14,12 +14,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use estimators::PTFrame;
 use estimators::api::PredictError;
-use polars::prelude::{DataFrame, Schema};
 
 use crate::artifact::{ExtensionKey, ExtensionKind, LoadError, LoadOptions, SaveError};
 use crate::cell::Cell;
-use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, PolarsDatasetView};
+use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, NativeDataset};
 use crate::rule::{DynRule, DynValue};
 use crate::rules::{
     BelongsTo, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval, Rule,
@@ -132,7 +132,10 @@ impl PredictionSchema {
     }
 
     /// Leaf reachability accepts any subset of fitted features.
-    pub(crate) fn validate_feature_subset(&self, input: &Schema) -> Result<(), PredictError> {
+    pub(crate) fn validate_feature_subset(
+        &self,
+        input: &HashSet<&str>,
+    ) -> Result<(), PredictError> {
         let fitted = self
             .axes
             .iter()
@@ -149,8 +152,8 @@ impl PredictionSchema {
             .collect();
         let known: HashSet<_> = fitted.collect();
         let unknown: Vec<_> = input
-            .iter_names()
-            .map(|name| name.as_str())
+            .iter()
+            .copied()
             .filter(|name| !known.contains(name))
             .collect();
         Err(PredictError::InvalidInput(format!(
@@ -161,13 +164,13 @@ impl PredictionSchema {
     /// Every fitted feature must occur exactly once, in the input or in `over`.
     pub(crate) fn validate_marginal_features(
         &self,
-        input: &Schema,
+        input: &HashSet<&str>,
         over: &[String],
     ) -> Result<(), PredictError> {
         self.validate_feature_subset(input)?;
         let mut declared = HashSet::with_capacity(over.len());
         for name in over {
-            if input.contains(name) {
+            if input.contains(name.as_str()) {
                 return Err(PredictError::InvalidInput(format!(
                     "feature {name:?} occurs in both the input and over"
                 )));
@@ -198,17 +201,29 @@ impl PredictionSchema {
         Ok(())
     }
 
-    /// Materialize features in their fitted domains. Targets retain their input
-    /// dtype for apply_xy validation unless fit specified a target override.
+    pub(crate) fn frame_query(
+        &self,
+        x: &estimators::PTFrame,
+        over: Option<&[String]>,
+    ) -> Result<crate::dataset_view::NativeDataset, PredictError> {
+        let fields = x.batch().schema_ref().fields();
+        let names = fields.iter().map(|field| field.name().as_str()).collect();
+        match over {
+            Some(over) => self.validate_marginal_features(&names, over)?,
+            None => self.validate_feature_subset(&names)?,
+        }
+        self.query_dataset(x, &HashMap::new())
+    }
+
     pub(crate) fn query_dataset(
         &self,
-        frame: &DataFrame,
+        frame: &PTFrame,
         dtype_overrides: &HashMap<String, LogicalDType>,
-    ) -> Result<PolarsDatasetView, PredictError> {
+    ) -> Result<NativeDataset, PredictError> {
         let supplied = self
-            .axes
+            .axes()
             .iter()
-            .filter(|axis| frame.schema().contains(&axis.name));
+            .filter(|axis| frame.batch().column_by_name(&axis.name).is_some());
         let labels = supplied
             .clone()
             .filter(|axis| axis.dtype == LogicalDType::Categorical)
@@ -220,8 +235,7 @@ impl PredictionSchema {
             })
             .map(|axis| (axis.name.clone(), axis.dtype))
             .collect();
-        PolarsDatasetView::try_with_category_labels_and_dtype_overrides(frame, &labels, &overrides)
-            .map_err(PredictError::InvalidInput)
+        NativeDataset::prediction(frame, &labels, &overrides).map_err(PredictError::InvalidInput)
     }
 
     /// Returns an axis by fixed-width ID.

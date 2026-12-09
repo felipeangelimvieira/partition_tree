@@ -48,9 +48,8 @@ def test_raw_ratios_match_leaf_counts_and_piecewise_predictions(forest, categori
     xp, tp = raw._prepare_prediction_frames(X, t)
     weights = rng.uniform(0.2, 3.0, len(X)) if weighted else np.ones(len(X))
     if weighted:
-        import polars as pl
         for model in (raw, conditional, explicit):
-            model.estimator_.fit(xp, tp, pl.DataFrame({"sample_weights": weights}))
+            model.estimator_.fit(xp, tp, weights)
     np.testing.assert_array_equal(conditional.predict_density(X, t), explicit.predict_density(X, t))
     node_sets = [model.estimator_.get_nodes_info() for model in (raw, conditional)]
     for nodes in node_sets:
@@ -67,7 +66,7 @@ def test_raw_ratios_match_leaf_counts_and_piecewise_predictions(forest, categori
     integrals = []
     for member in members:
         leaves = [node for node in member if node["is_leaf"]]
-        mx, mt = membership(leaves, xp), membership(leaves, tp, target=True)
+        mx, mt = membership(leaves, X), membership(leaves, t, target=True)
         reference = (mt @ weights) / weights.sum()
         ratios = np.array([
             1.0 if leaf["w_xy"] == 0 and (leaf["w_x"] == 0 or leaf["w_y"] == 0)
@@ -86,7 +85,7 @@ def test_raw_ratios_match_leaf_counts_and_piecewise_predictions(forest, categori
     assert any(abs(d.reference_integral() - 1) > 1e-3 for d in distributions)
     for i, distribution in enumerate(distributions):
         cells = distribution.cells()
-        matched = membership(cells, tp.slice(i, 1)).ravel()
+        matched = membership(cells, t.iloc[[i]]).ravel()
         assert sum(cell["normalized_ratio"] for cell, keep in zip(cells, matched) if keep) == pytest.approx(expected[:, i].mean())
     restored = pickle.loads(pickle.dumps(raw))
     np.testing.assert_array_equal(restored.predict_density(X, t), raw.predict_density(X, t))

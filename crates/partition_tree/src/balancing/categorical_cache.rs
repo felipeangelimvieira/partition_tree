@@ -50,26 +50,23 @@ impl BalancingCategoricalCache {
 #[cfg(test)]
 mod tests {
     use crate::conf::target_name;
-    use polars::prelude::*;
+    use crate::dataset_view::NativeDataset;
+    use arrow_array::record_batch;
+    use estimators::PTFrame;
 
     use super::*;
-    use crate::PolarsDatasetView;
 
     #[test]
     fn first_occurrence_records_the_earliest_row_per_level() {
-        let categories = FrozenCategories::new(["a", "b", "c"]).unwrap();
-        let series = Series::new("g".into(), ["c", "a", "b", "a", "c"])
-            .cast(&DataType::from_frozen_categories(categories))
-            .unwrap();
-        let frame = DataFrame::new(vec![
-            series.into(),
-            Column::new(
-                target_name("t").as_str().into(),
-                [0.0_f64, 1.0, 0.0, 1.0, 0.0],
-            ),
-        ])
+        let frame = PTFrame::from_batch(
+            record_batch!(
+                ("g", Utf8, ["c", "a", "b", "a", "c"]),
+                (target_name("t"), Float64, [0., 1., 0., 1., 0.])
+            )
+            .unwrap(),
+        )
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let cache = BalancingCategoricalCache::fit(&dataset);
 
         let column = dataset.column("g").unwrap();

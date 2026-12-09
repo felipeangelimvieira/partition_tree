@@ -1,6 +1,6 @@
 //! Categorical column split searcher.
 //!
-//! Handles `Enum` and `Categorical` Polars columns using a sort-by-score
+//! Handles categorical columns using a sort-by-score
 //! prefix scan algorithm.
 use std::collections::HashSet;
 
@@ -335,27 +335,26 @@ mod tests {
     use crate::conf::target_name;
     use std::sync::Arc;
 
-    use polars::prelude::*;
+    use estimators::PTFrame;
+
+    use arrow_array::{ArrayRef, StringArray};
 
     use super::*;
-    use crate::dataset_view::PolarsDatasetView;
+    use crate::dataset_view::NativeDataset;
     use crate::dtype_plugin::DTypeRegistry;
     use crate::loss::BalancedLogLoss;
 
-    fn tied_categorical_setup() -> (PolarsDatasetView, Node) {
-        let x_categories = FrozenCategories::new(["a", "b", "c"]).unwrap();
-        let x = Series::new("x".into(), ["c", "a", "b", "c", "a", "b"])
-            .cast(&DataType::from_frozen_categories(x_categories))
-            .unwrap();
-        let y_categories = FrozenCategories::new(["n", "y"]).unwrap();
-        let y = Series::new(
-            target_name("y").as_str().into(),
-            ["n", "n", "n", "y", "y", "y"],
-        )
-        .cast(&DataType::from_frozen_categories(y_categories))
-        .unwrap();
-        let frame = DataFrame::new(vec![x.into(), y.into()]).unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+    fn tied_categorical_setup() -> (NativeDataset, Node) {
+        let x = (
+            "x".to_owned(),
+            Arc::new(StringArray::from(vec!["c", "a", "b", "c", "a", "b"])) as ArrayRef,
+        );
+        let y = (
+            target_name("y"),
+            Arc::new(StringArray::from(vec!["n", "n", "n", "y", "y", "y"])) as ArrayRef,
+        );
+        let frame = PTFrame::from_columns([x.into(), y.into()]).unwrap();
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let registry = Arc::new(DTypeRegistry::default());
         let mut cell = Cell::new();
         for column in dataset.columns() {

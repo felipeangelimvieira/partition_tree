@@ -2,24 +2,28 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use arrow_array::cast::AsArray;
+use arrow_array::types::Float64Type;
+use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray};
+use arrow_schema::{DataType, Schema};
+use estimators::PTFrame;
 use estimators::api::PredictError;
-use polars::prelude::*;
 use rayon::prelude::*;
 
 use super::TargetReference;
 use super::reference::{canonicalize, compare_atoms};
 use crate::conf::original_target_name;
-use crate::dataset_view::{ColumnView, LogicalDType, PolarsColumnView};
+use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::estimators::target_join::align_target_columns;
 use crate::parallelism::WorkerBudget;
-use crate::predict::PiecewiseDensityRatioDistribution;
 use crate::predict::conditional::ConditionalBatch;
+use crate::predict::{MeanVector, PiecewiseDensityRatioDistribution};
 use crate::rule::{DynRule, DynValue};
 use crate::rules::{ContinuousInterval, IntegerInterval, QuantizedContinuousInterval};
 
 pub(crate) struct EmpiricalDistributions {
     reference: Arc<TargetReference>,
-    labels: Arc<Vec<Option<Vec<String>>>>,
+    labels: Arc<HashMap<String, Vec<String>>>,
     laws: Vec<Arc<PiecewiseDensityRatioDistribution>>,
     workers: WorkerBudget,
 }
@@ -39,10 +43,10 @@ impl TargetReference {
     /// have zero point mass, while a numeric CDF threshold can fall between atoms.
     pub(crate) fn query_frame(
         &self,
-        y: &DataFrame,
+        y: &PTFrame,
         rows: usize,
         cdf: bool,
-    ) -> Result<(DataFrame, Vec<bool>), PredictError> {
+    ) -> Result<(PTFrame, Vec<bool>), PredictError> {
         if y.width() != self.columns.len() || y.height() != rows {
             return Err(PredictError::InvalidInput(format!(
                 "expected {rows} target rows and {} columns",
@@ -57,77 +61,80 @@ impl TargetReference {
         let y = align_target_columns(y, &targets)?;
         let mut outside = vec![false; rows];
         let mut fields = Vec::with_capacity(y.width());
-        for (name, dtype) in &self.columns {
-            let field = y.column(name).map_err(|_| {
-                PredictError::InvalidInput(format!("missing target column '{name}'"))
-            })?;
-            let error = |e: PolarsError| PredictError::InvalidInput(e.to_string());
-            let mut field = match dtype {
-                LogicalDType::Integer if field.dtype().is_float() => {
-                    let floats = field.cast(&DataType::Float64).map_err(error)?;
-                    if cdf
-                        && floats
-                            .f64()
-                            .map_err(error)?
-                            .into_iter()
-                            .flatten()
-                            .any(f64::is_nan)
-                    {
+        let mut arrays = Vec::with_capacity(y.width());
+        for ((name, dtype), (field, array)) in self.columns.iter().zip(
+            y.batch()
+                .schema_ref()
+                .fields()
+                .iter()
+                .zip(y.batch().columns()),
+        ) {
+            let physical = field.data_type();
+            let array: ArrayRef = match dtype {
+                LogicalDType::Integer if physical.is_floating() => {
+                    let numbers = arrow_cast::cast(array, &DataType::Float64)
+                        .map_err(|e| PredictError::InvalidInput(e.to_string()))?;
+                    let numbers = numbers.as_primitive::<Float64Type>();
+                    if cdf && numbers.iter().flatten().any(f64::is_nan) {
                         return Err(PredictError::InvalidInput("NaN CDF threshold".into()));
                     }
-                    let values: Vec<_> = floats
-                        .f64()
-                        .map_err(error)?
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, value)| {
-                            value.map(|v| {
-                                let lower = i64::MIN as f64;
-                                let upper = -(i64::MIN as f64);
+                    Arc::new(Int64Array::from_iter(numbers.iter().enumerate().map(
+                        |(i, v)| {
+                            v.map(|v| {
                                 outside[i] |= v.is_nan()
-                                    || v < lower
-                                    || (!cdf && (v >= upper || v.fract() != 0.));
+                                    || v < i64::MIN as f64
+                                    || (!cdf && (v >= -(i64::MIN as f64) || v.fract() != 0.));
                                 v.floor() as i64
                             })
-                        })
-                        .collect();
-                    Column::new(name.as_str().into(), values)
+                        },
+                    )))
                 }
-                LogicalDType::Integer if field.dtype().is_integer() => {
-                    field.strict_cast(&DataType::Int64).map_err(error)?
+                LogicalDType::QuantizedContinuous(spec) if !cdf && physical.is_floating() => {
+                    let numbers = arrow_cast::cast(array, &DataType::Float64)
+                        .map_err(|e| PredictError::InvalidInput(e.to_string()))?;
+                    Arc::new(Float64Array::from_iter(
+                        numbers
+                            .as_primitive::<Float64Type>()
+                            .iter()
+                            .enumerate()
+                            .map(|(i, v)| {
+                                v.map(|v| {
+                                    if spec.quantize_value(v).is_err() {
+                                        outside[i] = true;
+                                        0.0
+                                    } else {
+                                        v
+                                    }
+                                })
+                            }),
+                    ))
                 }
-                LogicalDType::QuantizedContinuous(spec) if !cdf && field.dtype().is_numeric() => {
-                    let floats = field.cast(&DataType::Float64).map_err(error)?;
-                    let values: Vec<_> = floats
-                        .f64()
-                        .map_err(error)?
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, value)| {
-                            value.map(|v| {
-                                if spec.quantize_value(v).is_err() {
-                                    outside[i] = true;
-                                    0.
-                                } else {
-                                    v
-                                }
-                            })
-                        })
-                        .collect();
-                    Column::new(name.as_str().into(), values)
-                }
-                LogicalDType::Continuous | LogicalDType::QuantizedContinuous(_)
-                    if field.dtype().is_numeric() =>
-                {
-                    field.cast(&DataType::Float64).map_err(error)?
-                }
-                _ => field.clone(),
+                _ => array.clone(),
             };
-            field.rename(name.as_str().into());
+            let mut field = field
+                .as_ref()
+                .clone()
+                .with_data_type(array.data_type().clone());
+            if cdf && let LogicalDType::QuantizedContinuous(spec) = dtype {
+                let meta = field.metadata_mut();
+                if let Some(declared) = meta.remove("pt.logical_dtype") {
+                    let step = meta
+                        .remove("pt.resolution")
+                        .and_then(|v| v.parse::<f64>().ok());
+                    if declared != "quantized_continuous" || step != Some(spec.resolution()) {
+                        return Err(PredictError::InvalidInput(format!(
+                            "conflicting target declaration for {name}"
+                        )));
+                    }
+                }
+            }
             fields.push(field);
+            arrays.push(array);
         }
+        let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays)
+            .map_err(|e| PredictError::InvalidInput(e.to_string()))?;
         Ok((
-            DataFrame::new(fields).map_err(|e| PredictError::InvalidInput(e.to_string()))?,
+            PTFrame::from_batch(batch).map_err(PredictError::InvalidInput)?,
             outside,
         ))
     }
@@ -230,41 +237,29 @@ impl EmpiricalDistributions {
         laws: Vec<PiecewiseDensityRatioDistribution>,
         workers: WorkerBudget,
     ) -> Self {
-        let labels = reference
-            .columns
-            .iter()
-            .map(|(name, _)| labels.get(name).cloned())
-            .collect();
         Self {
             reference,
-            labels: Arc::new(labels),
+            labels: Arc::new(labels.clone()),
             laws: laws.into_iter().map(Arc::new).collect(),
             workers,
         }
     }
 
-    fn columns(&self, y: &DataFrame, cdf: bool) -> Result<Vec<PolarsColumnView>, PredictError> {
-        self.reference
+    fn dataset(&self, y: &PTFrame, cdf: bool) -> Result<NativeDataset, PredictError> {
+        let dtypes = self
+            .reference
             .columns
             .iter()
-            .zip(self.labels.iter())
-            .map(|((name, dtype), labels)| {
-                let field = y
-                    .column(name)
-                    .map_err(|e| PredictError::InvalidInput(e.to_string()))?;
+            .map(|(name, dtype)| {
                 let dtype = if cdf && matches!(dtype, LogicalDType::QuantizedContinuous(_)) {
                     LogicalDType::Continuous
                 } else {
                     *dtype
                 };
-                PolarsColumnView::try_from_series_with_dtype_and_labels(
-                    field.as_materialized_series(),
-                    dtype,
-                    labels.as_deref(),
-                )
-                .map_err(PredictError::InvalidInput)
+                (name.clone(), dtype)
             })
-            .collect()
+            .collect();
+        NativeDataset::prediction(y, &self.labels, &dtypes).map_err(PredictError::InvalidInput)
     }
 
     fn ratio(&self, law: &PiecewiseDensityRatioDistribution, atom: &[Option<DynValue>]) -> f64 {
@@ -281,25 +276,23 @@ impl EmpiricalDistributions {
             .sum()
     }
 
-    fn evaluate(&self, y: &DataFrame, mass: bool) -> Result<Vec<f64>, PredictError> {
+    fn evaluate(&self, y: &PTFrame, mass: bool) -> Result<Vec<f64>, PredictError> {
         self.workers.install(PredictError::InvalidInput, || {
             let (y, outside) = self.reference.query_frame(y, self.len(), false)?;
-            let columns = self.columns(&y, false)?;
-            let fields = y.get_columns();
+            let dataset = self.dataset(&y, false)?;
+            let unknown = unknown_target_categories(&y, &dataset);
+            let columns = dataset.columns();
             Ok(self
                 .laws
                 .par_iter()
                 .enumerate()
                 .map(|(row, law)| {
-                    if outside[row] {
+                    if outside[row] || unknown[row] {
                         return 0.;
                     }
                     let mut atom = Vec::with_capacity(columns.len());
-                    for (column, field) in columns.iter().zip(fields) {
+                    for column in &columns {
                         let mut value = column.get_dyn_value(row);
-                        if value.is_none() && field.get(row).is_ok_and(|v| !v.is_null()) {
-                            return 0.;
-                        }
                         canonicalize(&mut value, column.logical_dtype());
                         atom.push(value);
                     }
@@ -384,17 +377,18 @@ impl ConditionalBatch for EmpiricalDistributions {
                 .collect())
         })
     }
-    fn density(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.evaluate(y, false)
     }
-    fn probability_mass(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.evaluate(y, true)
     }
-    fn cdf(&self, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    fn cdf(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         let (name, _) = self.ordered()?;
         self.workers.install(PredictError::InvalidInput, || {
             let (y, outside) = self.reference.query_frame(y, self.len(), true)?;
-            let columns = self.columns(&y, true)?;
+            let dataset = self.dataset(&y, true)?;
+            let columns = dataset.columns();
             self.laws
                 .par_iter()
                 .enumerate()
@@ -423,7 +417,7 @@ impl ConditionalBatch for EmpiricalDistributions {
                 .collect()
         })
     }
-    fn quantile(&self, probabilities: &[f64]) -> Result<DataFrame, PredictError> {
+    fn quantile(&self, probabilities: &[f64]) -> Result<PTFrame, PredictError> {
         let (name, dtype) = self.ordered()?;
         if probabilities.len() != self.len()
             || probabilities.iter().any(|p| !(0.0..=1.0).contains(p))
@@ -460,30 +454,111 @@ impl ConditionalBatch for EmpiricalDistributions {
                 })
                 .collect())
         })?;
-        let name: PlSmallStr = original_target_name(name).into();
-        let out = if dtype == LogicalDType::Integer {
-            Series::new(
-                name,
-                indices
-                    .into_iter()
-                    .map(|i| match self.reference.rows[i][0] {
-                        Some(DynValue::Integer(x)) => x,
-                        _ => unreachable!(),
-                    })
-                    .collect::<Vec<_>>(),
-            )
+        let out: ArrayRef = if dtype == LogicalDType::Integer {
+            Arc::new(Int64Array::from_iter_values(indices.into_iter().map(|i| {
+                match self.reference.rows[i][0] {
+                    Some(DynValue::Integer(x)) => x,
+                    _ => unreachable!(),
+                }
+            })))
         } else {
-            Series::new(
-                name,
-                indices
-                    .into_iter()
-                    .map(|i| match self.reference.rows[i][0] {
-                        Some(DynValue::Continuous(x)) => x,
-                        _ => unreachable!(),
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            Arc::new(Float64Array::from_iter_values(indices.into_iter().map(
+                |i| match self.reference.rows[i][0] {
+                    Some(DynValue::Continuous(x)) => x,
+                    _ => unreachable!(),
+                },
+            )))
         };
-        Ok(out.into_frame())
+        PTFrame::from_columns([(original_target_name(name), out)])
+            .map_err(PredictError::InvalidInput)
     }
+}
+
+pub(crate) fn point_predictions(
+    distributions: &[PiecewiseDensityRatioDistribution],
+    target_schema: &[(String, LogicalDType)],
+    labels: &HashMap<String, Vec<String>>,
+) -> Result<PTFrame, PredictError> {
+    let means: Vec<MeanVector> = distributions
+        .iter()
+        .map(PiecewiseDensityRatioDistribution::mean_vector)
+        .collect();
+    let categorical: Vec<HashMap<String, Vec<f64>>> = distributions
+        .iter()
+        .map(PiecewiseDensityRatioDistribution::category_probabilities)
+        .collect();
+    let mut columns = Vec::with_capacity(target_schema.len());
+    for (column_name, dtype) in target_schema {
+        match dtype {
+            LogicalDType::Continuous
+            | LogicalDType::Integer
+            | LogicalDType::QuantizedContinuous(_) => {
+                let values: Vec<f64> = means
+                    .iter()
+                    .map(|mean| {
+                        mean.get(column_name)
+                            .and_then(|values| values.first())
+                            .copied()
+                            .unwrap_or(f64::NAN)
+                    })
+                    .collect();
+                columns.push((
+                    original_target_name(column_name),
+                    Arc::new(Float64Array::from(values)) as ArrayRef,
+                ));
+            }
+            LogicalDType::Categorical => {
+                let domain = labels.get(column_name).ok_or_else(|| {
+                    PredictError::InvalidInput(format!(
+                        "missing fitted labels for categorical target '{column_name}'"
+                    ))
+                })?;
+                let values: Vec<String> = categorical
+                    .iter()
+                    .map(|probabilities| {
+                        probabilities
+                            .get(column_name)
+                            .and_then(|values| {
+                                values
+                                    .iter()
+                                    .enumerate()
+                                    .max_by(|(_, left), (_, right)| left.total_cmp(right))
+                                    .map(|(index, _)| index)
+                            })
+                            .and_then(|index| domain.get(index))
+                            .cloned()
+                            .unwrap_or_else(|| "unknown".to_string())
+                    })
+                    .collect();
+                columns.push((
+                    original_target_name(column_name),
+                    Arc::new(StringArray::from(values)) as ArrayRef,
+                ));
+            }
+        }
+    }
+    PTFrame::from_columns(columns).map_err(PredictError::InvalidInput)
+}
+
+pub(crate) fn unknown_target_categories(
+    frame: &PTFrame,
+    dataset: &dyn crate::DatasetView,
+) -> Vec<bool> {
+    let n = frame.batch().num_rows();
+    let mut unknown = vec![false; n];
+    for column in dataset
+        .target_columns()
+        .into_iter()
+        .filter(|c| c.logical_dtype() == LogicalDType::Categorical)
+    {
+        let array = frame
+            .batch()
+            .column_by_name(column.name())
+            .expect("validated target frame");
+        let nulls = array.logical_nulls();
+        for (i, flag) in unknown.iter_mut().enumerate() {
+            *flag |= column.is_null(i) && nulls.as_ref().is_none_or(|n| n.is_valid(i));
+        }
+    }
+    unknown
 }

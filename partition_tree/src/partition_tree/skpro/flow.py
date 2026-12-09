@@ -15,7 +15,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 from pyo3_partition_tree import PyFlowPartitionTree
-from skpro.regression.base import BaseProbaRegressor
+from partition_tree.skpro._frame import FrameRegressor
 
 from partition_tree._sample_sizes import resolve_sample_size
 from partition_tree._partition_pickle import FlowArtifactMixin
@@ -35,7 +35,7 @@ from partition_tree.utils import (
 )
 
 
-class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, BaseProbaRegressor):
+class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, FrameRegressor):
     """Stacked-flow probabilistic regressor for a scalar outcome.
 
     Targets are continuous by default. Use ``dtype_overrides`` to set or infer
@@ -408,26 +408,26 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Base
         )
         dtype_overrides = self._dtype_overrides_for_preparation(y)
         (
-            X_pol,
-            y_pol,
+            features,
+            targets,
             y_columns,
             categorical_metadata,
             resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, dtype_overrides)
         _validate_flow_resolved_dtype_overrides(
-            resolved_dtype_overrides, X_pol, y_pol
+            resolved_dtype_overrides, features, targets
         )
 
         validation = {}
         if X_val is not None or y_val is not None:
-            vx, vy = _prepare_regression_validation_data(X_val, y_val, y_pol.columns, categorical_metadata)
+            vx, vy = _prepare_regression_validation_data(X_val, y_val, targets.columns, categorical_metadata)
             validation = {"X_val": vx, "y_val": vy}
         backend = self._build_backend(
-            dtype_overrides=resolved_dtype_overrides, n_samples=X_pol.height,
+            dtype_overrides=resolved_dtype_overrides, n_samples=features.height,
             explicit_validation=bool(validation),
         )
         try:
-            _call_with_pyo3_panic_translation(backend.fit, X_pol, y_pol, **validation)
+            _call_with_pyo3_panic_translation(backend.fit, features, targets, **validation)
         except ValueError:
             raise
         except Exception as exc:  # pragma: no cover - surfaced as ValueError
@@ -446,20 +446,19 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Base
     def _predict(self, X):
         """Predict mean responses for each row and return a DataFrame."""
         self.check_is_fitted()
-        X_pol = self._features(X)
+        features = self._features(X)
         means = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict, X_pol
+            self.partition_tree_.predict, features
         )
         index = X.index if isinstance(X, pd.DataFrame) else None
-        means_df = pd.DataFrame(means, columns=self._y_columns, index=index)
-        return means_df
+        return pd.DataFrame(means.to_arrow().column(0).to_numpy(), columns=self._y_columns, index=index)
 
     def _predict_quantiles(self, X, alpha):
         """Predict per-row quantiles at the given ``alpha`` levels."""
         self.check_is_fitted()
-        X_pol = self._features(X)
+        features = self._features(X)
         q = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_quantiles, X_pol, list(alpha)
+            self.partition_tree_.predict_quantiles, features, list(alpha)
         )
         index = X.index if isinstance(X, pd.DataFrame) else None
         y_col = self._y_columns[0]
@@ -475,10 +474,10 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Base
                 f"{backend_method_name} requires one value per query row; "
                 f"got {len(X)} rows and shape {values.shape}"
             )
-        X_pol = self._features(X)
+        features = self._features(X)
         method = getattr(self.partition_tree_, backend_method_name)
         return np.asarray(
-            _call_with_pyo3_panic_translation(method, X_pol, values.tolist()),
+            _call_with_pyo3_panic_translation(method, features, values.tolist()),
             dtype=np.float64,
         )
 
@@ -504,12 +503,12 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Base
             piecewise-constant densities for continuous targets.
         """
         self.check_is_fitted()
-        X_pol = self._features(X)
+        features = self._features(X)
         index = X.index if isinstance(X, pd.DataFrame) else None
         if self.target_kind_ == "quantized_continuous":
             batch = _call_with_pyo3_panic_translation(
                 self.partition_tree_.predict_quantized_proba_packed,
-                X_pol,
+                features,
             )
             return QuantizedDistribution(
                 batch,
@@ -519,7 +518,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Base
             )
 
         dists = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_proba, X_pol
+            self.partition_tree_.predict_proba, features
         )
 
         intervals_per_row = []

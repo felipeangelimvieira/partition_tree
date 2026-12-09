@@ -59,7 +59,7 @@ pub type MeanVector = HashMap<String, Vec<f64>>;
 /// let dist = PiecewiseConstantDistribution::from_cells(vec![cell]);
 /// let mean = dist.mean_vector();
 /// ```
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct PiecewiseConstantDistribution {
     /// Conditioned cells from matched leaves.
     pub cells: Vec<ConditionedCell>,
@@ -147,19 +147,24 @@ impl PiecewiseConstantDistribution {
 
         row_indices
             .iter()
-            .map(|&row_idx| {
-                self.pdf_at_row_with_mass(target_columns, row_idx, total_mass)
-            })
+            .map(|&row_idx| self.pdf_at_row_with_mass(target_columns, row_idx, total_mass))
             .collect()
     }
 
     pub(crate) fn pdf_at_row(&self, columns: &[&dyn ColumnView], row: usize) -> f64 {
         let total = self.total_mass();
-        if total <= 0.0 { return 0.0; }
+        if total <= 0.0 {
+            return 0.0;
+        }
         self.pdf_at_row_with_mass(columns, row, total)
     }
 
-    fn pdf_at_row_with_mass(&self, target_columns: &[&dyn ColumnView], row_idx: usize, total_mass: f64) -> f64 {
+    fn pdf_at_row_with_mass(
+        &self,
+        target_columns: &[&dyn ColumnView],
+        row_idx: usize,
+        total_mass: f64,
+    ) -> f64 {
         let mut pdf_val = 0.0;
         for cell in &self.cells {
             if cell.contains_target_row(row_idx, target_columns) {
@@ -618,6 +623,8 @@ mod tests {
     use crate::conf::target_name;
     use crate::rule::DynRule;
     use crate::rules::{ContinuousInterval, QuantizedContinuousInterval};
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
     use std::collections::HashSet;
     use std::sync::Arc;
 
@@ -633,16 +640,19 @@ mod tests {
 
     #[test]
     fn quantized_pdf_uses_the_same_lattice_mapping_as_atom_mass() {
-        use crate::dataset_view::{DatasetView, PolarsDatasetView};
-        use polars::prelude::*;
+        use crate::dataset_view::{DatasetView, NativeDataset};
 
         let distribution = PiecewiseConstantDistribution::from_cells(vec![
             make_quantized_cell_in_domain(0, 0, 1.0, (0, 1), 0.25),
             make_quantized_cell_in_domain(1, 1, 1.0, (0, 1), 0.75),
         ]);
         let values = [0.5 - 1e-15, 0.5, 0.5 + 1e-15];
-        let frame = df!(target_name("y1").as_str() => values).unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let frame = PTFrame::from_columns([(
+            target_name("y1"),
+            Arc::new(Float64Array::from(values.to_vec())) as ArrayRef,
+        )])
+        .unwrap();
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let columns = dataset.target_columns();
         let actual = distribution.pdf(&columns, &[0, 1, 2]);
         for (value, density) in values.into_iter().zip(actual) {
@@ -767,11 +777,25 @@ mod tests {
         let schema = PredictionSchema::try_from_axes(vec![axis], &Default::default()).unwrap();
         let laws =
             ConditionalDistributions::new(Arc::new(schema), vec![mixture; 3], Default::default());
-        let y = polars::df!(target_name("y1").as_str() => [0.5, 1.5, 2.5]).unwrap();
+        let y = PTFrame::from_columns([(
+            target_name("y1"),
+            Arc::new(Float64Array::from(vec![0.5, 1.5, 2.5])) as ArrayRef,
+        )])
+        .unwrap();
         assert_eq!(laws.density(&y).unwrap(), [0.25, 0.5, 0.25]);
         assert_eq!(laws.cdf(&y).unwrap(), [0.125, 0.5, 0.875]);
         let median = laws.quantile(&[0.5; 3]).unwrap();
-        assert_eq!(median[0].f64().unwrap().into_no_null_iter().collect::<Vec<_>>(), [1.5; 3]);
+        assert_eq!(
+            median
+                .batch()
+                .column(0)
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap()
+                .values()
+                .as_ref(),
+            [1.5; 3]
+        );
     }
 
     #[test]

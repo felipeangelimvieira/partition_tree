@@ -1,8 +1,7 @@
 //! Balancing model artifacts. A forest shares axis dictionaries, its empirical outcome table,
 //! and root geometry. Each member stores its own ordered cuts and reference masses.
 use crate::artifact::{
-    ArtifactOptions, LoadError, LoadOptions, ModelKind, ModelPersistence,
-    SaveError,
+    ArtifactOptions, LoadError, LoadOptions, ModelKind, ModelPersistence, SaveError,
     codec::{decode_model, encode_enveloped},
     model::{
         ProvenanceV0, invalid_artifact, profile_id, read_artifact_file, validate_payload_profile,
@@ -27,7 +26,6 @@ use crate::{
     split_result::SplitKind,
     tree::Tree,
 };
-use polars::prelude::{Categories, DataType, FrozenCategories, Schema};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -122,52 +120,6 @@ macro_rules! restore_params {
         m.build_config_for_validation()
             .map_err(|e| invalid_artifact("params", e))?;
     }};
-}
-
-#[derive(Serialize, Deserialize)]
-enum Physical {
-    F32,
-    F64,
-    I32,
-    I64,
-    String,
-    Enum,
-    Categorical,
-    Null,
-}
-impl Physical {
-    fn encode(d: &DataType) -> Result<Self, SaveError> {
-        Ok(match d {
-            DataType::Float32 => Self::F32,
-            DataType::Float64 => Self::F64,
-            DataType::Int32 => Self::I32,
-            DataType::Int64 => Self::I64,
-            DataType::String => Self::String,
-            DataType::Enum(..) => Self::Enum,
-            DataType::Categorical(..) => Self::Categorical,
-            DataType::Null => Self::Null,
-            _ => {
-                return Err(SaveError::not_representable(format!(
-                    "unsupported fitted dtype {d:?}"
-                )));
-            }
-        })
-    }
-    fn decode(self, axis: &AxisSpec) -> Result<DataType, LoadError> {
-        Ok(match self {
-            Self::F32 => DataType::Float32,
-            Self::F64 => DataType::Float64,
-            Self::I32 => DataType::Int32,
-            Self::I64 => DataType::Int64,
-            Self::String => DataType::String,
-            Self::Null => DataType::Null,
-            Self::Enum => DataType::from_frozen_categories(
-                FrozenCategories::new(axis.categories.iter().map(String::as_str))
-                    .map_err(|e| invalid_artifact("schema.categories", e.to_string()))?,
-            ),
-            Self::Categorical => DataType::from_categories(Categories::global()),
-        })
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -510,14 +462,13 @@ impl Member {
 #[derive(Serialize, Deserialize)]
 struct Fitted {
     schema: PredictionSchemaV0,
-    physical: WireVec<Physical>,
     root: WireVec<CompactRuleV0>,
     members: WireVec<Member>,
     target_reference: Atoms,
     empirical_mi: f64,
 }
 struct Restored {
-    schema: Schema,
+    schema: Vec<(String, LogicalDType)>,
     labels: HashMap<String, Vec<String>>,
     trees: Vec<Tree>,
     references: Vec<ReferencePartitionSummary>,
@@ -529,7 +480,7 @@ impl Fitted {
     fn encode(
         trees: &[Tree],
         refs: &[ReferencePartitionSummary],
-        schema: &Schema,
+        schema: &[(String, LogicalDType)],
         labels: &HashMap<String, Vec<String>>,
         atoms: Option<&TargetReference>,
         empirical_mi: f64,
@@ -545,18 +496,16 @@ impl Fitted {
             ));
         }
         let mut axes = Vec::with_capacity(schema.len());
-        let mut physical = Vec::with_capacity(schema.len());
         let mut root_rules = Vec::with_capacity(schema.len());
-        for (name, d) in schema.iter() {
+        for (name, dtype) in schema {
             let name = name.as_str();
             let r = root
                 .get_rule(name)
                 .ok_or_else(|| SaveError::not_representable("missing fitted axis rule"))?;
-            let dtype = BalancingPartitionTree::rule_logical_dtype(r)
-                .map_err(|e| SaveError::not_representable(format!("{e:?}")))?;
+
             axes.push(AxisSpec {
                 name: name.to_owned(),
-                dtype,
+                dtype: *dtype,
                 role: if name.starts_with(crate::conf::TARGET_PREFIX) {
                     AxisRole::Target
                 } else {
@@ -568,7 +517,6 @@ impl Fitted {
                     .unwrap_or_default()
                     .into_boxed_slice(),
             });
-            physical.push(Physical::encode(d)?);
             root_rules.push(CompactRuleV0::try_from_runtime(
                 &CompactRule::try_from_dyn_rule(r)?,
             )?);
@@ -593,7 +541,6 @@ impl Fitted {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             schema: PredictionSchemaV0::try_from_runtime(&schema)?,
-            physical: physical.into(),
             root: root_rules.into(),
             members: members.into(),
             target_reference: Atoms::encode(
@@ -629,7 +576,6 @@ impl Fitted {
         }
         let schema = self.schema.into_runtime_with_budget(o, b)?;
         if self.root.len() != schema.axes().len()
-            || self.physical.len() != schema.axes().len()
             || !schema.axes().iter().any(|a| a.role == AxisRole::Target)
         {
             return Err(invalid_artifact(
@@ -637,15 +583,10 @@ impl Fitted {
                 "invalid root or target dimensions",
             ));
         }
-        let mut physical_schema = Schema::default();
+        let mut fitted_schema = Vec::with_capacity(schema.axes().len());
         let mut labels = HashMap::new();
         let mut root = Cell::new();
-        for ((a, r), physical) in schema
-            .axes()
-            .iter()
-            .zip(self.root.into_inner())
-            .zip(self.physical.into_inner())
-        {
+        for (a, r) in schema.axes().iter().zip(self.root.into_inner()) {
             if (a.role == AxisRole::Target) != a.name.starts_with(crate::conf::TARGET_PREFIX) {
                 return Err(invalid_artifact(
                     "fitted.schema",
@@ -661,7 +602,7 @@ impl Fitted {
                     .saturating_add(5 * a.name.len() as u64)
                     .saturating_add(labels_size.saturating_mul(4)),
             )?;
-            physical_schema.insert(a.name.as_str().into(), physical.decode(a)?);
+            fitted_schema.push((a.name.clone(), a.dtype));
             let rule = r.into_runtime(b)?.to_dyn_rule(a, "fitted.root")?;
             root.set_rule(&a.name, rule);
             if a.dtype == LogicalDType::Categorical {
@@ -710,7 +651,7 @@ impl Fitted {
             references.push(r);
         }
         Ok(Restored {
-            schema: physical_schema,
+            schema: fitted_schema,
             labels,
             trees,
             references,
@@ -920,11 +861,7 @@ mod tests {
             &LoadOptions::default(),
         )
         .unwrap();
-        dto.fitted
-            .as_mut()
-            .unwrap()
-            .target_reference
-            .weights[0] = -0.25;
+        dto.fitted.as_mut().unwrap().target_reference.weights[0] = -0.25;
         let bytes = encode_enveloped(
             BalancingPartitionTree::MODEL_KIND,
             SCHEMA_VERSION,

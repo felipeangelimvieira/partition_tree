@@ -1,30 +1,29 @@
 //! An ensemble that averages the conditional distributions of its fitted members.
 //!
 //! ```rust
-//! use estimators::api::Estimator;
+//! use std::sync::Arc;
+//! use arrow_array::{ArrayRef, Float64Array};
+//! use estimators::{Estimator, PTFrame};
 //! use partition_tree::PartitionForest;
-//! use polars::df;
 //!
-//! let x = df!("x" => [0., 1., 2., 3.]).unwrap();
-//! let y = df!("y" => [0., 0.5, 1., 1.5]).unwrap();
+//! let x = PTFrame::from_columns([("age", Arc::new(Float64Array::from(vec![2., 4., 6.])) as ArrayRef)]).unwrap();
+//! let y = PTFrame::from_columns([("outcome", Arc::new(Float64Array::from(vec![0., 1., 3.])) as ArrayRef)]).unwrap();
 //! let model = PartitionForest::default().fit(&x, &y, None).unwrap();
-//! let density = model.predict_density(&x, &y).unwrap();
-//! assert_eq!(density.len(), x.height());
+//! assert_eq!(model.predict(&x).unwrap().batch().num_rows(), 3);
 //! ```
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::conf::{TARGET_PREFIX, original_target_name, target_name};
+use estimators::PTFrame;
 use estimators::api::{Estimator, FitError, PredictError};
-use polars::prelude::*;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::artifact::{ArtifactOptions, LoadError, LoadOptions, ModelPersistence, SaveError};
 use crate::binning::{default_max_bins, validate_max_bins};
-use crate::dataset_view::{LogicalDType, PolarsDatasetView};
+use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::dtype_plugin::DTypeRegistry;
 use crate::estimators::partition_state::{
     PartitionForestFittedState, PartitionResearchDiagnostics, PartitionTreeFittedState,
@@ -33,8 +32,8 @@ use crate::estimators::partition_state::{
 use crate::estimators::target_join::{join_targets, validate_target_dtypes};
 use crate::estimators::tree::loss_params_equal;
 use crate::loss::{ConditionalLogLoss, LossFunc};
-use crate::predict::piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
 use crate::predict::PredictionSchema;
+use crate::predict::piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
 use crate::split_result::SplitRestrictions;
 use crate::tree::Tree;
 use crate::tree_builder::{TreeBuilder, TreeBuilderConfig};
@@ -122,7 +121,7 @@ impl PendingBuilderTree {
 ///
 /// | Method                | Returns                                       |
 /// |-----------------------|-----------------------------------------------|
-/// | `predict`             | `DataFrame` (ensemble-averaged point preds)   |
+/// | `predict`             | `PTFrame` (ensemble-averaged point preds)   |
 /// | `predict_proba`       | `Vec<PiecewiseConstantDistribution>`           |
 /// | `predict_trees_proba` | `Vec<Vec<PiecewiseConstantDistribution>>`      |
 /// | `predict_mean_vectors`| `Vec<MeanVector>`                              |
@@ -211,7 +210,8 @@ impl Clone for PartitionForestParams {
             loss: self.loss.as_deref().map(LossFunc::clone_box),
             seed: self.seed,
             row_subsampling_per_tree: self.row_subsampling_per_tree,
-            row_subsampling_per_tree_with_replacement: self.row_subsampling_per_tree_with_replacement,
+            row_subsampling_per_tree_with_replacement: self
+                .row_subsampling_per_tree_with_replacement,
             col_subsample_per_node: self.col_subsample_per_node,
             max_candidate_split_points: self.max_candidate_split_points,
             x_split_backend: self.x_split_backend,
@@ -244,7 +244,10 @@ impl fmt::Debug for PartitionForestParams {
             .field("loss", &self.loss.as_ref().map(|_| "configured"))
             .field("seed", &self.seed)
             .field("row_subsampling_per_tree", &self.row_subsampling_per_tree)
-            .field("row_subsampling_per_tree_with_replacement", &self.row_subsampling_per_tree_with_replacement)
+            .field(
+                "row_subsampling_per_tree_with_replacement",
+                &self.row_subsampling_per_tree_with_replacement,
+            )
             .field("col_subsample_per_node", &self.col_subsample_per_node)
             .field(
                 "max_candidate_split_points",
@@ -275,7 +278,8 @@ impl PartialEq for PartitionForestParams {
             && loss_params_equal(self.loss.as_deref(), other.loss.as_deref())
             && self.seed == other.seed
             && self.row_subsampling_per_tree == other.row_subsampling_per_tree
-            && self.row_subsampling_per_tree_with_replacement == other.row_subsampling_per_tree_with_replacement
+            && self.row_subsampling_per_tree_with_replacement
+                == other.row_subsampling_per_tree_with_replacement
             && self.col_subsample_per_node == other.col_subsample_per_node
             && self.max_candidate_split_points == other.max_candidate_split_points
             && self.x_split_backend == other.x_split_backend
@@ -468,7 +472,7 @@ impl PartitionForest {
     /// Return a queryable conditional law for each complete feature row.
     pub fn predict_distribution(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<crate::ConditionalDistributions, PredictError> {
         self.predict_marginal(x, &[])
     }
@@ -476,50 +480,77 @@ impl PartitionForest {
     /// Predict the conditional law from all leaves reachable across splits on `over`.
     pub fn predict_marginal(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         over: &[String],
     ) -> Result<crate::ConditionalDistributions, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || {
-            let members = self.fitted_members()?;
-            let schema = members.first().ok_or(PredictError::NotFitted)?.predictor().shared_schema();
-            let dataset = self.prediction_dataset(x, over)?;
-            let per_tree = members
-                .par_iter()
-                .map(|m| m.predictor().shared_distributions(&dataset))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut mixtures = HashMap::new();
-            let laws = (0..x.height())
-                .map(|row| {
-                    // Member laws are interned by reachable leaves and live throughout this batch.
-                    let signature: Vec<_> = per_tree
+        self.with_query(x, Some(over), Self::conditional_for_dataset)
+    }
+
+    fn conditional_for_dataset(
+        &self,
+        dataset: &dyn DatasetView,
+    ) -> Result<crate::ConditionalDistributions, PredictError> {
+        let members = self.fitted_members()?;
+        let schema = members
+            .first()
+            .ok_or(PredictError::NotFitted)?
+            .predictor()
+            .shared_schema();
+        Ok(crate::ConditionalDistributions::new(
+            Arc::clone(schema),
+            self.shared_laws(dataset)?,
+            self.params.n_jobs.clone(),
+        ))
+    }
+
+    fn shared_laws(
+        &self,
+        dataset: &dyn DatasetView,
+    ) -> Result<Vec<Arc<PiecewiseConstantDistribution>>, PredictError> {
+        let per_tree = self
+            .fitted_members()?
+            .par_iter()
+            .map(|m| m.predictor().shared_distributions(dataset))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut mixtures = HashMap::new();
+        Ok((0..dataset.n_rows())
+            .map(|row| {
+                // Member laws are interned by reachable leaves and live throughout this batch.
+                let signature: Vec<_> = per_tree
+                    .iter()
+                    .map(|tree| Arc::as_ptr(&tree[row]))
+                    .collect();
+                let law = mixtures.entry(signature).or_insert_with(|| {
+                    let parts = per_tree
                         .iter()
-                        .map(|tree| Arc::as_ptr(&tree[row]))
-                        .collect();
-                    let law = mixtures.entry(signature).or_insert_with(|| {
-                        let parts = per_tree
-                            .iter()
-                            .map(|tree| tree[row].as_ref())
-                            .collect::<Vec<_>>();
-                        Arc::new(PiecewiseConstantDistribution::ensemble(&parts))
-                    });
-                    Arc::clone(law)
-                })
-                .collect();
-            Ok(crate::ConditionalDistributions::new(
-                schema.clone(), laws, self.params.n_jobs.clone(),
-            ))
-        })
+                        .map(|tree| tree[row].as_ref())
+                        .collect::<Vec<_>>();
+                    Arc::new(PiecewiseConstantDistribution::ensemble(&parts))
+                });
+                Arc::clone(law)
+            })
+            .collect())
     }
 
     /// Evaluate one conditional density per paired feature and target row.
-    pub fn predict_density(&self, x: &DataFrame, y: &DataFrame) -> Result<Vec<f64>, PredictError> {
+    pub fn predict_density(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.params.n_jobs.install(PredictError::InvalidInput, || {
-            let predictor = self.fitted_members()?.first().ok_or(PredictError::NotFitted)?.predictor();
-            let dataset = self.prediction_dataset(x, &[])?;
-            crate::predict::conditional::paired_density(self.fitted_members()?.iter().map(|member| member.predictor()), &dataset, y, predictor.schema())
+            let predictor = self
+                .fitted_members()?
+                .first()
+                .ok_or(PredictError::NotFitted)?
+                .predictor();
+            let dataset = predictor.schema().frame_query(x, Some(&[]))?;
+            crate::predict::conditional::paired_density(
+                self.fitted_members()?
+                    .iter()
+                    .map(|member| member.predictor()),
+                &dataset,
+                y,
+                predictor.schema(),
+            )
         })
     }
-
 
     /// Predict ensemble-averaged conditional distributions for every row.
     ///
@@ -528,65 +559,46 @@ impl PartitionForest {
     /// [`PiecewiseConstantDistribution::ensemble`].
     pub fn predict_proba(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<PiecewiseConstantDistribution>, PredictError> {
         self.predict_proba_marginal(x, &[])
     }
 
-    /// Return the target cells reached by the supplied features, combining both branches at omitted splits.
     pub fn predict_proba_marginal(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         over: &[String],
     ) -> Result<Vec<PiecewiseConstantDistribution>, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || {
-            let members = self.fitted_members()?;
-            let dataset = self.prediction_dataset(x, over)?;
-
-            // Collect per-tree distributions in parallel
-            let per_tree: Vec<Vec<PiecewiseConstantDistribution>> = members
-                .par_iter()
-                .map(|member| member.predictor().predict_distributions(&dataset))
-                .collect::<Result<_, _>>()?;
-
-            Ok(Self::merge_distributions(&per_tree))
+        self.with_query(x, Some(over), |forest, dataset| {
+            Ok(forest
+                .shared_laws(dataset)?
+                .into_iter()
+                .map(|law| law.as_ref().clone())
+                .collect())
         })
     }
 
-    /// Predict per-tree conditional distributions (no ensembling).
-    ///
-    /// Returns `Vec<Vec<PiecewiseConstantDistribution>>` where the outer
-    /// index is the tree and the inner index is the row.
+    /// Return one conditional distribution per tree and observation.
     pub fn predict_trees_proba(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<Vec<Vec<PiecewiseConstantDistribution>>, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self.predict_trees_proba_in_pool(x))
+        self.with_query(x, Some(&[]), Self::tree_laws)
     }
 
-    fn predict_trees_proba_in_pool(
+    fn tree_laws(
         &self,
-        x: &DataFrame,
+        dataset: &dyn DatasetView,
     ) -> Result<Vec<Vec<PiecewiseConstantDistribution>>, PredictError> {
-        let members = self.fitted_members()?;
-        let dataset = self.prediction_dataset(x, &[])?;
-
-        let per_tree: Vec<Vec<PiecewiseConstantDistribution>> = members
+        self.fitted_members()?
             .par_iter()
-            .map(|member| member.predictor().predict_distributions(&dataset))
-            .collect::<Result<_, _>>()?;
-
-        Ok(per_tree)
+            .map(|member| member.predictor().predict_distributions(dataset))
+            .collect()
     }
 
     /// Predict ensemble-averaged mean vectors for every row.
-    pub fn predict_mean_vectors(&self, x: &DataFrame) -> Result<Vec<MeanVector>, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self.predict_mean_vectors_in_pool(x))
-    }
-
-    fn predict_mean_vectors_in_pool(&self, x: &DataFrame) -> Result<Vec<MeanVector>, PredictError> {
-        let dists = self.predict_proba(x)?;
-        Ok(dists.into_iter().map(|d| d.mean_vector()).collect())
+    pub fn predict_mean_vectors(&self, x: &PTFrame) -> Result<Vec<MeanVector>, PredictError> {
+        self.with_query(x, Some(&[]), Self::means_for_dataset)
     }
 
     /// Feature importances aggregated across all trees.
@@ -626,19 +638,17 @@ impl PartitionForest {
     /// Returns `Vec<Vec<Vec<usize>>>` indexed `[tree][row] -> leaves`. Trees
     /// that split on the target reach several leaves per row; see
     /// [`PartitionTree::apply_x`](crate::PartitionTree::apply_x).
-    pub fn apply_x(&self, x: &DataFrame) -> Result<Vec<Vec<Vec<usize>>>, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self.apply_x_in_pool(x))
+    pub fn apply_x(&self, x: &PTFrame) -> Result<Vec<Vec<Vec<usize>>>, PredictError> {
+        self.with_query(x, None, Self::leaves_for_dataset)
     }
 
-    fn apply_x_in_pool(&self, x: &DataFrame) -> Result<Vec<Vec<Vec<usize>>>, PredictError> {
-        let members = self.fitted_members()?;
-        let schema = members.first().ok_or(PredictError::NotFitted)?.predictor().schema();
-        schema.validate_feature_subset(x.schema())?;
-        let dataset = schema.query_dataset(x, &self.params.dtype_overrides)?;
-
-        members
+    fn leaves_for_dataset(
+        &self,
+        dataset: &dyn DatasetView,
+    ) -> Result<Vec<Vec<Vec<usize>>>, PredictError> {
+        self.fitted_members()?
             .par_iter()
-            .map(|member| member.predictor().apply_x(&dataset))
+            .map(|member| member.predictor().apply_x(dataset))
             .collect()
     }
 
@@ -647,32 +657,31 @@ impl PartitionForest {
     /// Returns `Vec<Vec<Vec<usize>>>` indexed `[tree][row] -> leaves`. See
     /// [`PartitionTree::apply_xy`](crate::PartitionTree::apply_xy) for how `y`
     /// is named and validated.
-    pub fn apply_xy(
-        &self,
-        x: &DataFrame,
-        y: &DataFrame,
-    ) -> Result<Vec<Vec<Vec<usize>>>, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self.apply_xy_in_pool(x, y))
+    pub fn apply_xy(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<Vec<Vec<usize>>>, PredictError> {
+        self.params
+            .n_jobs
+            .install(PredictError::InvalidInput, || self.apply_xy_in_pool(x, y))
     }
 
     fn apply_xy_in_pool(
         &self,
-        x: &DataFrame,
-        y: &DataFrame,
+        x: &PTFrame,
+        y: &PTFrame,
     ) -> Result<Vec<Vec<Vec<usize>>>, PredictError> {
         let members = self.fitted_members()?;
         // An empty forest has no target schema to validate against, so it
         // would silently accept any y and return an empty result. Treat it as
         // unfitted rather than swallowing the input error.
-        let predictor = members
-            .first()
-            .ok_or(PredictError::NotFitted)?
-            .predictor();
-        predictor.schema().validate_feature_subset(x.schema())?;
+        let predictor = members.first().ok_or(PredictError::NotFitted)?.predictor();
+        predictor
+            .schema()
+            .validate_feature_subset(&x.column_names().collect())?;
         let target_schema = predictor.target_schema();
         let required: Vec<String> = target_schema.iter().map(|(name, _)| name.clone()).collect();
         let xy = join_targets(x, y, &required)?;
-        let dataset = predictor.schema().query_dataset(&xy, &self.params.dtype_overrides)?;
+        let dataset = predictor
+            .schema()
+            .query_dataset(&xy, &self.params.dtype_overrides)?;
         validate_target_dtypes(&dataset, &target_schema)?;
 
         members
@@ -711,10 +720,116 @@ impl PartitionForest {
             .ok_or(PredictError::NotFitted)
     }
 
-    fn prediction_dataset(&self, x: &DataFrame, over: &[String]) -> Result<PolarsDatasetView, PredictError> {
-        let schema = self.fitted.as_ref().ok_or(PredictError::NotFitted)?.schema();
-        schema.validate_marginal_features(x.schema(), over)?;
-        schema.query_dataset(x, &self.params.dtype_overrides)
+    fn with_query<T: Send>(
+        &self,
+        x: &PTFrame,
+        over: Option<&[String]>,
+        query: impl FnOnce(&Self, &dyn DatasetView) -> Result<T, PredictError> + Send,
+    ) -> Result<T, PredictError> {
+        self.params.n_jobs.install(PredictError::InvalidInput, || {
+            let schema = self.fitted_state().ok_or(PredictError::NotFitted)?.schema();
+            let dataset = schema.frame_query(x, over)?;
+            query(self, &dataset)
+        })
+    }
+
+    fn means_for_dataset(
+        &self,
+        dataset: &dyn DatasetView,
+    ) -> Result<Vec<MeanVector>, PredictError> {
+        Ok(self
+            .shared_laws(dataset)?
+            .par_iter()
+            .map(|law| law.mean_vector())
+            .collect())
+    }
+
+    fn fit_dataset(&self, dataset: &dyn DatasetView) -> Result<Self, FitError> {
+        if self.params.n_estimators == 0 {
+            return Err(FitError::InvalidInput(
+                "n_estimators must be at least 1".to_string(),
+            ));
+        }
+        crate::tree_builder::validate_sampling_fraction(
+            "col_subsample_per_node",
+            self.params.col_subsample_per_node,
+        )?;
+        validate_max_bins("x_max_bins", self.params.x_max_bins).map_err(FitError::InvalidInput)?;
+        let prediction_schema = Arc::new(
+            PredictionSchema::from_training(dataset, &self.params.dtype_overrides, &HashMap::new())
+                .map_err(save_as_fit)?,
+        );
+        // ── 4. Build trees in parallel ────────────────────────────────
+        let base_seed = self.params.seed.unwrap_or(42);
+        let config_template = self.build_config();
+        // Bin once for the whole forest: every tree sees the same dataset, so
+        // per-tree binning would repeat identical work `n_estimators` times.
+        let histogram = match self.params.x_split_backend {
+            XSplitBackend::Histogram => Some(
+                HistogramXSplitStrategy::fit(dataset, self.params.x_max_bins)
+                    .map_err(FitError::InvalidInput)?,
+            ),
+            XSplitBackend::Exact => None,
+        };
+        let registry = Arc::new(DTypeRegistry::default());
+        // Clone the loss non-destructively so `self.loss` is preserved for
+        // future `fit` calls and so we can return it in the fitted struct.
+        let loss_factory: Box<dyn LossFunc> = self
+            .params
+            .loss
+            .as_deref()
+            .map(|l| l.clone_box())
+            .unwrap_or_else(|| Box::new(ConditionalLogLoss));
+
+        #[cfg(test)]
+        let builder_lifetime_probe = self.builder_lifetime_probe.clone();
+        let fitted_members = (0..self.params.n_estimators)
+            .into_par_iter()
+            .map(|idx| {
+                let config = TreeBuilderConfig {
+                    max_leaves: config_template.max_leaves,
+                    max_x_splits: config_template.max_x_splits,
+                    max_y_splits: config_template.max_y_splits,
+                    boundaries_expansion_factor: config_template.boundaries_expansion_factor,
+                    restrictions: config_template.restrictions.clone(),
+                    row_subsampling_per_tree: config_template.row_subsampling_per_tree,
+                    row_subsampling_per_tree_with_replacement: config_template
+                        .row_subsampling_per_tree_with_replacement,
+                    col_subsample_per_tree: config_template.col_subsample_per_tree,
+                    col_subsample_per_node: config_template.col_subsample_per_node,
+                    max_candidate_split_points: config_template.max_candidate_split_points,
+                    seed: Some((base_seed + idx) as u64),
+                    x_split_backend: config_template.x_split_backend,
+                    x_histogram: config_template.x_histogram,
+                };
+                let loss: Box<dyn LossFunc> = loss_factory.clone_box();
+                let builder = TreeBuilder::new(config, loss, Arc::clone(&registry));
+                let tree = match &histogram {
+                    // Passing the shared strategy short-circuits the per-tree
+                    // binning `build` would otherwise do from the config.
+                    Some(strategy) => builder.build_with_x_strategy(dataset, strategy),
+                    None => builder.build(dataset),
+                };
+                #[cfg(not(test))]
+                let pending = PendingBuilderTree::new(tree);
+                #[cfg(test)]
+                let pending = PendingBuilderTree::new(tree, builder_lifetime_probe.as_ref());
+                pending.compact(Arc::clone(&prediction_schema))
+            })
+            .collect::<Result<Vec<_>, SaveError>>()
+            .map_err(save_as_fit)?;
+
+        // ── 5. Join already-compact members in indexed order ─────────
+        let fitted =
+            PartitionForestFittedState::try_from_compact_members(prediction_schema, fitted_members)
+                .map_err(save_as_fit)?;
+
+        Ok(PartitionForest {
+            params: self.params.clone(),
+            fitted: Some(fitted),
+            #[cfg(test)]
+            builder_lifetime_probe: self.builder_lifetime_probe.clone(),
+        })
     }
 
     /// Build a `TreeBuilderConfig` from our fields.
@@ -734,7 +849,9 @@ impl PartitionForest {
                 min_samples_split: self.params.min_samples_split,
             },
             row_subsampling_per_tree: self.params.row_subsampling_per_tree,
-            row_subsampling_per_tree_with_replacement: self.params.row_subsampling_per_tree_with_replacement,
+            row_subsampling_per_tree_with_replacement: self
+                .params
+                .row_subsampling_per_tree_with_replacement,
             col_subsample_per_tree: None,
             col_subsample_per_node: self.params.col_subsample_per_node,
             max_candidate_split_points: self.params.max_candidate_split_points,
@@ -744,26 +861,6 @@ impl PartitionForest {
                 max_bins: self.params.x_max_bins,
             },
         }
-    }
-
-    /// Merge per-tree distributions into per-sample ensembled distributions.
-    fn merge_distributions(
-        per_tree: &[Vec<PiecewiseConstantDistribution>],
-    ) -> Vec<PiecewiseConstantDistribution> {
-        if per_tree.is_empty() {
-            return Vec::new();
-        }
-
-        let n_samples = per_tree[0].len();
-        debug_assert!(per_tree.iter().all(|v| v.len() == n_samples));
-
-        (0..n_samples)
-            .map(|i| {
-                let sample_dists: Vec<&PiecewiseConstantDistribution> =
-                    per_tree.iter().map(|tree_dists| &tree_dists[i]).collect();
-                PiecewiseConstantDistribution::ensemble(&sample_dists)
-            })
-            .collect()
     }
 
     /// Merge per-tree pdf segments for one sample into non-overlapping intervals.
@@ -819,7 +916,11 @@ impl PartitionForest {
             }
             // With exact cuts the left endpoint selects the segment even if there is
             // no representable midpoint between adjacent floating-point boundaries.
-            let probe = if epsilon == 0.0 { low } else { 0.5 * (low + high) };
+            let probe = if epsilon == 0.0 {
+                low
+            } else {
+                0.5 * (low + high)
+            };
 
             let density: f64 = segments
                 .iter()
@@ -1011,30 +1112,25 @@ impl PartitionForest {
     /// [`PredictError::InvalidInput`] rather than emitting misleading triples.
     pub fn predict_proba_merged_segments(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
     ) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<usize>), PredictError> {
         self.predict_proba_merged_segments_marginal(x, &[])
     }
 
-    /// Merge the normalized member PDFs after traversing both branches of each omitted feature split.
     pub fn predict_proba_merged_segments_marginal(
         &self,
-        x: &DataFrame,
+        x: &PTFrame,
         over: &[String],
     ) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<usize>), PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || {
-            self.predict_proba_merged_segments_in_pool(x, over)
-        })
+        self.with_query(x, Some(over), Self::segments_for_dataset)
     }
 
-    fn predict_proba_merged_segments_in_pool(
+    fn segments_for_dataset(
         &self,
-        x: &DataFrame,
-        over: &[String],
+        dataset: &dyn DatasetView,
     ) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<usize>), PredictError> {
         let members = self.fitted_members()?;
-        let dataset = self.prediction_dataset(x, over)?;
-        let n_samples = x.height();
+        let n_samples = dataset.n_rows();
         let n_trees = members.len() as f64;
 
         // Parallel per-tree: collect segments for all samples
@@ -1044,7 +1140,7 @@ impl PartitionForest {
             .map(|member| -> Result<_, PredictError> {
                 member
                     .predictor()
-                    .predict_distributions(&dataset)?
+                    .predict_distributions(dataset)?
                     .into_iter()
                     .map(|dist| {
                         let quantized_resolution = dist.quantized_resolution().ok();
@@ -1269,173 +1365,24 @@ impl Default for PartitionForest {
 // ---------------------------------------------------------------------------
 
 impl Estimator for PartitionForest {
-    fn fit(
-        &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        sample_weights: Option<&Float64Chunked>,
-    ) -> Result<Self, FitError> {
-        self.params.n_jobs.clone().install(FitError::InvalidInput, || self._fit_impl(x, y, sample_weights))
-    }
-
-    fn _fit_impl(
-        &mut self,
-        x: &DataFrame,
-        y: &DataFrame,
-        sample_weights: Option<&Float64Chunked>,
-    ) -> Result<Self, FitError> {
-        super::validate_feature_names(x)?;
-        if self.params.n_estimators == 0 {
-            return Err(FitError::InvalidInput(
-                "n_estimators must be at least 1".to_string(),
-            ));
-        }
-        crate::tree_builder::validate_sampling_fraction(
-            "col_subsample_per_node",
-            self.params.col_subsample_per_node,
-        )?;
-        validate_max_bins("x_max_bins", self.params.x_max_bins).map_err(FitError::InvalidInput)?;
-        if x.height() == 0 || x.height() != y.height() || y.width() == 0 {
-            return Err(FitError::InvalidInput("expected aligned nonempty feature and target rows".into()));
-        }
-
-        // ── 1. Prefix target columns ──────────────────────────────────
-        let mut y = y.clone();
-        let column_names: Vec<String> = y
-            .get_column_names()
-            .iter()
-            .map(|name| name.to_string())
-            .collect();
-
-        for col_name in column_names {
-            if !col_name.starts_with(TARGET_PREFIX) {
-                y.rename(&col_name, target_name(&col_name).into())
-                    .map_err(|e| FitError::InvalidInput(e.to_string()))?;
-            }
-        }
-
-        // ── 2. Join X and Y horizontally ──────────────────────────────
-        let xy = polars::functions::concat_df_horizontal(&[x.clone(), y], true)
-            .map_err(|e| FitError::InvalidInput(e.to_string()))?;
-
-        // ── 3. Build shared DatasetView once ──────────────────────────
-        let dataset = match super::sample_weight_values(sample_weights, x.height())? {
-            Some(weights) => PolarsDatasetView::try_with_weights_and_dtype_overrides(&xy, weights, &self.params.dtype_overrides),
-            None => PolarsDatasetView::try_with_dtype_overrides(&xy, &self.params.dtype_overrides),
-        }.map_err(FitError::InvalidInput)?;
-        // Extract category label mappings before the trees consume the dataset.
-        let cat_labels = dataset.category_labels();
-        let prediction_schema = Arc::new(
-            PredictionSchema::from_training(&dataset, &self.params.dtype_overrides, &cat_labels)
-                .map_err(save_as_fit)?,
-        );
-        // ── 4. Build trees in parallel ────────────────────────────────
-        let base_seed = self.params.seed.unwrap_or(42);
-        let config_template = self.build_config();
-        // Bin once for the whole forest: every tree sees the same dataset, so
-        // per-tree binning would repeat identical work `n_estimators` times.
-        let histogram = match self.params.x_split_backend {
-            XSplitBackend::Histogram => Some(
-                HistogramXSplitStrategy::fit(&dataset, self.params.x_max_bins)
-                    .map_err(FitError::InvalidInput)?,
-            ),
-            XSplitBackend::Exact => None,
-        };
-        let registry = Arc::new(DTypeRegistry::default());
-        // Clone the loss non-destructively so `self.loss` is preserved for
-        // future `fit` calls and so we can return it in the fitted struct.
-        let loss_factory: Box<dyn LossFunc> = self
-            .params
-            .loss
-            .as_deref()
-            .map(|l| l.clone_box())
-            .unwrap_or_else(|| Box::new(ConditionalLogLoss));
-
-        #[cfg(test)]
-        let builder_lifetime_probe = self.builder_lifetime_probe.clone();
-        let fitted_members = (0..self.params.n_estimators)
-            .into_par_iter()
-            .map(|idx| {
-                let config = TreeBuilderConfig {
-                    max_leaves: config_template.max_leaves,
-                    max_x_splits: config_template.max_x_splits,
-                    max_y_splits: config_template.max_y_splits,
-                    boundaries_expansion_factor: config_template.boundaries_expansion_factor,
-                    restrictions: config_template.restrictions.clone(),
-                    row_subsampling_per_tree: config_template.row_subsampling_per_tree,
-                    row_subsampling_per_tree_with_replacement: config_template.row_subsampling_per_tree_with_replacement,
-                    col_subsample_per_tree: config_template.col_subsample_per_tree,
-                    col_subsample_per_node: config_template.col_subsample_per_node,
-                    max_candidate_split_points: config_template.max_candidate_split_points,
-                    seed: Some((base_seed + idx) as u64),
-                    x_split_backend: config_template.x_split_backend,
-                    x_histogram: config_template.x_histogram,
-                };
-                let loss: Box<dyn LossFunc> = loss_factory.clone_box();
-                let builder = TreeBuilder::new(config, loss, Arc::clone(&registry));
-                let tree = match &histogram {
-                    // Passing the shared strategy short-circuits the per-tree
-                    // binning `build` would otherwise do from the config.
-                    Some(strategy) => builder.build_with_x_strategy(&dataset, strategy),
-                    None => builder.build(&dataset),
-                };
-                #[cfg(not(test))]
-                let pending = PendingBuilderTree::new(tree);
-                #[cfg(test)]
-                let pending = PendingBuilderTree::new(tree, builder_lifetime_probe.as_ref());
-                pending.compact(Arc::clone(&prediction_schema))
-            })
-            .collect::<Result<Vec<_>, SaveError>>()
-            .map_err(save_as_fit)?;
-
-        // ── 5. Join already-compact members in indexed order ─────────
-        let fitted =
-            PartitionForestFittedState::try_from_compact_members(prediction_schema, fitted_members)
-                .map_err(save_as_fit)?;
-
-        Ok(PartitionForest {
-            params: self.params.clone(),
-            fitted: Some(fitted),
-            #[cfg(test)]
-            builder_lifetime_probe: self.builder_lifetime_probe.clone(),
+    fn fit(&mut self, x: &PTFrame, y: &PTFrame, weights: Option<&[f64]>) -> Result<Self, FitError> {
+        self.params.n_jobs.install(FitError::InvalidInput, || {
+            let dataset = NativeDataset::training(x, y, weights, &self.params.dtype_overrides)
+                .map_err(FitError::InvalidInput)?;
+            self.fit_dataset(&dataset)
         })
     }
 
-    fn predict(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
-        self.params.n_jobs.install(PredictError::InvalidInput, || self._predict_impl(x))
-    }
-
-    fn _predict_impl(&self, x: &DataFrame) -> Result<DataFrame, PredictError> {
-        let members = self.fitted_members()?;
-        let dataset = self.prediction_dataset(x, &[])?;
-
-        // Collect per-tree distributions in parallel
-        let per_tree: Vec<Vec<PiecewiseConstantDistribution>> = members
-            .par_iter()
-            .map(|member| member.predictor().predict_distributions(&dataset))
-            .collect::<Result<_, _>>()?;
-
-        let ensembled = Self::merge_distributions(&per_tree);
-        let mean_vectors: Vec<MeanVector> =
-            ensembled.into_iter().map(|d| d.mean_vector()).collect();
-
-        // Build output DataFrame from mean vectors
-        let predictor = members.first().ok_or(PredictError::NotFitted)?.predictor();
-        let mut out = predictor.mean_vectors_to_dataframe(&mean_vectors)?;
-
-        // Restore caller target column names.
-        let new_names: Vec<String> = out
-            .get_column_names()
-            .iter()
-            .map(|&name| original_target_name(name.as_str()).to_owned())
-            .collect();
-        out.set_column_names(&new_names).map_err(|error| {
-            PredictError::InvalidInput(format!(
-                "failed to restore prediction column names: {error}"
-            ))
-        })?;
-
-        Ok(out)
+    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
+        self.with_query(x, Some(&[]), |forest, dataset| {
+            let means = forest.means_for_dataset(dataset)?;
+            forest
+                .fitted_members()?
+                .first()
+                .ok_or(PredictError::NotFitted)?
+                .predictor()
+                .mean_vectors_to_frame(&means)
+        })
     }
 }
 
@@ -1449,15 +1396,23 @@ mod x_split_tests {
     use crate::DEFAULT_HISTOGRAM_MAX_BINS;
     use estimators::api::Estimator;
 
-    fn make_step_xy(n: usize, step_at: f64) -> (DataFrame, DataFrame) {
+    fn make_step_xy(n: usize, step_at: f64) -> (PTFrame, PTFrame) {
         let x1: Vec<f64> = (0..n).map(|i| i as f64).collect();
         let y: Vec<f64> = x1
             .iter()
             .map(|&v| if v < step_at { 2.0 } else { 4.0 })
             .collect();
         (
-            DataFrame::new(vec![Column::new(PlSmallStr::from_static("x1"), x1)]).unwrap(),
-            DataFrame::new(vec![Column::new(PlSmallStr::from_static("y"), y)]).unwrap(),
+            PTFrame::from_columns([(
+                "x1",
+                Arc::new(arrow_array::Float64Array::from(x1)) as arrow_array::ArrayRef,
+            )])
+            .unwrap(),
+            PTFrame::from_columns([(
+                "y",
+                Arc::new(arrow_array::Float64Array::from(y)) as arrow_array::ArrayRef,
+            )])
+            .unwrap(),
         )
     }
 

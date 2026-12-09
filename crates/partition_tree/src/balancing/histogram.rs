@@ -184,19 +184,31 @@ fn ordered_columns(columns: Vec<&dyn ColumnView>) -> Vec<BinningColumn> {
 #[cfg(test)]
 mod tests {
     use crate::conf::target_name;
-    use polars::df;
+    use crate::dataset_view::NativeDataset;
+    use arrow_array::{ArrayRef, Float64Array, record_batch};
+    use estimators::PTFrame;
 
     use super::*;
-    use crate::{DatasetView, PolarsDatasetView};
+    use crate::DatasetView;
 
     #[test]
     fn x_and_y_histogram_stores_are_independent() {
-        let frame = df!(
-            "x" => (0..10).map(f64::from).collect::<Vec<_>>(),
-            target_name("y").as_str() => (0..10).rev().map(f64::from).collect::<Vec<_>>(),
-        )
+        let frame = PTFrame::from_columns([
+            (
+                "x",
+                Arc::new(Float64Array::from(
+                    (0..10).map(f64::from).collect::<Vec<_>>(),
+                )) as ArrayRef,
+            ),
+            (
+                target_name("y").as_str(),
+                Arc::new(Float64Array::from(
+                    (0..10).rev().map(f64::from).collect::<Vec<_>>(),
+                )) as ArrayRef,
+            ),
+        ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let x_only = BalancingHistogramCache::fit(&dataset, Some(4), None).unwrap();
         assert!(x_only.uses_histogram(SplitKind::XSplit));
         assert!(!x_only.uses_histogram(SplitKind::YSplit));
@@ -208,12 +220,22 @@ mod tests {
 
     #[test]
     fn numeric_ops_use_active_bins_and_clip_after_binning() {
-        let frame = df!(
-            "x" => (0..10).map(f64::from).collect::<Vec<_>>(),
-            target_name("y").as_str() => (0..10).map(f64::from).collect::<Vec<_>>(),
-        )
+        let frame = PTFrame::from_columns([
+            (
+                "x",
+                Arc::new(Float64Array::from(
+                    (0..10).map(f64::from).collect::<Vec<_>>(),
+                )) as ArrayRef,
+            ),
+            (
+                target_name("y").as_str(),
+                Arc::new(Float64Array::from(
+                    (0..10).map(f64::from).collect::<Vec<_>>(),
+                )) as ArrayRef,
+            ),
+        ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let cache = BalancingHistogramCache::fit(&dataset, Some(4), Some(3)).unwrap();
         let x = dataset.column("x").unwrap();
 
@@ -239,12 +261,22 @@ mod tests {
     fn nonrepresentable_continuous_boundaries_are_removed_before_clipping() {
         let adjacent_left = 1.0_f64.next_up();
         let adjacent_right = adjacent_left.next_up();
-        let frame = df!(
-            "x" => [0.0_f64, adjacent_left, adjacent_right],
-            target_name("y").as_str() => [0.0_f64; 3],
-        )
+        let frame = PTFrame::from_columns([
+            (
+                "x",
+                Arc::new(Float64Array::from(vec![
+                    0.0_f64,
+                    adjacent_left,
+                    adjacent_right,
+                ])) as ArrayRef,
+            ),
+            (
+                target_name("y").as_str(),
+                Arc::new(Float64Array::from(vec![0.0_f64; 3])) as ArrayRef,
+            ),
+        ])
         .unwrap();
-        let dataset = PolarsDatasetView::new(&frame);
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let cache = BalancingHistogramCache::fit(&dataset, Some(3), None).unwrap();
         let column = dataset.column("x").unwrap();
 
@@ -266,12 +298,16 @@ mod tests {
         use crate::LogicalDType;
         use std::collections::HashMap;
 
-        let integer_frame = df!(
-            "x" => [0.0_f64, 1.0, 2.0, 3.0],
-            target_name("y").as_str() => [0_i64, 1, 2, 3],
+        let integer_frame = PTFrame::from_batch(
+            record_batch!(
+                ("x", Float64, [0.0_f64, 1.0, 2.0, 3.0]),
+                (target_name("y").as_str(), Int64, [0_i64, 1, 2, 3])
+            )
+            .unwrap(),
         )
         .unwrap();
-        let integer_dataset = PolarsDatasetView::new(&integer_frame);
+        let integer_dataset =
+            NativeDataset::presorted(&integer_frame, &Default::default()).unwrap();
         let integer_cache = BalancingHistogramCache::fit(&integer_dataset, None, Some(8)).unwrap();
         let integer_ops = integer_cache.numeric_ops(
             integer_dataset.column(target_name("y").as_str()).unwrap(),
@@ -281,9 +317,12 @@ mod tests {
         );
         assert_eq!(integer_ops[0].to_string(), "Integer(threshold=1)");
 
-        let quantized_frame = df!(
-            "x" => [0.0_f64, 1.0, 2.0, 3.0],
-            target_name("y").as_str() => [0.0_f64, 0.5, 1.0, 1.5],
+        let quantized_frame = PTFrame::from_batch(
+            record_batch!(
+                ("x", Float64, [0.0_f64, 1.0, 2.0, 3.0]),
+                (target_name("y").as_str(), Float64, [0.0_f64, 0.5, 1.0, 1.5])
+            )
+            .unwrap(),
         )
         .unwrap();
         let mut overrides = HashMap::new();
@@ -291,8 +330,7 @@ mod tests {
             target_name("y"),
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
-        let quantized_dataset =
-            PolarsDatasetView::try_with_dtype_overrides(&quantized_frame, &overrides).unwrap();
+        let quantized_dataset = NativeDataset::presorted(&quantized_frame, &overrides).unwrap();
         let quantized_cache =
             BalancingHistogramCache::fit(&quantized_dataset, None, Some(8)).unwrap();
         let quantized_ops = quantized_cache.numeric_ops(

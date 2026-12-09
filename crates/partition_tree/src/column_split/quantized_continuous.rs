@@ -213,18 +213,23 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
 mod tests {
     use super::*;
     use crate::conf::target_name;
-    use crate::dataset_view::{LogicalDType, PolarsDatasetView};
+    use crate::dataset_view::{LogicalDType, NativeDataset};
     use crate::loss::ConditionalLogLoss;
     use crate::rule::DynRule;
     use crate::rules::QuantizedContinuousInterval;
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array};
+    use estimators::PTFrame;
+    use std::sync::Arc;
 
-    fn make_test_dataset() -> PolarsDatasetView {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[0.0_f64, 0.5, 1.0, 1.5, 2.0]),
-            Column::new(
-                target_name("y1").as_str().into(),
-                &[10.0_f64, 10.5, 20.0, 20.5, 21.0],
+    fn make_test_dataset() -> NativeDataset {
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![0.0_f64, 0.5, 1.0, 1.5, 2.0])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![10.0_f64, 10.5, 20.0, 20.5, 21.0])) as ArrayRef,
             ),
         ])
         .unwrap();
@@ -235,7 +240,7 @@ mod tests {
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
 
-        PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap()
+        NativeDataset::presorted(&df, &overrides).unwrap()
     }
 
     fn make_root_node(dataset: &dyn DatasetView) -> Node {
