@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use estimators::PTFrame;
-use estimators::api::{Estimator, FitError, PredictError};
+use crate::PTFrame;
+use crate::api::{FitError, PredictError};
 use serde::{Deserialize, Serialize};
 
 use crate::balancing::{
@@ -36,9 +36,7 @@ pub struct BalancingPartitionTree {
     pub row_subsampling_per_tree_with_replacement: bool,
     pub col_subsample_per_node: Option<f64>,
     pub max_candidate_split_points: Option<usize>,
-    #[serde(default = "crate::binning::default_optional_max_bins")]
     pub x_max_bins: Option<usize>,
-    #[serde(default = "crate::binning::default_optional_max_bins")]
     pub y_max_bins: Option<usize>,
     /// "conditional" normalizes each member for every X; "none" keeps raw leaf ratios.
     pub normalization: String,
@@ -53,7 +51,6 @@ pub struct BalancingPartitionTree {
     pub coordinate_order: Option<CoordinateOrder>,
     pub max_x_splits: Option<usize>,
     pub max_y_splits: Option<usize>,
-    #[serde(default)]
     pub n_jobs: crate::parallelism::WorkerBudget,
     pub(crate) target_reference: Option<Arc<TargetReference>>,
 }
@@ -435,13 +432,18 @@ fn evaluate_tree_pair_ratios(
         .collect()
 }
 
-impl Estimator for BalancingPartitionTree {
-    fn fit(&mut self, x: &PTFrame, y: &PTFrame, weights: Option<&[f64]>) -> Result<Self, FitError> {
+impl BalancingPartitionTree {
+    pub fn fit(
+        &mut self,
+        x: &PTFrame,
+        y: &PTFrame,
+        weights: Option<&[f64]>,
+    ) -> Result<Self, FitError> {
         self.n_jobs
             .install(FitError::InvalidInput, || self.fit_in_pool(x, y, weights))
     }
 
-    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
+    pub fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
         let distributions = self.predict_proba(x)?;
         let labels = self.cat_labels.as_ref().ok_or(PredictError::NotFitted)?;
         let targets = self.target_schema()?;

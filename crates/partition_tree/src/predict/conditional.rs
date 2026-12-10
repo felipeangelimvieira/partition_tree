@@ -1,10 +1,10 @@
 //! Row-aligned conditional probability queries for geometric outcome measures.
 use std::sync::Arc;
 
+use crate::PTFrame;
+use crate::api::PredictError;
 use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, UInt64Array};
 use arrow_schema::DataType;
-use estimators::PTFrame;
-use estimators::api::PredictError;
 use rayon::prelude::*;
 
 use super::{AxisRole, CompactRule, PiecewiseConstantDistribution, PredictionSchema};
@@ -96,7 +96,25 @@ pub(crate) fn target_columns(
                         .map(|v| v.map(|v| v.min(i64::MAX as u64) as i64)),
                 ));
             }
-            let field = field.clone().with_data_type(data.data_type().clone());
+            let mut field = field.clone().with_data_type(data.data_type().clone());
+            if cdf && axis.dtype == LogicalDType::Integer && source.data_type().is_floating() {
+                let mut metadata = field.metadata().clone();
+                for (key, expected, replacement) in [
+                    ("pt.logical_dtype", "integer", "continuous"),
+                    ("pt.reference_measure", "counting", "lebesgue"),
+                ] {
+                    if let Some(value) = metadata.get(key) {
+                        if value != expected {
+                            return Err(PredictError::InvalidInput(format!(
+                                "target '{}': {key} {value:?} conflicts with required integer field",
+                                axis.name
+                            )));
+                        }
+                        metadata.insert(key.into(), replacement.into());
+                    }
+                }
+                field = field.with_metadata(metadata);
+            }
             NativeColumn::from_scalar_array(
                 axis.name.clone(),
                 &field,

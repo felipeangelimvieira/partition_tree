@@ -1,4 +1,4 @@
-use estimators::api::PredictError;
+use crate::api::PredictError;
 
 use crate::dataset_view::DatasetView;
 use crate::flow::base_cdf::BaseCdf;

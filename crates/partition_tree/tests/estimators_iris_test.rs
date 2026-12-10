@@ -13,10 +13,9 @@
 //! constant for every row.
 
 use arrow_array::Array;
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 
 use arrow_array::{ArrayRef, Float64Array, StringArray};
-use estimators::api::Estimator;
 use partition_tree::estimators::{PartitionForest, PartitionTree};
 use serde::Deserialize;
 use std::sync::Arc;

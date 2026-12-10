@@ -1,13 +1,12 @@
 #[path = "../tests/support/flow_frame.rs"]
 mod flow_frame;
 use arrow_array::cast::AsArray;
-use estimators::PTFrame;
 use flow_frame::floats;
+use partition_tree::PTFrame;
 use std::hint::black_box;
 use std::time::Duration;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
-use estimators::api::Estimator;
 use partition_tree::dataset_view::LogicalDType;
 use partition_tree::flow::{BaseCdfKind, FlowPartitionTree, ValidationCriterion};
 use partition_tree::x_split::XSplitBackend;

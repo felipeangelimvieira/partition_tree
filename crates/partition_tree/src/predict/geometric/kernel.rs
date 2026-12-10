@@ -3,7 +3,7 @@ use crate::conf::original_target_name;
 use crate::rule::DynValue;
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
-use estimators::api::PredictError;
+use crate::api::PredictError;
 
 use super::law::{box_probability, validate_region};
 use super::{AxisSet, Distribution, Domain, Region, Value, sweep};

@@ -14,8 +14,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use estimators::PTFrame;
-use estimators::api::PredictError;
+use crate::PTFrame;
+use crate::api::PredictError;
 
 use crate::artifact::{ExtensionKey, ExtensionKind, LoadError, LoadOptions, SaveError};
 use crate::cell::Cell;
@@ -203,7 +203,7 @@ impl PredictionSchema {
 
     pub(crate) fn frame_query(
         &self,
-        x: &estimators::PTFrame,
+        x: &crate::PTFrame,
         over: Option<&[String]>,
     ) -> Result<crate::dataset_view::NativeDataset, PredictError> {
         let fields = x.batch().schema_ref().fields();

@@ -250,7 +250,12 @@ fn stored_payload_corruption_is_rejected_before_decompression() {
     *bytes.last_mut().unwrap() ^= 1;
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionForest, 0, &LoadOptions::default(),),
+        decode_enveloped::<WireBytes>(
+            &bytes,
+            ModelKind::PartitionForest,
+            0,
+            &LoadOptions::default(),
+        ),
         Err(LoadError::ChecksumMismatch)
     ));
 }
@@ -366,12 +371,7 @@ fn decompressed_length_must_match_the_declared_length() {
     bytes[..HEADER_LEN].copy_from_slice(&header.encode());
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(
-            &bytes,
-            ModelKind::PartitionTree,
-            0,
-            &LoadOptions::default(),
-        ),
+        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default(),),
         Err(LoadError::Decompression)
     ));
 }

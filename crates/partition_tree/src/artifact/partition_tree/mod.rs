@@ -210,7 +210,7 @@ impl ArtifactV0 {
             .transpose()?;
         if let Some(state) = &fitted {
             budget.charge_bytes(
-                crate::PartitionTreeFittedState::validation_scratch_bytes_for_parts(
+                crate::estimators::PartitionTreeFittedState::validation_scratch_bytes_for_parts(
                     state.predictor(),
                     state.has_research_diagnostics(),
                 )?,
@@ -273,9 +273,8 @@ mod tests {
         panic::{AssertUnwindSafe, catch_unwind},
     };
 
+    use crate::PTFrame;
     use arrow_array::record_batch;
-    use estimators::PTFrame;
-    use estimators::api::Estimator;
 
     use crate::{
         LogicalDType,

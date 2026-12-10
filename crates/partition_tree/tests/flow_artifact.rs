@@ -1,7 +1,7 @@
 #[path = "support/flow_frame.rs"]
 mod flow_frame;
-use estimators::PTFrame;
 use flow_frame::floats;
+use partition_tree::PTFrame;
 use partition_tree::{
     LogicalDType,
     artifact::{ArtifactMetadata, ArtifactOptions, LoadOptions, ModelKind},

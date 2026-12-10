@@ -183,10 +183,10 @@ fn ordered_columns(columns: Vec<&dyn ColumnView>) -> Vec<BinningColumn> {
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::NativeDataset;
     use arrow_array::{ArrayRef, Float64Array, record_batch};
-    use estimators::PTFrame;
 
     use super::*;
     use crate::DatasetView;

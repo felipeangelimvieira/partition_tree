@@ -5,8 +5,7 @@
 //! in separate processes and asserts identical output.
 
 use arrow_array::{ArrayRef, Float64Array};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use partition_tree::PartitionForest;
 use std::sync::Arc;
 

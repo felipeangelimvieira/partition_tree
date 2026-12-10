@@ -1546,9 +1546,8 @@ mod tests {
         sync::Arc,
     };
 
+    use crate::PTFrame;
     use arrow_array::record_batch;
-    use estimators::PTFrame;
-    use estimators::api::Estimator;
 
     use crate::{
         PartitionTree,

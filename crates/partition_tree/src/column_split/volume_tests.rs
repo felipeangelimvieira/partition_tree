@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use estimators::PTFrame;
+use crate::PTFrame;
 
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
 

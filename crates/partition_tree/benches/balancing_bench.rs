@@ -6,8 +6,7 @@
 //! Criterion writes HTML reports to `target/criterion/`.
 use arrow_array::{ArrayRef, Float64Array};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use std::sync::Arc;
 
 use partition_tree::{BalancingPartitionForest, BalancingPartitionTree};

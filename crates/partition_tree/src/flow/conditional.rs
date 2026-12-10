@@ -1,9 +1,9 @@
 //! Row-aligned queries against a fitted Flow law on its original outcome scale.
 use std::sync::Arc;
 
+use crate::PTFrame;
+use crate::api::PredictError;
 use arrow_array::{ArrayRef, Float64Array};
-use estimators::PTFrame;
-use estimators::api::PredictError;
 
 use super::base_cdf::BaseCdf;
 use super::predict::{continuous_density, terminal_map_mean};
@@ -141,7 +141,6 @@ mod target_names {
     use super::*;
     use crate::conf::target_name;
     use crate::flow::FlowPartitionTree;
-    use estimators::api::Estimator;
 
     #[test]
     fn predictions_preserve_public_target_labels() {

@@ -794,14 +794,23 @@ mod tests {
         for scale in [1.0, 1e-180, 1e180] {
             let cell = |xy, x| CellStats::new(xy * scale, x * scale, 8.0 * scale, f64::INFINITY);
             let gain = |loss: &dyn LossFunc, xy, x| {
-                loss.gain(&cell(8.0, 21.0), &cell(xy, x), &cell(8.0 - xy, 21.0 - x), 21.0 * scale)
+                loss.gain(
+                    &cell(8.0, 21.0),
+                    &cell(xy, x),
+                    &cell(8.0 - xy, 21.0 - x),
+                    21.0 * scale,
+                )
             };
             let forward = DensityRatioSquaredError;
             let inverse = InverseWeightSquaredError;
             assert!(gain(&forward, 1.0, 6.0) < gain(&forward, 6.0, 12.0));
             assert!(gain(&inverse, 1.0, 6.0) > gain(&inverse, 6.0, 12.0));
             assert_eq!(forward.cell_loss(&cell(0.0, 6.0), 21.0 * scale), 0.0);
-            assert_close(forward.cell_loss(&cell(6.0, 12.0), 21.0 * scale), -0.375, 1e-14);
+            assert_close(
+                forward.cell_loss(&cell(6.0, 12.0), 21.0 * scale),
+                -0.375,
+                1e-14,
+            );
         }
     }
 

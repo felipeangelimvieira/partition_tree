@@ -335,7 +335,7 @@ mod tests {
     use crate::conf::target_name;
     use std::sync::Arc;
 
-    use estimators::PTFrame;
+    use crate::PTFrame;
 
     use arrow_array::{ArrayRef, StringArray};
 

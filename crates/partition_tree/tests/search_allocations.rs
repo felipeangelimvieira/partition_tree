@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use arrow_array::{ArrayRef, Float64Array, StringArray};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
 use partition_tree::x_split::{XHistogramConfig, XSplitBackend};
 use partition_tree::{

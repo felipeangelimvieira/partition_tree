@@ -9,8 +9,8 @@ use std::sync::Arc;
 use arrow_array::cast::AsArray;
 use arrow_array::types::Float64Type;
 use arrow_array::{Array, ArrayRef, Float64Array, StringArray};
-use estimators::PTFrame;
-use estimators::api::{Estimator, FitError, PredictError};
+use partition_tree::PTFrame;
+use partition_tree::api::{FitError, PredictError};
 use partition_tree::artifact::{LoadError, LoadOptions};
 use partition_tree::conf::target_name;
 use partition_tree::dataset_view::LogicalDType;
@@ -566,7 +566,7 @@ fn n_trees_matches_n_estimators() {
 
 #[test]
 fn not_fitted_returns_error() {
-    use estimators::api::PredictError;
+    use partition_tree::api::PredictError;
 
     let model = PartitionForest::with_defaults();
     let x = PTFrame::from_columns([("x1", Arc::new(Float64Array::from(vec![1.0f64])) as ArrayRef)])

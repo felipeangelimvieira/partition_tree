@@ -3,7 +3,7 @@
 //! ```rust
 //! use std::sync::Arc;
 //! use arrow_array::{ArrayRef, Float64Array};
-//! use estimators::{Estimator, PTFrame};
+//! use partition_tree::PTFrame;
 //! use partition_tree::PartitionForest;
 //!
 //! let x = PTFrame::from_columns([("age", Arc::new(Float64Array::from(vec![2., 4., 6.])) as ArrayRef)]).unwrap();
@@ -16,8 +16,8 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use estimators::PTFrame;
-use estimators::api::{Estimator, FitError, PredictError};
+use crate::PTFrame;
+use crate::api::{FitError, PredictError};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -137,10 +137,8 @@ pub struct PartitionForestParams {
     /// Maximum number of leaves per tree.
     pub max_leaves: usize,
     /// Maximum committed feature splits per tree.
-    #[serde(default)]
     pub max_x_splits: Option<usize>,
     /// Maximum committed target splits per tree.
-    #[serde(default)]
     pub max_y_splits: Option<usize>,
     pub n_jobs: crate::parallelism::WorkerBudget,
     /// Expansion factor applied to target column boundaries.
@@ -181,11 +179,9 @@ pub struct PartitionForestParams {
     pub max_candidate_split_points: Option<usize>,
     /// Numeric X splits scan histogram bin boundaries by default.
     /// `Exact` scans every distinct value.
-    #[serde(default)]
     pub x_split_backend: XSplitBackend,
     /// Bin budget per numeric feature. Used only when `x_split_backend` is
     /// [`XSplitBackend::Histogram`].
-    #[serde(default = "default_max_bins")]
     pub x_max_bins: usize,
     /// Per-column logical dtype overrides applied during fit and prediction.
     pub dtype_overrides: HashMap<String, LogicalDType>,
@@ -947,10 +943,10 @@ impl PartitionForest {
     }
 
     /// Merge pure-quantized segments using the same tree weights as the
-    /// legacy [`PiecewiseConstantDistribution::ensemble`] prediction path.
+    /// [`PiecewiseConstantDistribution::ensemble`] prediction path.
     ///
     /// A source tree's checked segments are normalized by that tree's raw
-    /// total mass. The legacy ensemble subsequently normalizes the combined
+    /// total mass. The ensemble normalizes the combined
     /// raw cells, so its effective tree weight is `tree_mass / sum(tree_mass)`
     /// (and, when every raw mass is zero, its number of uniformly weighted
     /// cells). Densities are accumulated relative to the largest covering
@@ -1158,7 +1154,7 @@ impl PartitionForest {
 
         // A fitted forest has one shared target schema. Pure quantized targets
         // use a sub-bin tolerance; continuous, categorical, and mixed targets
-        // retain the legacy continuous merge tolerance.
+        // use the continuous merge tolerance.
         let quantized_resolution = per_tree
             .first()
             .and_then(|tree_rows| tree_rows.first())
@@ -1361,11 +1357,16 @@ impl Default for PartitionForest {
 }
 
 // ---------------------------------------------------------------------------
-// Estimator trait implementation
+// Fitting and prediction
 // ---------------------------------------------------------------------------
 
-impl Estimator for PartitionForest {
-    fn fit(&mut self, x: &PTFrame, y: &PTFrame, weights: Option<&[f64]>) -> Result<Self, FitError> {
+impl PartitionForest {
+    pub fn fit(
+        &mut self,
+        x: &PTFrame,
+        y: &PTFrame,
+        weights: Option<&[f64]>,
+    ) -> Result<Self, FitError> {
         self.params.n_jobs.install(FitError::InvalidInput, || {
             let dataset = NativeDataset::training(x, y, weights, &self.params.dtype_overrides)
                 .map_err(FitError::InvalidInput)?;
@@ -1373,7 +1374,7 @@ impl Estimator for PartitionForest {
         })
     }
 
-    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
+    pub fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
         self.with_query(x, Some(&[]), |forest, dataset| {
             let means = forest.means_for_dataset(dataset)?;
             forest
@@ -1394,7 +1395,6 @@ fn save_as_fit(error: SaveError) -> FitError {
 mod x_split_tests {
     use super::*;
     use crate::DEFAULT_HISTOGRAM_MAX_BINS;
-    use estimators::api::Estimator;
 
     fn make_step_xy(n: usize, step_at: f64) -> (PTFrame, PTFrame) {
         let x1: Vec<f64> = (0..n).map(|i| i as f64).collect();

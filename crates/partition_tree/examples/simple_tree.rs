@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arrow_array::{ArrayRef, Float64Array, StringArray};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 use partition_tree::{
     ConditionalLogLoss, DTypeRegistry, NativeDataset, SplitRestrictions, Tree, TreeBuilder,
     TreeBuilderConfig,

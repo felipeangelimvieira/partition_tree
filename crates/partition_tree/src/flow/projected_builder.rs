@@ -3,7 +3,7 @@
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-use estimators::api::FitError;
+use crate::api::FitError;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -436,8 +436,8 @@ fn propagate_projected_y(
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::flow::test_frame::floats;
-    use estimators::PTFrame;
 
     use std::collections::HashMap;
 

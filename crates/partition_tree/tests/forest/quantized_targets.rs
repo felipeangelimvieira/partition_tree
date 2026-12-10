@@ -1,7 +1,7 @@
 use arrow_array::{ArrayRef, Float64Array};
-use estimators::PTFrame;
-use estimators::api::{Estimator, PredictError};
+use partition_tree::PTFrame;
 use partition_tree::PartitionForest;
+use partition_tree::api::PredictError;
 use partition_tree::artifact::{ArtifactOptions, LoadOptions};
 use partition_tree::conf::target_name;
 use partition_tree::dataset_view::LogicalDType;

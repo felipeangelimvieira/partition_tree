@@ -19,7 +19,7 @@
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-use estimators::api::FitError;
+use crate::api::FitError;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -480,13 +480,13 @@ impl TreeBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::NativeDataset;
     use crate::loss::ConditionalLogLoss;
     use crate::split_result::SplitKind;
     use crate::x_split::{XHistogramConfig, XSplitBackend};
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::PTFrame;
 
     fn make_dataset() -> NativeDataset {
         let df = PTFrame::from_columns([

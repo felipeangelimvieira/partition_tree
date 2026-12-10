@@ -1,6 +1,6 @@
 //! Probability queries on stored fitted model fixtures.
 use arrow_array::{ArrayRef, Float64Array};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 use partition_tree::{BalancingPartitionForest, BalancingPartitionTree, FlowPartitionTree};
 use serde::Deserialize;
 use std::collections::HashMap;

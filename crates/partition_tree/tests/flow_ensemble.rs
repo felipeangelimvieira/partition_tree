@@ -1,12 +1,12 @@
 #[path = "support/flow_frame.rs"]
 mod flow_frame;
 use arrow_array::cast::AsArray;
-use estimators::PTFrame;
 use flow_frame::floats;
+use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use estimators::api::{Estimator, FitError, PredictError};
+use partition_tree::api::{FitError, PredictError};
 use partition_tree::cell::Cell;
 use partition_tree::flow::{BaseCdfKind, FlowLayer, FlowPartitionTree, ValidationCriterion};
 use partition_tree::rules::ContinuousInterval;

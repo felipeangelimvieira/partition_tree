@@ -630,10 +630,10 @@ impl HistogramGrowth<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::NativeDataset;
     use arrow_array::{ArrayRef, Float64Array, Int64Array};
-    use estimators::PTFrame;
     use rand::rngs::StdRng;
     use rand::{Rng, SeedableRng};
 

@@ -6,8 +6,8 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::cell::Cell;
 
-use estimators::PTFrame;
-use estimators::api::{Estimator, FitError, PredictError};
+use crate::PTFrame;
+use crate::api::{FitError, PredictError};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -60,9 +60,7 @@ pub struct BalancingPartitionForest {
     pub row_subsampling_per_tree_with_replacement: bool,
     pub col_subsample_per_node: Option<f64>,
     pub max_candidate_split_points: Option<usize>,
-    #[serde(default = "crate::binning::default_optional_max_bins")]
     pub x_max_bins: Option<usize>,
-    #[serde(default = "crate::binning::default_optional_max_bins")]
     pub y_max_bins: Option<usize>,
     /// "conditional" normalizes members per X; "xy" normalizes final weights on training pairs.
     pub normalization: String,
@@ -81,7 +79,6 @@ pub struct BalancingPartitionForest {
     pub(crate) xy_weight_mean: f64,
     pub max_x_splits: Option<usize>,
     pub max_y_splits: Option<usize>,
-    #[serde(default)]
     pub n_jobs: crate::parallelism::WorkerBudget,
 }
 
@@ -786,13 +783,18 @@ pub(crate) fn evaluate_forest_pair_ratios(
         .collect()
 }
 
-impl Estimator for BalancingPartitionForest {
-    fn fit(&mut self, x: &PTFrame, y: &PTFrame, weights: Option<&[f64]>) -> Result<Self, FitError> {
+impl BalancingPartitionForest {
+    pub fn fit(
+        &mut self,
+        x: &PTFrame,
+        y: &PTFrame,
+        weights: Option<&[f64]>,
+    ) -> Result<Self, FitError> {
         self.n_jobs
             .install(FitError::InvalidInput, || self.fit_in_pool(x, y, weights))
     }
 
-    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
+    pub fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
         let distributions = self.predict_proba(x)?;
         let labels = self.cat_labels.as_ref().ok_or(PredictError::NotFitted)?;
         let targets = self.fitted_parts()?.0[0].target_schema();

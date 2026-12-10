@@ -59,7 +59,7 @@ class ReleasePlanTest(unittest.TestCase):
             release_plan(self.baseline, self.commit())
 
     def test_downgrade_fails(self):
-        self.manifest("crates/estimators/Cargo.toml", "0.0.9")
+        self.manifest("crates/partition_tree/Cargo.toml", "0.0.9")
         with self.assertRaisesRegex(ValueError, "must increase"):
             release_plan(self.baseline, self.commit())
 
@@ -68,7 +68,7 @@ class ReleasePlanTest(unittest.TestCase):
         release = self.commit()
         self.git("tag", "-am", "Release tag", "partition_tree-py-v0.1.1", release)
         self.assertEqual(release_plan(self.baseline, release), {"python": "0.1.1"})
-        self.manifest("crates/estimators/Cargo.toml", "0.1.1")
+        self.manifest("crates/partition_tree/Cargo.toml", "0.1.1")
         with self.assertRaisesRegex(ValueError, "different commit"):
             release_plan(self.baseline, self.commit())
 
@@ -78,7 +78,7 @@ class RustPublicationTest(unittest.TestCase):
     @patch("scripts.publish_rust_crate.published_commit")
     def test_already_published_crate_can_resume(self, published_commit, run):
         published_commit.return_value = "source"
-        publish("estimators", "0.1.0", "source")
+        publish("partition_tree", "0.1.0", "source")
         run.assert_not_called()
 
     @patch("scripts.publish_rust_crate.subprocess.run")
@@ -86,14 +86,14 @@ class RustPublicationTest(unittest.TestCase):
     def test_published_from_another_commit_is_rejected(self, published_commit, run):
         published_commit.return_value = "other"
         with self.assertRaisesRegex(ValueError, "already published from other"):
-            publish("estimators", "0.1.0", "source")
+            publish("partition_tree", "0.1.0", "source")
         run.assert_not_called()
 
     @patch("scripts.publish_rust_crate.subprocess.run")
     @patch("scripts.publish_rust_crate.published_commit", side_effect=[None, "source"])
     def test_new_crate_must_be_visible_before_success(self, published_commit, run):
-        publish("estimators", "0.1.0", "source")
+        publish("partition_tree", "0.1.0", "source")
         run.assert_called_once_with(
-            ["cargo", "publish", "--locked", "-p", "estimators"], check=True
+            ["cargo", "publish", "--locked", "-p", "partition_tree"], check=True
         )
         self.assertEqual(published_commit.call_count, 2)

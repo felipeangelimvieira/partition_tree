@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
-use estimators::api::PredictError;
+use crate::api::PredictError;
 
 use rayon::prelude::*;
 
@@ -300,17 +300,14 @@ impl PartitionTreePredictor {
             .collect())
     }
 
-    pub fn predict_frame(
-        &self,
-        dataset: &dyn DatasetView,
-    ) -> Result<estimators::PTFrame, PredictError> {
+    pub fn predict_frame(&self, dataset: &dyn DatasetView) -> Result<crate::PTFrame, PredictError> {
         self.mean_vectors_to_frame(&self.predict_mean_vectors(dataset)?)
     }
 
     pub fn mean_vectors_to_frame(
         &self,
         means: &[MeanVector],
-    ) -> Result<estimators::PTFrame, PredictError> {
+    ) -> Result<crate::PTFrame, PredictError> {
         use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray};
         let columns = self
             .point_columns(means)?
@@ -324,7 +321,7 @@ impl PartitionTreePredictor {
             });
         let batch = RecordBatch::try_from_iter(columns)
             .map_err(|error| invalid_prediction(error.to_string()))?;
-        estimators::PTFrame::from_batch(batch).map_err(invalid_prediction)
+        crate::PTFrame::from_batch(batch).map_err(invalid_prediction)
     }
 
     fn point_columns(

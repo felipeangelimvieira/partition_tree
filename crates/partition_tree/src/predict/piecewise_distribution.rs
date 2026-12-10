@@ -620,11 +620,11 @@ impl PiecewiseConstantDistribution {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::rule::DynRule;
     use crate::rules::{ContinuousInterval, QuantizedContinuousInterval};
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::PTFrame;
     use std::collections::HashSet;
     use std::sync::Arc;
 

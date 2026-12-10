@@ -1,6 +1,6 @@
 //! Dataset adapters used while fitting projected interval outcomes.
 
-use estimators::api::FitError;
+use crate::api::FitError;
 
 use crate::dataset_view::NativeDataset;
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
@@ -220,8 +220,8 @@ impl DatasetView for ProjectedNodeWeights<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::flow::test_frame::floats;
-    use estimators::PTFrame;
 
     use std::collections::HashMap;
 

@@ -433,9 +433,9 @@ fn push_ordered_bin<T, MakeBoundary>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::dataset_view::{LogicalDType, NativeDataset};
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::PTFrame;
     use std::collections::HashMap;
     use std::sync::Arc;
 

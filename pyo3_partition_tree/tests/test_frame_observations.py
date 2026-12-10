@@ -12,6 +12,20 @@ def test_ranges_retain_large_integer_bounds_and_endpoint_closure():
     assert frame.select(["exposure"]).observations("exposure") == rows
 
 
+@pytest.mark.parametrize("low,high", [(0, 1.5), (0.5, 2)])
+def test_ranges_accept_mixed_numeric_bounds(low, high):
+    rows = [None, dict(low=low, high=high, lower_closed=True, upper_closed=False)]
+    frame = PTFrame.from_observations("exposure", "range", rows)
+    assert frame.observations("exposure") == rows
+
+
+def test_ranges_reject_inexact_endpoint_conversion():
+    rows = [dict(low=2**53 + 1, high=float(2**53 + 2),
+                 lower_closed=True, upper_closed=False)]
+    with pytest.raises(ValueError, match="exposure"):
+        PTFrame.from_observations("exposure", "range", rows)
+
+
 def test_class_sets_preserve_order_missing_weights_and_zero_mass():
     rows = [
         {"labels": ["red", "blue"], "weights": None},

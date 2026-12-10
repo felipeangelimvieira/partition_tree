@@ -1,5 +1,5 @@
 use arrow_array::{ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray, UInt64Array};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
 use partition_tree::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use std::collections::HashMap;

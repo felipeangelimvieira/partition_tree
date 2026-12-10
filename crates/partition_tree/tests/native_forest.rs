@@ -1,5 +1,5 @@
 use arrow_array::{ArrayRef, Float64Array, RecordBatch, StringArray};
-use estimators::{Estimator, PTFrame};
+use partition_tree::PTFrame;
 use partition_tree::PartitionForest;
 use std::sync::Arc;
 

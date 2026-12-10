@@ -343,6 +343,7 @@ pub(crate) fn split_op(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::binning::{BinBoundary, MISSING_BIN};
     use crate::cell::Cell;
     use crate::conf::target_name;
@@ -353,7 +354,6 @@ mod tests {
     use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions};
     use crate::split_searcher::{SplitSearcher, XSplitStrategy};
     use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
-    use estimators::PTFrame;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use std::collections::HashMap;

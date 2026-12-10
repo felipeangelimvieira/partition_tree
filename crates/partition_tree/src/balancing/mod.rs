@@ -23,10 +23,10 @@ pub(crate) use reference::{TargetReference, TargetRules, compare_atoms, intersec
 pub(crate) use scan::CoordinateScan;
 
 pub(crate) fn validate_feature_columns(
-    x: &estimators::PTFrame,
+    x: &crate::PTFrame,
     schema: Option<&[(String, crate::LogicalDType)]>,
-) -> Result<(), estimators::api::PredictError> {
-    use estimators::api::PredictError;
+) -> Result<(), crate::api::PredictError> {
+    use crate::api::PredictError;
     let schema = schema.ok_or(PredictError::NotFitted)?;
     let names = schema
         .iter()

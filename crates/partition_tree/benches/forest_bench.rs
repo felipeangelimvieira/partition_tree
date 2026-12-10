@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use arrow_array::{ArrayRef, Float64Array, StringArray};
 use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 
 use partition_tree::{
     ConditionalLogLoss, DTypeRegistry, NativeDataset, PartitionForest, TreeBuilder,
@@ -140,7 +140,6 @@ fn bench_forest_fit(c: &mut Criterion) {
             |b, &n_trees| {
                 b.iter(|| {
                     let mut forest = configured_forest(n_trees);
-                    use estimators::api::Estimator;
                     forest.fit(&x, &y, None).unwrap()
                 });
             },
@@ -159,7 +158,6 @@ fn bench_forest_predict(c: &mut Criterion) {
         let (x_test, _) = make_regression_data(500, 5);
 
         let mut forest = configured_forest(n_trees);
-        use estimators::api::Estimator;
         let fitted = forest.fit(&x_train, &y_train, None).unwrap();
         let artifact = fitted.to_bytes(ArtifactOptions::production()).unwrap();
         let restored = PartitionForest::from_bytes(&artifact, LoadOptions::default()).unwrap();
@@ -217,8 +215,6 @@ fn bench_forest_predict(c: &mut Criterion) {
 }
 
 fn bench_artifact_save(c: &mut Criterion) {
-    use estimators::api::Estimator;
-
     let mut group = c.benchmark_group("artifact_save");
     group.sample_size(10);
 
@@ -246,8 +242,6 @@ fn bench_artifact_save(c: &mut Criterion) {
 }
 
 fn bench_artifact_load(c: &mut Criterion) {
-    use estimators::api::Estimator;
-
     let mut group = c.benchmark_group("artifact_load");
     group.sample_size(10);
 
@@ -285,7 +279,6 @@ fn bench_forest_predict_classification(c: &mut Criterion) {
         let (x_test, _) = make_classification_data(500, 5);
 
         let mut forest = configured_forest(n_trees);
-        use estimators::api::Estimator;
         let fitted = forest.fit(&x_train, &y_train, None).unwrap();
 
         group.bench_with_input(BenchmarkId::new("predict", n_trees), &n_trees, |b, _| {
@@ -306,8 +299,6 @@ fn bench_forest_predict_classification(c: &mut Criterion) {
 
 /// Measures forest probability prediction and PDF segment extraction per sample.
 fn bench_forest_proba_ceiling(c: &mut Criterion) {
-    use estimators::api::Estimator;
-
     let mut group = c.benchmark_group("forest_proba_ceiling");
     group.sample_size(10);
 
@@ -349,7 +340,6 @@ fn bench_forest_proba_ceiling(c: &mut Criterion) {
 }
 
 fn bench_growth_optimization(c: &mut Criterion) {
-    use estimators::api::Estimator;
     use partition_tree::x_split::XSplitBackend;
     let mut group = c.benchmark_group("growth_optimization");
     group.sample_size(10);

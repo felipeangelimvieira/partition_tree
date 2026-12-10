@@ -1,4 +1,4 @@
-use estimators::api::PredictError;
+use crate::api::PredictError;
 
 use crate::flow::outcome_base::QuantizedFlowBase;
 use crate::flow::transport::PiecewiseLinearMap;
@@ -156,7 +156,7 @@ mod tests {
     use crate::conf::target_name;
     use std::collections::HashMap;
 
-    use estimators::api::PredictError;
+    use crate::api::PredictError;
 
     use crate::dataset_view::QuantizedContinuousSpec;
     use crate::flow::outcome_base::QuantizedFlowBase;

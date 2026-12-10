@@ -375,9 +375,8 @@ fn checked_usize(value: u64, path: &str) -> Result<usize, LoadError> {
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
+    use crate::PTFrame;
     use arrow_array::record_batch;
-    use estimators::PTFrame;
-    use estimators::api::Estimator;
 
     use crate::artifact::codec::encode_enveloped;
 

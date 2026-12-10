@@ -1,6 +1,5 @@
 use arrow_array::{Int64Array, record_batch};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use partition_tree::artifact::{
     ArtifactMetadata, ArtifactOptions, LoadError, LoadOptions, ModelKind,
 };

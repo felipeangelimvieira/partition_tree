@@ -264,8 +264,9 @@ impl GrowthTreeV0 {
             let (rule, split_cost) = match node.cell.get_rule(name) {
                 Some(rule) => (rule, cell_cost),
                 None => {
-                    let rule = inherited_rule(name)
-                        .ok_or_else(|| invalid_artifact("stage.split.axis", "missing parent rule"))?;
+                    let rule = inherited_rule(name).ok_or_else(|| {
+                        invalid_artifact("stage.split.axis", "missing parent rule")
+                    })?;
                     (rule, rule_clone_cost(name, rule).saturating_mul(2))
                 }
             };

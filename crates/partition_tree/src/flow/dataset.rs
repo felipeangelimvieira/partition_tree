@@ -1,4 +1,4 @@
-use estimators::api::FitError;
+use crate::api::FitError;
 
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, NativeDataset};
 
@@ -145,8 +145,8 @@ impl DatasetView for FlowDatasetView<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::flow::test_frame::floats;
-    use estimators::PTFrame;
 
     use std::collections::HashMap;
     use std::sync::Arc;

@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use super::PiecewiseConstantDistribution;
-use estimators::api::PredictError;
+use crate::api::PredictError;
 
 type Segment = (f64, f64, f64); // density, low, high
 

@@ -2,12 +2,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::PTFrame;
+use crate::api::PredictError;
 use arrow_array::cast::AsArray;
 use arrow_array::types::Float64Type;
 use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Schema};
-use estimators::PTFrame;
-use estimators::api::PredictError;
 use rayon::prelude::*;
 
 use super::TargetReference;

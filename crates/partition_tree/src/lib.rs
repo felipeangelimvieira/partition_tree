@@ -58,6 +58,7 @@
 
 // ── Core modules ────────────────────────────────────────────────────────────
 
+pub mod api;
 pub mod artifact;
 pub mod balancing;
 mod binning;
@@ -68,6 +69,7 @@ pub mod dataset_view;
 pub mod dtype_plugin;
 pub mod estimators;
 pub mod flow;
+pub mod frame;
 pub mod interaction;
 pub mod learning_rate;
 pub mod loss;
@@ -86,6 +88,9 @@ pub mod validation;
 pub mod x_split;
 
 // ── Re-exports for convenience ──────────────────────────────────────────────
+
+pub use api::{FitError, PredictError};
+pub use frame::PTFrame;
 
 /// Loss function trait and built-in implementations.
 pub use loss::{
@@ -151,15 +156,15 @@ pub use predict::{
     PiecewiseDensityRatioDistribution, TargetReferenceSummary,
 };
 
-/// Estimator wrapper (implements `estimators::api::Estimator`).
+/// Partition tree estimator.
 pub use estimators::{
     PartitionTree, PartitionTreeFittedState, PartitionTreeParams, ResearchDiagnosticsError,
 };
 
-/// Balancing tree and forest estimators (implement `estimators::api::Estimator`).
+/// Balancing tree and forest estimators.
 pub use estimators::{BalancingPartitionForest, BalancingPartitionTree};
 
-/// Forest estimator (implements `estimators::api::Estimator`).
+/// Partition forest estimator.
 pub use estimators::{PartitionForest, PartitionForestFittedState, PartitionForestParams};
 
 /// Stacked-flow estimator and its base-CDF configuration.

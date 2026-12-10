@@ -4,7 +4,7 @@
 
 Partition Trees estimate conditional outcome distributions. Trace a Python API change from the framework adapter in `partition_tree/src/partition_tree/` (`sklearn/`, `skpro/`, or `skcausal/`) through the PyO3 bindings in `pyo3_partition_tree/src/` to the Rust estimator. Native classes are registered in `pyo3_partition_tree/src/lib.rs`.
 
-The shared estimator trait and errors live in `crates/estimators/src/api.rs`. For training changes, start under `crates/partition_tree/src/`:
+The shared errors live in `crates/partition_tree/src/api.rs`, and `PTFrame` lives in `crates/partition_tree/src/frame.rs`. For training changes, start under `crates/partition_tree/src/`:
 
 | Estimator family | Training code |
 | --- | --- |
@@ -35,7 +35,7 @@ Use four-space indentation, `snake_case` for functions and modules, and `PascalC
 Run the suites for the layers your change touches. Rust changes can affect all three Python suites.
 
 ```sh
-cargo test --locked --release -p estimators -p partition_tree
+cargo test --locked --release -p partition_tree
 python -m pytest pyo3_partition_tree/tests/  # native bindings
 python -m pytest partition_tree/tests/       # adapters and package behavior
 python -m pytest tests/                      # repository integration

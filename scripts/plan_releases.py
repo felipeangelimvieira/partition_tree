@@ -9,7 +9,6 @@ from packaging.version import Version
 from semver import Version as RustVersion
 
 PACKAGES = {
-    "estimators": ("estimators-v", "crates/estimators/Cargo.toml"),
     "rust": ("partition_tree-v", "crates/partition_tree/Cargo.toml"),
     "native": ("pyo3-v", "pyo3_partition_tree/Cargo.toml", "pyo3_partition_tree/pyproject.toml"),
     "python": ("partition_tree-py-v", "partition_tree/pyproject.toml"),

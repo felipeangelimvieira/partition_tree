@@ -7,7 +7,6 @@ Usage:
   scripts/create_github_release.sh <artifact> [version] [options]
 
 Artifacts:
-  estimators
   partition_tree
   pyo3
   partition_tree_py
@@ -27,7 +26,6 @@ Options:
   -h, --help                 Show this help message
 
 Examples:
-  scripts/create_github_release.sh estimators --wait
   scripts/create_github_release.sh pyo3 --target main --wait
   scripts/create_github_release.sh python --notes-file /tmp/release-notes.md
   scripts/create_github_release.sh partition_tree 0.1.0 --wait
@@ -245,12 +243,6 @@ repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
 case "$artifact" in
-  estimators)
-    manifest_paths=("crates/estimators/Cargo.toml")
-    tag_prefix="estimators-v"
-    title_prefix="estimators v"
-    workflow_name="Rust Crates CI"
-    ;;
   partition_tree)
     manifest_paths=("crates/partition_tree/Cargo.toml")
     tag_prefix="partition_tree-v"

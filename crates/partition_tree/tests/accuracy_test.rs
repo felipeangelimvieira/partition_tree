@@ -6,8 +6,7 @@
 //! on the same data. Accuracy must match known reference values.
 
 use arrow_array::{ArrayRef, Float64Array, Int64Array};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use partition_tree::estimators::{PartitionForest, PartitionTree};
 use std::sync::Arc;
 

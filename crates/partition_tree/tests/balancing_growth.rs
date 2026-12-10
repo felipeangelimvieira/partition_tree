@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use arrow_array::{ArrayRef, Float64Array, Int64Array, record_batch};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
 use partition_tree::dataset_view::NativeDataset;
 use partition_tree::{

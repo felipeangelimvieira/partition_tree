@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
+use crate::PTFrame;
+use crate::api::PredictError;
 use arrow_array::{Array, ArrayRef, Float64Array, Int64Array};
 use arrow_schema::DataType;
-use estimators::PTFrame;
-use estimators::api::PredictError;
 
 use super::conditional::ConditionalBatch;
 use super::marginal_reference::normalize_positive_weights;

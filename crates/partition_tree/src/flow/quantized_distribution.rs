@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use estimators::api::PredictError;
+use crate::api::PredictError;
 
 use crate::dataset_view::QuantizedContinuousSpec;
 use crate::rules::QuantizedContinuousInterval;

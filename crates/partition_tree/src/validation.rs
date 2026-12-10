@@ -21,10 +21,15 @@ pub(crate) fn holdout_fraction(
     }
     let fraction = fraction.unwrap_or(if patience.is_some() { 0.15 } else { 0.0 });
     if !(0.0..upper_bound).contains(&fraction) {
-        return Err(format!("validation_fraction must be finite and lie in [0, {upper_bound})"));
+        return Err(format!(
+            "validation_fraction must be finite and lie in [0, {upper_bound})"
+        ));
     }
     if fraction == 0.0 && patience.is_some() {
-        return Err("early_stopping_rounds requires validation data or a positive validation_fraction".into());
+        return Err(
+            "early_stopping_rounds requires validation data or a positive validation_fraction"
+                .into(),
+        );
     }
     Ok(fraction)
 }

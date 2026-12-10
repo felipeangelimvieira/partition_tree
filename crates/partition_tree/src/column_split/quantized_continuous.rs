@@ -212,13 +212,13 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::{LogicalDType, NativeDataset};
     use crate::loss::ConditionalLogLoss;
     use crate::rule::DynRule;
     use crate::rules::QuantizedContinuousInterval;
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::PTFrame;
     use std::sync::Arc;
 
     fn make_test_dataset() -> NativeDataset {

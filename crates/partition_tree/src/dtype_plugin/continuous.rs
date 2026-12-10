@@ -125,11 +125,11 @@ impl DTypePlugin for ContinuousPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::{DatasetView, NativeDataset};
     use crate::rules::ContinuousInterval;
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::PTFrame;
 
     #[test]
     fn continuous_plugin_creates_unbounded_feature_rule() {

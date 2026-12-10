@@ -17,7 +17,6 @@ arrow-cast = "56"
 arrow-schema = "56"
 arrow-pyarrow = "56"
 bincode = "1.3"
-estimators = { version = "0.0.2", path = "../crates/estimators" }
 partition_tree = { version = "0.1.0", path = "../crates/partition_tree" }
 numpy = "0.25.0"
 pyo3 = { version = "0.25.1", features = ["extension-module"] }

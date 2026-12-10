@@ -1,6 +1,5 @@
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
 use partition_tree::{PartitionForest, PartitionTree};
 use std::sync::Arc;
@@ -31,7 +30,45 @@ fn integer_laws_evaluate_real_thresholds_and_assign_mass_only_to_atoms() {
     )])
     .unwrap();
     assert_eq!(law.cdf(&queries).unwrap(), [0., 0.2, 0.4, 0.6, 1.]);
+    let described = queries
+        .with_field_metadata(
+            "y",
+            [
+                ("pt.logical_dtype".into(), "integer".into()),
+                ("pt.reference_measure".into(), "counting".into()),
+            ]
+            .into(),
+        )
+        .unwrap();
+    for (logical_dtype, reference_measure) in [("integer", "lebesgue"), ("continuous", "counting")]
+    {
+        let invalid = queries
+            .with_field_metadata(
+                "y",
+                [
+                    ("pt.logical_dtype".into(), logical_dtype.into()),
+                    ("pt.reference_measure".into(), reference_measure.into()),
+                ]
+                .into(),
+            )
+            .unwrap();
+        assert!(law.cdf(&invalid).is_err());
+    }
+    for (key, value) in [
+        ("pt.logical_dtype", "integer"),
+        ("pt.reference_measure", "counting"),
+    ] {
+        let query = queries
+            .with_field_metadata("y", [(key.into(), value.into())].into())
+            .unwrap();
+        assert_eq!(law.cdf(&query).unwrap(), [0., 0.2, 0.4, 0.6, 1.]);
+    }
+    let original = described.clone();
+    assert_eq!(law.cdf(&described).unwrap(), [0., 0.2, 0.4, 0.6, 1.]);
     let masses = [0., 0., 0.2, 0., 0.];
+    assert_eq!(law.probability_mass(&described).unwrap(), masses);
+    assert_eq!(model.predict_density(&x, &described).unwrap(), masses);
+    assert_eq!(described, original);
     assert_eq!(law.probability_mass(&queries).unwrap(), masses);
     assert_eq!(model.predict_density(&x, &queries).unwrap(), masses);
 }

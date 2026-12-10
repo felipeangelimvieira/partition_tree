@@ -1,6 +1,5 @@
 use arrow_array::{ArrayRef, Int64Array, StringArray};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use partition_tree::predict::geometric::{AxisSet, Distribution, Kernel, Value};
 use partition_tree::{
     PartitionTree,

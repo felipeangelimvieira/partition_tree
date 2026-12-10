@@ -1,9 +1,9 @@
+use crate::PTFrame;
+use crate::api::PredictError;
 use arrow_array::{
     Array, ArrayRef, BooleanArray, Float64Array, Int64Array, StringArray, UInt64Array,
 };
 use arrow_schema::DataType;
-use estimators::PTFrame;
-use estimators::api::PredictError;
 use std::collections::{HashMap, HashSet};
 
 /// Complete reference rows and their conditional empirical weights for each observed query.
@@ -201,8 +201,8 @@ impl MarginalReference {
 mod tests {
 
     use super::*;
+    use crate::PTFrame;
     use arrow_array::{ArrayRef, Float64Array, Int32Array, Int64Array, UInt64Array};
-    use estimators::PTFrame;
     use std::sync::Arc;
 
     #[test]

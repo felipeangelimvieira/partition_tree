@@ -7,7 +7,7 @@ use super::flow_target_name;
 
 use serde::{Deserialize, Serialize};
 
-use estimators::api::PredictError;
+use crate::api::PredictError;
 
 use crate::dataset_view::DatasetView;
 use crate::flow::transport::PiecewiseLinearMap;
@@ -18,9 +18,7 @@ pub struct FlowLayer {
     pub tree: Tree,
     pub eta: f64,
     /// Bayesian pseudo-count used when evaluating this layer's leaf densities.
-    #[serde(default)]
     pub smoothing_lambda: f64,
-    #[serde(default)]
     pub density_floor: f64,
 }
 
@@ -87,8 +85,8 @@ impl FlowLayer {
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::flow::test_frame::floats;
-    use estimators::PTFrame;
 
     use super::*;
 

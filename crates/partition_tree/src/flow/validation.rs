@@ -1,4 +1,4 @@
-use estimators::api::FitError;
+use crate::api::FitError;
 
 use crate::flow::base_cdf::BaseCdf;
 use crate::flow::interval_state::ProjectedObservation;

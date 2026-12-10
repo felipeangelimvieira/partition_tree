@@ -13,8 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use partition_tree::cell::Cell;
 use partition_tree::conf::original_target_name;
 use partition_tree::rules::{

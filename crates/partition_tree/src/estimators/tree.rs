@@ -1,9 +1,8 @@
 //! A conditional density tree on the joint feature and outcome space.
 //!
 //! ```rust
-//! use estimators::api::Estimator;
 //! use partition_tree::PartitionTree;
-//! use estimators::PTFrame;
+//! use partition_tree::PTFrame;
 //! use arrow_array::record_batch;
 //!
 //! let x = PTFrame::from_batch(record_batch!(("x", Float64, [0., 1., 2., 3.])).unwrap()).unwrap();
@@ -28,8 +27,8 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use estimators::PTFrame;
-use estimators::api::{Estimator, FitError, PredictError};
+use crate::PTFrame;
+use crate::api::{FitError, PredictError};
 use serde::{Deserialize, Serialize};
 
 use crate::artifact::{ArtifactOptions, LoadError, LoadOptions, ModelPersistence, SaveError};
@@ -55,10 +54,8 @@ pub struct PartitionTreeParams {
     /// Maximum number of leaves (`max_iter + 1` equivalent).
     pub max_leaves: usize,
     /// Maximum committed feature splits per tree.
-    #[serde(default)]
     pub max_x_splits: Option<usize>,
     /// Maximum committed target splits per tree.
-    #[serde(default)]
     pub max_y_splits: Option<usize>,
     pub n_jobs: crate::parallelism::WorkerBudget,
     /// Expansion factor applied to target column boundaries.
@@ -92,11 +89,9 @@ pub struct PartitionTreeParams {
     pub max_candidate_split_points: Option<usize>,
     /// Numeric X splits scan histogram bin boundaries by default.
     /// `Exact` scans every distinct value.
-    #[serde(default)]
     pub x_split_backend: XSplitBackend,
     /// Bin budget per numeric feature. Used only when `x_split_backend` is
     /// [`XSplitBackend::Histogram`].
-    #[serde(default = "default_max_bins")]
     pub x_max_bins: usize,
     // Loss function to be used
     pub loss: Option<Box<dyn LossFunc>>,
@@ -278,7 +273,7 @@ impl PartitionTree {
         })
     }
 
-    /// Sensible defaults matching the v1 `PartitionTree::default()`.
+    /// Construct a tree with the default parameter values.
     pub fn with_defaults() -> Self {
         Self::from_params(PartitionTreeParams {
             max_leaves: usize::MAX,
@@ -633,11 +628,16 @@ impl PartitionTree {
 }
 
 // ---------------------------------------------------------------------------
-// Estimator trait implementation
+// Fitting and prediction
 // ---------------------------------------------------------------------------
 
-impl Estimator for PartitionTree {
-    fn fit(&mut self, x: &PTFrame, y: &PTFrame, weights: Option<&[f64]>) -> Result<Self, FitError> {
+impl PartitionTree {
+    pub fn fit(
+        &mut self,
+        x: &PTFrame,
+        y: &PTFrame,
+        weights: Option<&[f64]>,
+    ) -> Result<Self, FitError> {
         self.params.n_jobs.install(FitError::InvalidInput, || {
             let dataset = NativeDataset::training(x, y, weights, &self.params.dtype_overrides)
                 .map_err(FitError::InvalidInput)?;
@@ -645,7 +645,7 @@ impl Estimator for PartitionTree {
         })
     }
 
-    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
+    pub fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
         self.with_query(x, Some(&[]), PartitionTreePredictor::predict_frame)
     }
 }
@@ -666,7 +666,6 @@ mod tests {
     use crate::conf::target_name;
     use crate::predict::{CompactNode, CompactRule};
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::api::Estimator;
 
     fn make_xy() -> (PTFrame, PTFrame) {
         let x1: Vec<Option<f64>> = (0..100)

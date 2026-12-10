@@ -1,10 +1,9 @@
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
 use std::sync::Arc;
 use std::{any::TypeId, collections::HashMap};
 
-use estimators::api::Estimator;
 use partition_tree::artifact::{
     ArtifactMetadata, ArtifactOptions, ArtifactProfile, Compression, Encoding, LoadError,
     LoadOptions, ModelKind, SaveError,

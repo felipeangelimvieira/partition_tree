@@ -357,13 +357,13 @@ impl ColumnSplitSearcher for ContinuousColumnSplitSearcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::NativeDataset;
     use crate::loss::{CellStats, ConditionalLogLoss, LossFunc};
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::PTFrame;
     use std::sync::Arc;
 
     #[derive(Debug)]

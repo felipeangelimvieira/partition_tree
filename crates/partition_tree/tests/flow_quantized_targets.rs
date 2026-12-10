@@ -1,9 +1,9 @@
 #[path = "support/flow_frame.rs"]
 mod flow_frame;
 use arrow_array::cast::AsArray;
-use estimators::PTFrame;
-use estimators::api::{Estimator, PredictError};
 use flow_frame::floats;
+use partition_tree::PTFrame;
+use partition_tree::api::PredictError;
 use partition_tree::conf::target_name;
 use partition_tree::dataset_view::{LogicalDType, NativeDataset};
 use partition_tree::flow::{

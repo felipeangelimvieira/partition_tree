@@ -112,7 +112,6 @@ jobs:
 
       - name: Run crate tests
         run: |
-          cargo test --locked --release -p estimators
           cargo test --locked --release -p partition_tree
 
   test-pyo3:

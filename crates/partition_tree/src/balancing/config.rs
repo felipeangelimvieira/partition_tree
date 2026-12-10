@@ -26,11 +26,9 @@ pub struct BalancingTreeBuilderConfig {
     pub max_candidate_split_points: Option<usize>,
     /// `None` scans exact numeric X thresholds; `Some(n)` scans boundaries
     /// from at most `n` deterministic bins per numeric feature.
-    #[serde(default = "default_optional_max_bins")]
     pub x_max_bins: Option<usize>,
     /// `None` scans exact numeric Y thresholds; `Some(n)` scans boundaries
     /// from at most `n` deterministic bins per numeric target.
-    #[serde(default = "default_optional_max_bins")]
     pub y_max_bins: Option<usize>,
     pub seed: Option<u64>,
 }

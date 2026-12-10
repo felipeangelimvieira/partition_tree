@@ -1,6 +1,6 @@
 //! Exact hinge-event split scan for projected target laws.
 
-use estimators::api::FitError;
+use crate::api::FitError;
 #[cfg(feature = "flow-fit-telemetry")]
 use std::sync::Arc;
 

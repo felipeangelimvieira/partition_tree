@@ -719,10 +719,9 @@ query when each feature row has one outcome to score. Keep the returned batch
 when evaluating several values or probabilities for the same feature rows.
 
 ```rust
-use estimators::api::Estimator;
 use partition_tree::PartitionTree;
 use arrow_array::{ArrayRef, Float64Array};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 use std::sync::Arc;
 
 let column = |values| Arc::new(Float64Array::from(values)) as ArrayRef;

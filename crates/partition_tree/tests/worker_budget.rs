@@ -1,9 +1,8 @@
 use arrow_array::{ArrayRef, Float64Array};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use estimators::api::Estimator;
 use partition_tree::loss::{ConditionalLogLoss, LossFunc};
 use partition_tree::parallelism::WorkerBudget;
 use partition_tree::{CellStats, PartitionForest};

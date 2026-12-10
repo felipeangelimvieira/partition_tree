@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::PTFrame;
 use arrow_array::{ArrayRef, Float64Array};
-use estimators::PTFrame;
 use rand::RngCore;
 use rand::SeedableRng;
 use rand::prelude::SliceRandom;
@@ -12,7 +12,7 @@ use rand::rngs::StdRng;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use estimators::api::{Estimator, FitError, PredictError};
+use crate::api::{FitError, PredictError};
 
 use crate::binning::{default_max_bins, validate_max_bins};
 use crate::conf::{original_target_name, target_name};
@@ -97,45 +97,36 @@ pub struct FlowPartitionTree {
     // Flow knobs
     pub n_rounds: usize,
     /// Number of complete flow members.
-    #[serde(default = "default_flow_n_members")]
     pub n_members: usize,
     /// How many leading members use exhaustive target candidates; the remaining
     /// `n_members - n_exhaustive_members` use random pairs. Must not exceed
     /// `n_members`. Zero gives an ensemble of random-pair members only.
     /// Row and feature subsampling decorrelate exhaustive members.
-    #[serde(default = "default_flow_n_exhaustive_members")]
     pub n_exhaustive_members: usize,
     /// Maximum random-pair candidates per node in random-pair members (default 32).
     /// Continuous targets pair observations; quantized targets pair candidate
     /// break positions and snap midpoints to legal cuts. `None` uses exhaustive
     /// candidates for every member. A supplied budget must be at least one.
-    #[serde(default = "default_flow_member_pair_budget")]
     pub member_pair_budget: Option<usize>,
     pub learning_rate: LearningRateSchedule,
     pub leaf_smoothing_lambda: f64,
     /// Post-hoc lower bound applied to Flow segment densities after Bayesian
     /// smoothing and before per-query normalization.
-    #[serde(default)]
     pub leaf_density_floor: f64,
-    #[serde(default)]
     pub objective: SplitObjective,
     /// Select which fitted-leaf effects participate in cell-local split ranking.
-    #[serde(default)]
     pub split_gain_mode: FlowSplitGainMode,
     pub base_cdf_kind: BaseCdfKind,
     pub base_cdf_knots: usize,
     /// Fractional support padding for affine, expanded marginal and quantized bases.
     pub boundaries_expansion_factor: f64,
-    #[serde(default)]
     pub dtype_overrides: HashMap<String, LogicalDType>,
     // Per-layer tree growth
     pub max_depth: usize,
     pub max_leaves: usize,
     /// Maximum committed feature-side splits in each fitted layer tree.
-    #[serde(default)]
     pub max_x_splits: Option<usize>,
     /// Maximum committed target-side splits in each fitted layer tree.
-    #[serde(default)]
     pub max_y_splits: Option<usize>,
     pub min_samples_xy: f64,
     pub min_samples_x: f64,
@@ -144,33 +135,27 @@ pub struct FlowPartitionTree {
     pub min_gain: f64,
     pub min_volume_fraction: f64,
     pub max_candidate_split_points: Option<usize>,
-    #[serde(default)]
     pub x_split_backend: XSplitBackend,
-    #[serde(default = "default_max_bins")]
     pub x_max_bins: usize,
     pub row_subsampling_per_tree: Option<f64>,
     pub row_subsampling_per_tree_with_replacement: bool,
     /// Fraction of the layer’s available features considered at each node.
     pub col_subsample_per_node: Option<f64>,
     /// Fraction of features available throughout one layer.
-    #[serde(default)]
     pub col_subsample_per_tree: Option<f64>,
     pub seed: Option<u64>,
     // Early stopping. The holdout is excluded from tree statistics but included
     // in the shared outcome-base and histogram-boundary setup.
     pub validation_fraction: Option<f64>,
-    #[serde(default)]
     pub validation_criterion: ValidationCriterion,
     pub early_stopping_rounds: Option<usize>,
     // Fitted state
     pub base_cdf: Option<FlowOutcomeBase>,
     pub target_kind: Option<FlowTargetKind>,
     pub feature_category_labels: Option<HashMap<String, Vec<String>>>,
-    #[serde(default)]
     pub members: Vec<FlowMember>,
     pub y_col: Option<String>,
     pub feature_schema: Option<Vec<(String, LogicalDType)>>,
-    #[serde(default)]
     pub n_jobs: crate::parallelism::WorkerBudget,
 }
 
@@ -1674,8 +1659,8 @@ impl FlowPartitionTree {
     }
 }
 
-impl Estimator for FlowPartitionTree {
-    fn fit(
+impl FlowPartitionTree {
+    pub fn fit(
         &mut self,
         x: &PTFrame,
         y: &PTFrame,
@@ -1690,7 +1675,7 @@ impl Estimator for FlowPartitionTree {
         Ok(self.clone())
     }
 
-    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
+    pub fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError> {
         let y_col = self.y_col.clone().ok_or(PredictError::NotFitted)?;
         let means = match self.base()? {
             FlowOutcomeBase::Continuous(base) => {
@@ -1861,21 +1846,13 @@ mod tests {
     }
 
     #[test]
-    fn flow_objective_defaults_and_missing_field_deserializes_to_nll() {
+    fn flow_objective_defaults_to_nll() {
         assert_eq!(FlowPartitionTree::default().objective, SplitObjective::Nll);
-        let mut value = serde_json::to_value(FlowPartitionTree::default()).unwrap();
-        value.as_object_mut().unwrap().remove("objective");
-        let restored: FlowPartitionTree = serde_json::from_value(value).unwrap();
-        assert_eq!(restored.objective, SplitObjective::Nll);
     }
 
     #[test]
-    fn flow_leaf_density_floor_defaults_and_missing_field_deserializes_to_zero() {
+    fn flow_leaf_density_floor_defaults_to_zero() {
         assert_eq!(FlowPartitionTree::default().leaf_density_floor, 0.0);
-        let mut value = serde_json::to_value(FlowPartitionTree::default()).unwrap();
-        value.as_object_mut().unwrap().remove("leaf_density_floor");
-        let restored: FlowPartitionTree = serde_json::from_value(value).unwrap();
-        assert_eq!(restored.leaf_density_floor, 0.0);
     }
 
     #[test]
@@ -3476,18 +3453,6 @@ mod tests {
     }
 
     #[test]
-    fn flow_state_without_x_backend_fields_uses_defaults() {
-        let mut json = serde_json::to_value(FlowPartitionTree::default()).unwrap();
-        json.as_object_mut().unwrap().remove("x_split_backend");
-        json.as_object_mut().unwrap().remove("x_max_bins");
-
-        let decoded: FlowPartitionTree = serde_json::from_value(json).unwrap();
-
-        assert_eq!(decoded.x_split_backend, XSplitBackend::Histogram);
-        assert_eq!(decoded.x_max_bins, 256);
-    }
-
-    #[test]
     fn flow_rejects_invalid_x_max_bins_even_in_exact_mode() {
         let (x, y) = toy_data(32);
         let mut est = FlowPartitionTree {
@@ -3685,13 +3650,6 @@ mod tests {
         let configured = estimator.layer_builder_config(Some(7), 0, 0.3);
         assert_eq!(configured.max_x_splits, Some(2));
         assert_eq!(configured.max_y_splits, Some(3));
-
-        let mut json = serde_json::to_value(estimator).unwrap();
-        json.as_object_mut().unwrap().remove("max_x_splits");
-        json.as_object_mut().unwrap().remove("max_y_splits");
-        let restored: FlowPartitionTree = serde_json::from_value(json).unwrap();
-        assert_eq!(restored.max_x_splits, None);
-        assert_eq!(restored.max_y_splits, None);
     }
 
     #[test]

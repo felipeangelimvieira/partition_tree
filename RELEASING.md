@@ -1,11 +1,10 @@
 # Releasing
 
-This repository publishes four distinct artifacts with an explicit order:
+This repository publishes three distinct artifacts with an explicit order:
 
-1. `estimators` crate to crates.io via the `estimators-v*` tag.
-2. `partition_tree` crate to crates.io via the `partition_tree-v*` tag.
-3. `pyo3_partition_tree` wheels/sdist to PyPI via the `pyo3-v*` tag.
-4. `partition_tree` Python package to PyPI via the `partition_tree-py-v*` tag.
+1. `partition_tree` crate to crates.io via the `partition_tree-v*` tag.
+2. `pyo3_partition_tree` wheels/sdist to PyPI via the `pyo3-v*` tag.
+3. `partition_tree` Python package to PyPI via the `partition_tree-py-v*` tag.
 
 The Python package workflow also updates the documentation website:
 
@@ -71,8 +70,7 @@ Windows ARM64 remains a build target. Its wheel is kept as a build artifact
 until PyArrow provides a Windows ARM64 wheel for the runtime environment.
 
 `partition_tree` 0.1.0, `pyo3_partition_tree` 0.1.0 and the Python
-`partition_tree` 0.1.0 package form the release set. The core dependency
-`estimators` 0.0.2 is already published. All model kinds support
+`partition_tree` 0.1.0 package form the release set. All model kinds support
 standalone native files and Python adapter pickles.
 
 The stable model-kind IDs are Tree 0, Forest 1, Balancing Tree 2,
@@ -125,7 +123,6 @@ You can create that release, with GitHub-generated release notes, from a noteboo
 calling the helper script:
 
 ```sh
-./scripts/create_github_release.sh estimators --wait
 ./scripts/create_github_release.sh partition_tree --wait
 ./scripts/create_github_release.sh pyo3 --wait
 ./scripts/create_github_release.sh python --wait
@@ -142,8 +139,7 @@ The `partition_tree` Python package workflow builds the package artifact, tests
 that local artifact against the already-published `pyo3-partition-tree`
 dependency from PyPI, and only then publishes the Python package itself.
 
-Use the script in that order. `partition_tree` depends on `estimators`, the
-PyO3 package depends on the Rust crates, and the Python package depends on the
+Use the script in that order. The PyO3 package depends on the Rust core crate, and the Python package depends on the
 published `pyo3-partition-tree` wheel. The `--wait` flag makes the notebook wait
 for the matching GitHub Actions release workflow to finish before moving to the
 next dependent release.
@@ -159,7 +155,6 @@ other order creates avoidable version skew.
 Run these from the repository root before tagging:
 
 ```sh
-cargo test -p estimators
 cargo test -p partition_tree
 ```
 

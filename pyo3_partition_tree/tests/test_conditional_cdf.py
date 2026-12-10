@@ -100,3 +100,34 @@ def test_flow_export_keeps_the_upper_endpoint_of_a_wide_marginal_support():
 
     segments = model.predict_proba(x.head(1))[0].pdf_segments()
     assert segments[-1][2] == 1e292
+
+
+@pytest.mark.parametrize(
+    "estimator, options",
+    [
+        (pt.PyPartitionTree, {}),
+        (
+            pt.PyPartitionForest,
+            {
+                "n_estimators": 2,
+                "row_subsampling_per_tree": 1.0,
+                "row_subsampling_per_tree_with_replacement": False,
+            },
+        ),
+    ],
+)
+def test_integer_laws_accept_real_thresholds_with_integer_frame_metadata(estimator, options):
+    x = pt.PTFrame.from_data({"x": [0.0] * 5})
+    y = pt.PTFrame.from_data({"y": [-1, 0, 1, 2, 3]})
+    model = estimator(max_leaves=1, boundaries_expansion_factor=0.0, **options)
+    model.fit(x, y, None)
+    queries = pt.PTFrame.from_data({"y": [-np.inf, -0.5, 0.0, 1.25, np.inf]}).with_field(
+        "y", logical_dtype="integer", reference_measure="counting"
+    )
+    original = queries.to_arrow()
+    laws = model.predict_distribution(x)
+    np.testing.assert_allclose(laws.cdf(queries), [0.0, 0.2, 0.4, 0.6, 1.0])
+    masses = [0.0, 0.0, 0.2, 0.0, 0.0]
+    np.testing.assert_allclose(laws.probability_mass(queries), masses)
+    np.testing.assert_allclose(model.predict_density(x, queries), masses)
+    assert queries.to_arrow().equals(original, check_metadata=True)

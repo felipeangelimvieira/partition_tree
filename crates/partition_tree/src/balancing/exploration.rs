@@ -972,9 +972,9 @@ mod tests {
     use crate::conf::target_name;
     use std::sync::Arc;
 
+    use crate::PTFrame;
     use crate::dataset_view::NativeDataset;
     use arrow_array::record_batch;
-    use estimators::PTFrame;
 
     use super::*;
     use crate::balancing::{BalancingHistogramCache, CoordinateScan};

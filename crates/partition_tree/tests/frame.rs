@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use arrow_array::{Array, ArrayRef, Float64Array, Int64Array, RecordBatch};
 use arrow_schema::{DataType, Field, Schema};
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 
 #[test]
 fn projection_preserves_order_metadata_and_nullable_slices() {

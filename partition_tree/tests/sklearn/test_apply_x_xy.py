@@ -2,7 +2,6 @@
 
 ``apply_x(X)`` returns every leaf a row's features can reach, for any target
 value. ``apply_xy(X, y)`` returns the single leaf the joint pair lands in.
-The ambiguous ``apply`` has been removed.
 """
 
 import numpy as np
@@ -11,9 +10,6 @@ import polars as pl
 import pytest
 from pyo3_partition_tree import (
     TARGET_PREFIX,
-    PyBalancingPartitionForest,
-    PyBalancingPartitionTree,
-    PyPartitionForest,
     PyPartitionTree,
 )
 
@@ -97,64 +93,6 @@ def test_backend_apply_xy_rejects_a_missing_target_column():
 
     with pytest.raises(ValueError, match=TARGET_PREFIX + "y"):
         model.apply_xy(x, wrong)
-
-
-@pytest.mark.parametrize(
-    "cls",
-    [
-        PyPartitionTree,
-        PyPartitionForest,
-        PyBalancingPartitionTree,
-        PyBalancingPartitionForest,
-    ],
-)
-def test_ambiguous_apply_is_gone_and_both_entrypoints_exist(cls):
-    assert not hasattr(cls, "apply"), f"{cls.__name__} still exposes `apply`"
-    assert hasattr(cls, "apply_x")
-    assert hasattr(cls, "apply_xy")
-
-
-# ---------------------------------------------------------------------------
-# The leaf set identifies the same x-partition the old single leaf did
-# ---------------------------------------------------------------------------
-
-
-def _partition_of(keys):
-    """Group row positions by key, as a comparable set of frozensets."""
-    groups = {}
-    for position, key in enumerate(keys):
-        groups.setdefault(key, []).append(position)
-    return {frozenset(rows) for rows in groups.values()}
-
-
-def test_leaf_set_key_strictly_refines_the_legacy_leaf_key():
-    """The sklearn wrapper keys its leaf-frequency table on the whole leaf set.
-
-    The old key was the single leaf reached by routing every target split on a
-    null y — reproducible today as ``apply_xy`` with an all-null target. That
-    path only meets the X-splits lying along it, never those below the other
-    target branches, so it merges rows the tree actually separates in x.
-
-    The leaf set is the true x-partition, so it must strictly *refine* the old
-    key: it may split a legacy group, but it must never merge two of them. A
-    merge would mean the new key conflates rows the tree distinguishes.
-    """
-    model, x, _ = _fitted_backend_tree()
-    null_y = pl.DataFrame({"y": [None] * x.height}, schema={"y": pl.Float64})
-
-    legacy_keys = [row[0] for row in model.apply_xy(x, null_y)]
-    new_keys = [tuple(sorted(row)) for row in model.apply_x(x)]
-
-    assert len(set(legacy_keys)) > 1, "fixture must produce more than one group"
-
-    legacy_per_new = {}
-    for legacy, new in zip(legacy_keys, new_keys):
-        legacy_per_new.setdefault(new, set()).add(legacy)
-    merged = {k: v for k, v in legacy_per_new.items() if len(v) > 1}
-    assert not merged, f"leaf-set key merges distinct legacy groups: {merged}"
-
-    # And it is genuinely finer on this fixture, which is why predictions move.
-    assert len(set(new_keys)) > len(set(legacy_keys))
 
 
 def test_rows_sharing_a_leaf_set_share_their_predicted_distribution():

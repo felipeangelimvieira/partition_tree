@@ -55,8 +55,8 @@ impl ContinuousTargetCandidateGenerator for PairMidpointCandidates {
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::flow::test_frame::floats;
-    use estimators::PTFrame;
 
     use super::*;
     use crate::dataset_view::{DatasetView, NativeDataset};

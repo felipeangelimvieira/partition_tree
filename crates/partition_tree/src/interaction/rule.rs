@@ -176,7 +176,9 @@ impl DynRule for PairRule {
     }
 
     fn contains(&self, _value: Option<&DynValue>) -> bool {
-        panic!("PairRule on (a, b) needs both column values; route with interaction::rule_contains_row")
+        panic!(
+            "PairRule on (a, b) needs both column values; route with interaction::rule_contains_row"
+        )
     }
 
     fn clone_box(&self) -> Box<dyn DynRule> {
@@ -249,9 +251,15 @@ mod tests {
     use super::*;
     use crate::rule::{DynRule, DynValue};
 
-    fn cat(c: usize) -> Option<DynValue> { Some(DynValue::Categorical(c)) }
-    fn num(v: f64) -> Option<DynValue> { Some(DynValue::Continuous(v)) }
-    fn cols() -> [String; 2] { ["a".to_string(), "b".to_string()] }
+    fn cat(c: usize) -> Option<DynValue> {
+        Some(DynValue::Categorical(c))
+    }
+    fn num(v: f64) -> Option<DynValue> {
+        Some(DynValue::Continuous(v))
+    }
+    fn cols() -> [String; 2] {
+        ["a".to_string(), "b".to_string()]
+    }
 
     fn cat_cat_cut() -> PairCut {
         PairCut {
@@ -269,8 +277,14 @@ mod tests {
         let cut = cat_cat_cut();
         assert!(cut.goes_left(cat(0).as_ref(), cat(1).as_ref()));
         assert!(!cut.goes_left(cat(1).as_ref(), cat(1).as_ref()));
-        assert!(cut.goes_left(cat(7).as_ref(), cat(0).as_ref()), "unseen goes to unseen_to_left side");
-        assert!(!cut.goes_left(None, cat(0).as_ref()), "missing goes to none_to_left side");
+        assert!(
+            cut.goes_left(cat(7).as_ref(), cat(0).as_ref()),
+            "unseen goes to unseen_to_left side"
+        );
+        assert!(
+            !cut.goes_left(None, cat(0).as_ref()),
+            "missing goes to none_to_left side"
+        );
         assert!(!cut.goes_left(cat(0).as_ref(), None));
     }
 
@@ -278,7 +292,9 @@ mod tests {
     fn cat_ord_routes_by_per_category_threshold() {
         let cut = PairCut {
             kind: PairCutKind::CatOrd {
-                thresholds: [(0, 0.3), (1, f64::INFINITY), (2, f64::NEG_INFINITY)].into_iter().collect(),
+                thresholds: [(0, 0.3), (1, f64::INFINITY), (2, f64::NEG_INFINITY)]
+                    .into_iter()
+                    .collect(),
             },
             none_to_left: true,
             unseen_to_left: false,
@@ -298,7 +314,10 @@ mod tests {
         let r = PairRule::new(cols(), cat_cat_cut(), false);
         for a in [None, cat(0), cat(1), cat(5)] {
             for b in [None, cat(0), cat(1), cat(5)] {
-                assert_ne!(l.contains_pair(a.as_ref(), b.as_ref()), r.contains_pair(a.as_ref(), b.as_ref()));
+                assert_ne!(
+                    l.contains_pair(a.as_ref(), b.as_ref()),
+                    r.contains_pair(a.as_ref(), b.as_ref())
+                );
             }
         }
         assert_eq!(l.accept_none(), false);
@@ -328,7 +347,11 @@ mod tests {
     #[test]
     fn rule_contains_row_reads_both_pair_columns() {
         let rule = PairRule::new(cols(), cat_cat_cut(), true);
-        let row = |name: &str| match name { "a" => cat(0), "b" => cat(1), _ => None };
+        let row = |name: &str| match name {
+            "a" => cat(0),
+            "b" => cat(1),
+            _ => None,
+        };
         assert!(rule_contains_row(&rule, "a × b", &row));
         let interval = crate::rules::ContinuousInterval::new(0.0, 1.0, true, true, None, false);
         let row = |name: &str| if name == "x" { num(0.5) } else { None };
@@ -343,11 +366,18 @@ mod tests {
 
     #[test]
     fn pair_rule_survives_cell_serde() {
-        let cell = crate::cell::Cell::new()
-            .with_rule("a × b", Box::new(PairRule::new(cols(), cat_cat_cut(), true)));
+        let cell = crate::cell::Cell::new().with_rule(
+            "a × b",
+            Box::new(PairRule::new(cols(), cat_cat_cut(), true)),
+        );
         let json = serde_json::to_string(&cell).unwrap();
         let back: crate::cell::Cell = serde_json::from_str(&json).unwrap();
-        let rule = back.get_rule("a × b").unwrap().as_any().downcast_ref::<PairRule>().unwrap();
+        let rule = back
+            .get_rule("a × b")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<PairRule>()
+            .unwrap();
         assert_eq!(rule, &PairRule::new(cols(), cat_cat_cut(), true));
         let bytes = bincode::serialize(&cell).unwrap();
         let back: crate::cell::Cell = bincode::deserialize(&bytes).unwrap();

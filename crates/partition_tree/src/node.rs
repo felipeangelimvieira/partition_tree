@@ -557,6 +557,7 @@ fn stable_partition(list: &[u32], predicate: &dyn Fn(u32) -> bool) -> (Vec<u32>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::NativeDataset;
     use crate::loss::CellStats;
@@ -564,7 +565,6 @@ mod tests {
     use crate::rules::ContinuousInterval;
     use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint};
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::PTFrame;
     use std::sync::Arc;
 
     fn make_simple_dataset() -> (PTFrame, NativeDataset) {

@@ -297,7 +297,7 @@ jobs:
           subject-path: 'wheels-*/*'
       - name: Verify upstream crates are published
         if: inputs.version != '' || startsWith(github.ref, 'refs/tags/pyo3-v')
-        run: python scripts/publish_rust_crate.py --require crates/estimators/Cargo.toml crates/partition_tree/Cargo.toml
+        run: python scripts/publish_rust_crate.py --require crates/partition_tree/Cargo.toml
       - name: Verify PyPI token
         if: ${{ inputs.version != '' || startsWith(github.ref, 'refs/tags/pyo3-v') }}
         env:

@@ -6,10 +6,10 @@
 //! actually present, since a silently missing target column would be routed as
 //! a null rather than reported.
 
+use crate::PTFrame;
+use crate::api::PredictError;
 use arrow_array::{RecordBatch, RecordBatchOptions};
 use arrow_schema::Schema;
-use estimators::PTFrame;
-use estimators::api::PredictError;
 use std::sync::Arc;
 
 use crate::conf::original_target_name;

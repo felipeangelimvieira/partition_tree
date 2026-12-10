@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "crates/estimators",
     "crates/partition_tree",
     "pyo3_partition_tree",
 ]

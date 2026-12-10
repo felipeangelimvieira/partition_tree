@@ -49,10 +49,10 @@ impl BalancingCategoricalCache {
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::NativeDataset;
     use arrow_array::record_batch;
-    use estimators::PTFrame;
 
     use super::*;
 

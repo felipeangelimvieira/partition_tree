@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use arrow_array::RecordBatch;
 use arrow_pyarrow::{FromPyArrow, ToPyArrow};
-use arrow_schema::Schema;
-use estimators::frame::PTFrame;
+use partition_tree::frame::PTFrame;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -141,7 +140,9 @@ impl PyPTFrame {
         let batch = if data.is_instance(&arrow.getattr("RecordBatch")?)? {
             data.clone()
         } else {
-            let table = if data.hasattr("iloc")? {
+            let table = if data.is_instance(&arrow.getattr("Table")?)? {
+                data.clone()
+            } else if data.hasattr("iloc")? {
                 let frame = if data.hasattr("columns")? {
                     data.clone()
                 } else {
@@ -219,11 +220,18 @@ impl PyPTFrame {
                 .call_method0("to_batches")?;
             match batches.len()? {
                 0 => {
-                    let schema = Schema::from_pyarrow_bound(&table.getattr("schema")?)?;
-                    let batch = RecordBatch::new_empty(Arc::new(schema));
-                    return PTFrame::from_batch(batch)
-                        .map(Self::from)
-                        .map_err(PyValueError::new_err);
+                    let columns = table
+                        .getattr("columns")?
+                        .try_iter()?
+                        .map(|column| column?.call_method0("combine_chunks"))
+                        .collect::<PyResult<Vec<_>>>()?;
+                    let kwargs = PyDict::new(py);
+                    kwargs.set_item("schema", table.getattr("schema")?)?;
+                    arrow.getattr("RecordBatch")?.call_method(
+                        "from_arrays",
+                        (columns,),
+                        Some(&kwargs),
+                    )?
                 }
                 1 => batches.get_item(0)?,
                 _ => {

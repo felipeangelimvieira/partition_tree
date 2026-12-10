@@ -488,6 +488,7 @@ impl SplitSearcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::cell::Cell;
     use crate::column_split::{ColumnSplitSearcher, ContinuousColumnSplitSearcher};
     use crate::conf::target_name;
@@ -496,7 +497,6 @@ mod tests {
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
     use arrow_array::{ArrayRef, Float64Array, StringArray};
-    use estimators::PTFrame;
     use rand::SeedableRng;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

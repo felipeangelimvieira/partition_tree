@@ -9,7 +9,7 @@ use arrow_array::{
 use arrow_pyarrow::{FromPyArrow, ToPyArrow};
 use arrow_schema::{DataType, Field, Schema};
 use bincode::Options;
-use estimators::PTFrame;
+use partition_tree::PTFrame;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyList;
@@ -99,7 +99,28 @@ fn structured_observations(
             ("lower_closed", DataType::Boolean),
             ("upper_closed", DataType::Boolean),
         ]),
-        ("range", DataType::Struct(_)) => inferred.clone(),
+        ("range", DataType::Struct(fields)) => {
+            let low = fields.find("low").map(|(_, f)| f.data_type());
+            let high = fields.find("high").map(|(_, f)| f.data_type());
+            if matches!((low, high), (Some(a), Some(b))
+                if a != b && a.is_numeric() && b.is_numeric())
+            {
+                DataType::Struct(
+                    fields
+                        .iter()
+                        .map(|field| {
+                            if matches!(field.name().as_str(), "low" | "high") {
+                                field.as_ref().clone().with_data_type(DataType::Float64)
+                            } else {
+                                field.as_ref().clone()
+                            }
+                        })
+                        .collect(),
+                )
+            } else {
+                inferred.clone()
+            }
+        }
         ("class_set", DataType::Struct(_) | DataType::Null) => struct_type(vec![
             (
                 "labels",

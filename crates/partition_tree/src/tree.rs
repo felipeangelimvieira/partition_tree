@@ -28,13 +28,13 @@ use std::collections::HashMap;
 use std::fmt;
 
 #[cfg(test)]
-use arrow_array::{ArrayRef, Float64Array};
+use crate::PTFrame;
 #[cfg(test)]
-use estimators::PTFrame;
+use arrow_array::{ArrayRef, Float64Array};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use estimators::api::PredictError;
+use crate::api::PredictError;
 
 use crate::rules::{BelongsTo, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval};
 
@@ -763,7 +763,7 @@ impl Tree {
     /// | Categorical    | `Utf8`      | Argmax category name                    |
     ///
     /// The output has `n_rows` rows and one column per target dimension.
-    pub fn predict_mean(&self, dataset: &dyn DatasetView) -> estimators::PTFrame {
+    pub fn predict_mean(&self, dataset: &dyn DatasetView) -> crate::PTFrame {
         let mean_vectors = self.predict_mean_vectors(dataset);
 
         // Discover target columns from root cell
@@ -830,9 +830,9 @@ impl Tree {
         }
 
         if columns.is_empty() {
-            estimators::PTFrame::empty_with_height(dataset.n_rows())
+            crate::PTFrame::empty_with_height(dataset.n_rows())
         } else {
-            estimators::PTFrame::from_columns(columns).expect("aligned target predictions")
+            crate::PTFrame::from_columns(columns).expect("aligned target predictions")
         }
     }
 

@@ -3,8 +3,8 @@ mod frame;
 mod interval_batch;
 mod observations;
 use conditional::PyConditionalDistributions;
-use estimators::api::*;
 use interval_batch::PyIntervalBatch;
+use partition_tree::api::*;
 use partition_tree::artifact::{
     ArtifactMetadata, ArtifactOptions, ArtifactProfile, Compression, Encoding, LoadError,
     LoadOptions, ModelKind, SaveError,

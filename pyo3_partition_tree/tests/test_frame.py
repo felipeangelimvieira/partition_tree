@@ -33,6 +33,38 @@ def test_chunk_dictionaries_preserve_labels_and_unused_levels():
     assert "unused" in labels.dictionary.to_pylist()
 
 
+@pytest.mark.parametrize("chunk_count", [1, 2])
+def test_empty_dictionary_table_preserves_levels_metadata_and_owns_values(chunk_count):
+    levels = np.array([3, 5], dtype="i8")
+    column = pa.DictionaryArray.from_arrays(pa.array([], type=pa.int8()), pa.array(levels))
+    schema = pa.schema(
+        [pa.field("label", column.type, metadata={b"kind": b"category"})],
+        metadata={b"source": b"example"},
+    )
+    table = pa.Table.from_arrays([pa.chunked_array([column] * chunk_count)], schema=schema)
+    frame = PTFrame.from_data(table)
+    levels[:] = 9
+    result = frame.to_arrow()
+    assert frame.shape == (0, 1)
+    assert result.schema.equals(schema, check_metadata=True)
+    assert result.column("label").dictionary.to_pylist() == [3, 5]
+
+
+def test_empty_pandas_categorical_preserves_unused_levels():
+    pd = pytest.importorskip("pandas")
+    source = pd.DataFrame({"label": pd.Categorical([], categories=["red", "blue"])})
+    result = PTFrame.from_data(source).to_arrow()
+    assert result.column("label").dictionary.to_pylist() == ["red", "blue"]
+
+
+def test_empty_dictionary_without_chunks_preserves_schema():
+    schema = pa.schema([pa.field("label", pa.dictionary(pa.int8(), pa.string()))])
+    table = pa.Table.from_arrays([pa.chunked_array([], type=schema.field("label").type)], schema=schema)
+    result = PTFrame.from_data(table).to_arrow()
+    assert result.schema.equals(schema)
+    assert result.column("label").dictionary.to_pylist() == []
+
+
 def test_projection_and_reuse_preserve_shape_and_metadata():
     frame = PTFrame.from_data({"a": np.array([2**53, 2**53 + 1], dtype="i8")})
     described = frame.with_field("a", logical_dtype="integer", reference_measure="counting")
@@ -51,6 +83,7 @@ def test_numpy_matrix_columns_and_external_mutation():
     assert frame.column_names == ["0", "1", "2"]
     assert frame.to_arrow().column("0").to_pylist() == [2, 5, 8, 11]
     assert PTFrame.from_data(np.empty((4, 0))).shape == (4, 0)
+    assert PTFrame.from_data(pa.table({"a": range(4)}).select([])).shape == (4, 0)
 
 
 def test_ambiguous_names_and_invalid_measures_report_field():

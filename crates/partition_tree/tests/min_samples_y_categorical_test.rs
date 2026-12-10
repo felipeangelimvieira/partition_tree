@@ -12,8 +12,7 @@
 //! partition was never split, leaving an exactly uniform density.
 
 use arrow_array::{ArrayRef, Float64Array, StringArray};
-use estimators::PTFrame;
-use estimators::api::Estimator;
+use partition_tree::PTFrame;
 use partition_tree::estimators::PartitionTree;
 use std::collections::HashMap;
 use std::sync::Arc;

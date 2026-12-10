@@ -106,11 +106,11 @@ impl DTypePlugin for IntegerPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::{DatasetView, NativeDataset};
     use crate::rules::IntegerInterval;
     use arrow_array::{ArrayRef, Int64Array};
-    use estimators::PTFrame;
     use std::sync::Arc;
 
     #[test]

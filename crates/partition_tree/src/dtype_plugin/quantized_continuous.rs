@@ -145,10 +145,10 @@ impl DTypePlugin for QuantizedContinuousPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::{DatasetView, NativeDataset, QuantizedContinuousSpec};
     use arrow_array::{ArrayRef, Float64Array};
-    use estimators::PTFrame;
     use std::collections::HashMap;
     use std::sync::Arc;
 

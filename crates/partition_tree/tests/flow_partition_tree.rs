@@ -1,9 +1,9 @@
 #[path = "support/flow_frame.rs"]
 mod flow_frame;
 use arrow_array::cast::AsArray;
-use estimators::PTFrame;
-use estimators::api::{Estimator, FitError, PredictError};
 use flow_frame::floats;
+use partition_tree::PTFrame;
+use partition_tree::api::{FitError, PredictError};
 use partition_tree::flow::{BaseCdfKind, FlowPartitionTree, ValidationCriterion};
 use partition_tree::learning_rate::LearningRateSchedule;
 use partition_tree::split_result::SplitKind;

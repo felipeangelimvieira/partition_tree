@@ -3,7 +3,7 @@ use std::sync::Arc;
 #[cfg(feature = "flow-fit-telemetry")]
 use std::time::Instant;
 
-use estimators::api::{FitError, PredictError};
+use crate::api::{FitError, PredictError};
 use serde::{Deserialize, Serialize};
 
 use crate::dataset_view::DatasetView;
@@ -554,8 +554,8 @@ fn transport_projected_laws(
 
 #[cfg(test)]
 mod tests {
+    use crate::PTFrame;
     use crate::flow::test_frame::floats;
-    use estimators::PTFrame;
 
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use estimators::api::PredictError;
+use crate::api::PredictError;
 use serde::{Deserialize, Serialize};
 
 use crate::rule::{DynRule, DynValue};
@@ -385,9 +385,9 @@ mod tests {
     use crate::conf::target_name;
     use std::sync::Arc;
 
+    use crate::PTFrame;
     use crate::dataset_view::NativeDataset;
     use arrow_array::{ArrayRef, Float64Array, Int64Array};
-    use estimators::PTFrame;
 
     use super::*;
     use crate::balancing::{BalancingTreeBuilder, BalancingTreeBuilderConfig};

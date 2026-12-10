@@ -126,7 +126,7 @@ def ordered_reference(frame, names):
 
 class ReferenceClassifierMixin:
     def _native_feature_names(self):
-        backend = getattr(self, getattr(self, "_artifact_backend", "partition_tree_"))
+        backend = getattr(self, self._artifact_backend)
         return backend.fitted_feature_names()
 
     def predict_marginal(self, X, *, over, reference, reference_sample_weights=None):

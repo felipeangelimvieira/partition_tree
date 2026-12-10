@@ -2080,11 +2080,11 @@ wheels = [
 
 [[package]]
 name = "scikit-base"
-version = "1.0.1"
+version = "1.2.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7f/ff/30e969ba18751b8416fd505d22bf22d02a650dd1419d54862bb5ebf62cc6/scikit_base-1.0.1.tar.gz", hash = "sha256:2f5acbe5dad21a528c1c6153fc3df5934ee39e5eed3dece93a82ecfa9205f6ad", size = 139377, upload-time = "2026-06-03T20:54:19.454Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d9/e9/287707e71be93558076d873f92444fa788c1a11c259982a1967ad2071b0e/scikit_base-1.2.1.tar.gz", hash = "sha256:6cccfab1cf51e36141b731fe3248bd3c1a55361e965ddc7457be75ad8a9803eb", size = 136836, upload-time = "2026-11-08T20:24:26.859Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4a/ad/f6875eb2924658ad71055c8359ce2633ee3437b8f3074b7e49761854c4dc/scikit_base-1.0.1-py3-none-any.whl", hash = "sha256:534d22ff019216be146d914d7c702db383082873754b2e5dad8b1950fc63678e", size = 165088, upload-time = "2026-06-03T20:54:17.937Z" },
+    { url = "https://files.pythonhosted.org/packages/c1/b4/21adac81fbb522bdbb74c4809c7ea06fbde847a24c54b68dfed1519ff3dc/scikit_base-1.2.1-py3-none-any.whl", hash = "sha256:8695538dcf61c5439752b56baeca9d4ce52de012ddc4cee50ee67c910a9b5fb9", size = 163886, upload-time = "2026-11-08T20:24:25.324Z" },
 ]
 
 [[package]]
@@ -2219,7 +2219,7 @@ wheels = [
 
 [[package]]
 name = "skpro"
-version = "2.13.0"
+version = "2.16.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -2229,9 +2229,9 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ab/85/41e92c747708c7030cc25eaf1d36f743377f203c5014f6511e0fc5fcd301/skpro-2.13.0.tar.gz", hash = "sha256:eec8b03d4e9cbe8357a072afe724de926360647add609904fbc1bee1d1629771", size = 363878, upload-time = "2026-05-30T20:07:49.832Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a9/59/34f199ba003aa320a47d0fd098883334486bc6dc648fa404a1e886b3999f/skpro-2.16.1.tar.gz", hash = "sha256:4af2f66e61ebdca26b8e75d01d8c0e642ea5d6deb779a018fc49a76713a85108", size = 505421, upload-time = "2026-12-06T20:23:27.109Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b4/90/749e7d788d3cb7fb2b74df0b854050eaeecfb80a21fcf3c3eb803fcbaa96/skpro-2.13.0-py3-none-any.whl", hash = "sha256:69627346947381008f27f8756eb26c550c8a2f5ab37c4461d413375be9f4ac2d", size = 538075, upload-time = "2026-05-30T20:07:48.331Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/61/08af6d4021f7542dabcfd67ee5ef52c411c55c422120949fe808e0a083bf/skpro-2.16.1-py3-none-any.whl", hash = "sha256:0a18522854603048fea6f2c4597e4cda130f45b0beb629a1e4d21d0bad0420fb", size = 725486, upload-time = "2026-12-06T20:23:25.567Z" },
 ]
 
 [[package]]

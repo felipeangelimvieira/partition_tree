@@ -37,11 +37,11 @@ pub use interval_batch::IntervalBatch;
 mod marginal_reference;
 pub use marginal_reference::MarginalReference;
 mod mixture;
-pub use mixture::MarginalPredict;
 pub use conditional::ConditionalDistributions;
 pub use conditioned_cell::ConditionedCell;
 pub use density_ratio_distribution::{
     DensityRatioCell, DensityRatioNormalization, PiecewiseDensityRatioDistribution,
     TargetReferenceSummary,
 };
+pub use mixture::MarginalPredict;
 pub use piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};

@@ -1,10 +1,7 @@
-use crate::PTFrame;
-
 #[derive(Debug)]
 pub enum FitError {
     InvalidInput(String),
     Numerical(String),
-    // add more as needed
 }
 
 #[derive(Debug)]
@@ -33,15 +30,4 @@ impl FitError {
             FitError::Numerical(msg) => format!("Numerical error: {}", msg),
         }
     }
-}
-
-pub trait Estimator: Sized {
-    fn fit(
-        &mut self,
-        x: &PTFrame,
-        y: &PTFrame,
-        sample_weights: Option<&[f64]>,
-    ) -> Result<Self, FitError>;
-
-    fn predict(&self, x: &PTFrame) -> Result<PTFrame, PredictError>;
 }
