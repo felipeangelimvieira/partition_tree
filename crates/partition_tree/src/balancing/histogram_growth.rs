@@ -31,15 +31,14 @@ use rayon::prelude::*;
 
 use crate::binning::{BinnedColumn, MISSING_BIN};
 use crate::cell::Cell;
-use crate::column_split::clip_candidate_positions;
+
 use crate::dataset_view::{ColumnView, DatasetView};
 use crate::loss::{CellStats, LossFunc};
 use crate::node::Node;
 use crate::split_result::{SplitKind, SplitOp, SplitPoint, SplitRestrictions};
 
 use super::exploration::{
-    BalanceWinners, ExplorationCandidate, GainWinners, ascending_joint_rows, candidate_gain,
-    smallest_canonical_winner,
+    BalanceWinners, ExplorationCandidate, Winner, ascending_joint_rows, candidate_gain,
 };
 use super::histogram::BinBoundaryOp;
 use super::scan::RoutedMasses;
@@ -387,39 +386,44 @@ impl HistogramGrowth<'_> {
         }
     }
 
-    /// Best strictly-positive-gain split of the coordinate at
-    /// `eligible_position` of `eligible_order` (global position
-    /// `global_position`), under the rule of
-    /// [`best_gain_candidate`](super::exploration::best_gain_candidate).
+    /// Exploitation candidate and admitted sample count for this coordinate.
     pub(crate) fn best_gain(
         &self,
         leaf: &HistogramLeaf,
         eligible_order: &CoordinateOrder,
         eligible_position: usize,
         global_position: usize,
-    ) -> Option<ExplorationCandidate> {
+        request: crate::selection::SelectionRequest,
+    ) -> (Option<ExplorationCandidate>, u64) {
         let column = self
             .dataset
-            .column(&eligible_order.columns[eligible_position])?;
+            .column(&eligible_order.columns[eligible_position])
+            .unwrap();
         let kind = eligible_order.kinds[eligible_position];
-        let mut found = GainWinners::default();
+        let mut found = super::exploration::GainSelection::new(
+            Winner::new(self.dataset, &leaf.joint.rows, column),
+            request,
+            self.restrictions.min_gain,
+        );
         self.scan(
             leaf,
             global_position,
             column,
             kind,
-            |op, none_to_left, left, right, gain, _| {
-                found.offer(op, none_to_left, left, right, gain)
+            |op, none_to_left, left_stats, right_stats, gain, _| {
+                found.offer(
+                    op,
+                    crate::selection::CandidateView {
+                        op: op.op(),
+                        none_to_left,
+                        left_stats,
+                        right_stats,
+                        gain,
+                    },
+                )
             },
         );
-        smallest_canonical_winner(
-            found.winners,
-            self.dataset,
-            &leaf.joint.rows,
-            column,
-            kind,
-            eligible_position,
-        )
+        found.finish(kind, eligible_position)
     }
 
     /// The most balanced valid split of the first coordinate, in cyclic order
@@ -451,7 +455,7 @@ impl HistogramGrowth<'_> {
                 .iter()
                 .position(|global| global == name)?;
             let kind = eligible_order.kinds[position];
-            let mut found = BalanceWinners::default();
+            let mut found = BalanceWinners::new(Winner::new(dataset, &leaf.joint.rows, column));
             self.scan(
                 leaf,
                 global_position,
@@ -461,14 +465,7 @@ impl HistogramGrowth<'_> {
                     found.offer(op, none_to_left, left, right, gain, imbalance)
                 },
             );
-            smallest_canonical_winner(
-                found.winners,
-                dataset,
-                &leaf.joint.rows,
-                column,
-                kind,
-                position,
-            )
+            found.finish(kind, position)
         });
         if found.is_none() {
             self.release_bins(leaf, false);
@@ -486,7 +483,7 @@ impl HistogramGrowth<'_> {
         global_position: usize,
         column: &dyn ColumnView,
         kind: SplitKind,
-        mut visit: impl FnMut(&dyn SplitOp, bool, CellStats, CellStats, f64, usize),
+        mut visit: impl FnMut(super::exploration::Boundary<'_>, bool, CellStats, CellStats, f64, usize),
     ) {
         let coordinate = &self.layout.coordinates[global_position];
         let (family_layout, family) = match kind {
@@ -503,7 +500,7 @@ impl HistogramGrowth<'_> {
 
         // A boundary between consecutive occupied candidate bins, with the
         // non-null masses at and below its lower bin.
-        let mut cuts = Vec::new();
+
         let mut below = RoutedMasses {
             w_joint_left: 0.0,
             w_candidate_left: 0.0,
@@ -511,9 +508,9 @@ impl HistogramGrowth<'_> {
         };
         let mut n_candidate_below = 0_usize;
         let mut previous: Option<usize> = None;
-        for bin in 0..n_bins {
+        let cuts = (0..n_bins).filter_map(move |bin| {
             if candidate[bin].rows == 0 {
-                continue;
+                return None;
             }
             let op = previous.and_then(|lower| {
                 BinBoundaryOp::between(
@@ -522,25 +519,14 @@ impl HistogramGrowth<'_> {
                     n_candidate_below - 1,
                 )
             });
-            if let Some(op) = op {
-                cuts.push((op, below));
-            }
+            let cut = op.map(|op| (op, below));
             below.w_joint_left += joint[bin].mass;
             below.n_joint_left += joint[bin].rows;
             below.w_candidate_left += candidate[bin].mass;
             n_candidate_below += candidate[bin].rows;
             previous = Some(bin);
-        }
-        if self.max_candidate_split_points.is_some() {
-            let positions: Vec<usize> = (0..cuts.len()).collect();
-            cuts = clip_candidate_positions(&positions, self.max_candidate_split_points)
-                .into_iter()
-                .map(|position| cuts[position].clone())
-                .collect();
-        }
-        let Some((first, _)) = cuts.first() else {
-            return;
-        };
+            cut
+        });
 
         let cell = &leaf.cell;
         let name = column.name();
@@ -557,74 +543,87 @@ impl HistogramGrowth<'_> {
         };
         // A split that keeps the target cell has the same child target
         // volumes for every op.
-        let fixed_volumes = cell
-            .split_keeps_target_cell(name)
-            .then(|| child_volumes(first.as_op(), true));
-
-        for (op, below) in &cuts {
-            let op = op.as_op();
-            for none_to_left in [true, false] {
-                let n_left = below.n_joint_left + if none_to_left { null_joint.rows } else { 0 };
-                let n_right = n_joint - n_left;
-                if n_left == 0 || n_right == 0 {
-                    continue;
+        let fixed = cell.split_keeps_target_cell(name);
+        let mut fixed_volumes = None;
+        super::histogram::visit_clipped(
+            cuts,
+            self.max_candidate_split_points,
+            |(boundary, below)| {
+                let op = boundary.as_op();
+                if fixed && fixed_volumes.is_none() {
+                    fixed_volumes = Some(child_volumes(op, true));
                 }
-                let ((volume_left, volume_right), continuous_volumes) =
-                    fixed_volumes.unwrap_or_else(|| child_volumes(op, none_to_left));
-                let w_xy_left =
-                    below.w_joint_left + if none_to_left { null_joint.mass } else { 0.0 };
-                let w_candidate_left = below.w_candidate_left
-                    + if none_to_left {
-                        null_candidate_mass
-                    } else {
-                        0.0
+                for none_to_left in [true, false] {
+                    if !none_to_left && null_joint.rows == 0 && candidate[n_bins].rows == 0 {
+                        break;
+                    }
+                    let n_left =
+                        below.n_joint_left + if none_to_left { null_joint.rows } else { 0 };
+                    let n_right = n_joint - n_left;
+                    if n_left == 0 || n_right == 0 {
+                        continue;
+                    }
+                    let ((volume_left, volume_right), continuous_volumes) =
+                        fixed_volumes.unwrap_or_else(|| child_volumes(op, none_to_left));
+                    let w_xy_left =
+                        below.w_joint_left + if none_to_left { null_joint.mass } else { 0.0 };
+                    let w_candidate_left = below.w_candidate_left
+                        + if none_to_left {
+                            null_candidate_mass
+                        } else {
+                            0.0
+                        };
+                    let (w_x_left, w_x_right, w_y_left, w_y_right) = match kind {
+                        SplitKind::XSplit => (
+                            w_candidate_left,
+                            leaf.w_x - w_candidate_left,
+                            leaf.w_y,
+                            leaf.w_y,
+                        ),
+                        SplitKind::YSplit => (
+                            leaf.w_x,
+                            leaf.w_x,
+                            w_candidate_left,
+                            leaf.w_y - w_candidate_left,
+                        ),
                     };
-                let (w_x_left, w_x_right, w_y_left, w_y_right) = match kind {
-                    SplitKind::XSplit => (
-                        w_candidate_left,
-                        leaf.w_x - w_candidate_left,
-                        leaf.w_y,
-                        leaf.w_y,
-                    ),
-                    SplitKind::YSplit => (
-                        leaf.w_x,
-                        leaf.w_x,
-                        w_candidate_left,
-                        leaf.w_y - w_candidate_left,
-                    ),
-                };
-                let left_stats = CellStats::new(w_xy_left, w_x_left, w_y_left, volume_left);
-                let right_stats =
-                    CellStats::new(leaf.w_xy - w_xy_left, w_x_right, w_y_right, volume_right);
-                if !self.restrictions.is_valid_children(
-                    &left_stats,
-                    &right_stats,
-                    leaf.depth,
-                    domain_volume,
-                    continuous_volumes,
-                ) {
-                    continue;
+                    let left_stats = CellStats::new(w_xy_left, w_x_left, w_y_left, volume_left);
+                    let right_stats =
+                        CellStats::new(leaf.w_xy - w_xy_left, w_x_right, w_y_right, volume_right);
+                    if !self.restrictions.is_valid_children(
+                        &left_stats,
+                        &right_stats,
+                        leaf.depth,
+                        domain_volume,
+                        continuous_volumes,
+                    ) {
+                        continue;
+                    }
+                    let gain = candidate_gain(
+                        &parent_stats,
+                        &left_stats,
+                        &right_stats,
+                        self.score_context,
+                        self.loss,
+                    );
+                    if !gain.is_finite() {
+                        continue;
+                    }
+                    visit(
+                        super::exploration::Boundary::Numeric(
+                            &boundary,
+                            null_joint.rows != 0,
+                            n_left,
+                        ),
+                        none_to_left,
+                        left_stats,
+                        right_stats,
+                        gain,
+                        n_left.abs_diff(n_right),
+                    );
                 }
-                let gain = candidate_gain(
-                    &parent_stats,
-                    &left_stats,
-                    &right_stats,
-                    self.score_context,
-                    self.loss,
-                );
-                if !gain.is_finite() {
-                    continue;
-                }
-                visit(
-                    op,
-                    none_to_left,
-                    left_stats,
-                    right_stats,
-                    gain,
-                    n_left.abs_diff(n_right),
-                );
-            }
-        }
+            },
+        );
     }
 }
 
@@ -643,18 +642,24 @@ mod tests {
     use crate::dtype_plugin::DTypeRegistry;
     use crate::loss::BalancedLogLoss;
 
-    /// One visited split: op text, `k_candidate`, null routing, left and
+    /// One visited split: op text, null routing, left and
     /// right `(w_xy, w_x, w_y, volume)`, gain, imbalance.
-    type Visit = (String, usize, bool, [f64; 4], [f64; 4], f64, usize);
+    type Visit = (String, bool, [f64; 4], [f64; 4], f64, usize);
 
     fn record(
         visits: &mut Vec<Visit>,
-    ) -> impl FnMut(&dyn SplitOp, bool, CellStats, CellStats, f64, usize) + '_ {
+    ) -> impl FnMut(
+        crate::balancing::exploration::Boundary<'_>,
+        bool,
+        CellStats,
+        CellStats,
+        f64,
+        usize,
+    ) + '_ {
         |op, none_to_left, left, right, gain, imbalance| {
             let stats = |s: CellStats| [s.w_xy, s.w_x, s.w_y, s.volume];
             visits.push((
-                op.to_string(),
-                op.candidate_boundary(),
+                op.op().to_string(),
                 none_to_left,
                 stats(left),
                 stats(right),
@@ -674,15 +679,15 @@ mod tests {
             }
         };
         for (a, e) in actual.iter().zip(expected) {
-            assert_eq!((&a.0, a.1, a.2, a.6), (&e.0, e.1, e.2, e.6), "{label}");
-            let masses = a.3.iter().chain(&a.4).zip(e.3.iter().chain(&e.4));
+            assert_eq!((&a.0, a.1, a.5), (&e.0, e.1, e.5), "{label}");
+            let masses = a.2.iter().chain(&a.3).zip(e.2.iter().chain(&e.3));
             for (x, y) in masses {
                 assert!(close(*x, *y), "{label}: {a:?} != {e:?}");
             }
             // The gain is a difference of logs over those masses, so its
             // relative error can exceed theirs.
             assert!(
-                exact && a.5.to_bits() == e.5.to_bits() || (a.5 - e.5).abs() <= 1e-9,
+                exact && a.4.to_bits() == e.4.to_bits() || (a.4 - e.4).abs() <= 1e-9,
                 "{label}: gain {a:?} != {e:?}"
             );
         }
@@ -748,7 +753,7 @@ mod tests {
                 growth.score_context,
                 growth.loss,
                 |op, none_to_left, left, right, gain, imbalance| {
-                    ops.push((op.clone_box(), none_to_left, imbalance));
+                    ops.push((op.op().clone_box(), none_to_left, imbalance));
                     record(&mut expected)(op, none_to_left, left, right, gain, imbalance);
                 },
             );
@@ -835,7 +840,7 @@ mod tests {
                 growth.score_context,
                 growth.loss,
                 |op, none_to_left, _, _, _, imbalance| {
-                    ops.push((op.clone_box(), none_to_left, imbalance))
+                    ops.push((op.op().clone_box(), none_to_left, imbalance))
                 },
             );
             let Some((op, none_to_left, _)) =

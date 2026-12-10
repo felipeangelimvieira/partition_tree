@@ -51,11 +51,13 @@ pub(crate) struct CoordinateScan {
     /// Inclusive prefix sums of the candidate family's weights, over its own
     /// non-null rows in column order.
     prefix_candidate: Vec<f64>,
+
     /// Null mass in the joint family and in the candidate family.
     w_joint_null: f64,
     w_candidate_null: f64,
     /// Null row count in the joint family.
     n_joint_null: usize,
+    pub(super) has_nulls: bool,
     /// Moving pointer into `joint_rows`; candidates must be visited in
     /// ascending threshold order.
     cursor: usize,
@@ -66,6 +68,10 @@ pub(crate) struct CoordinateScan {
 }
 
 impl CoordinateScan {
+    pub(super) fn has_joint_null(&self) -> bool {
+        self.n_joint_null != 0
+    }
+
     pub(crate) fn build(
         node: &Node,
         dataset: &dyn DatasetView,
@@ -84,7 +90,7 @@ impl CoordinateScan {
         //
         // The sorted row lists put nulls last (`dataset_view.rs`'s sort
         // comparator), so the non-null rows occupy a *prefix* of each list.
-        // That is what lets `SplitOp::candidate_boundary` -- an index into the
+        // That is what lets a numeric boundary index from the
         // null-inclusive `sorted_x`/`sorted_y` -- index `prefix_candidate`,
         // which is built over the null-exclusive list, identically. Reordering
         // that comparator to put nulls first would silently corrupt every
@@ -114,6 +120,7 @@ impl CoordinateScan {
             w_joint_null,
             w_candidate_null,
             n_joint_null,
+            has_nulls: n_joint_null > 0 || candidate_some.len() != candidate_rows.len(),
             cursor: 0,
             last_boundary: None,
         })
@@ -122,9 +129,6 @@ impl CoordinateScan {
     /// Number of non-null candidate-family rows; boundary positions are
     /// `0..n_boundaries() - 1`.
     ///
-    /// Production callers get their boundary index straight off the op
-    /// (`SplitOp::candidate_boundary`), so this is only used by the tests
-    /// below to enumerate every boundary of a column.
     #[cfg(test)]
     pub(crate) fn n_boundaries(&self) -> usize {
         // `cumsum` is length-preserving, so this is the non-null
@@ -706,14 +710,15 @@ mod tests {
             let mut scan =
                 CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
             for op in &ops {
-                let base = scan.advance_to(column, op.as_ref());
-                let masses = scan.with_boundary(base, op.candidate_boundary());
+                let base = scan.advance_to(column, op.as_op());
+                let masses = scan.with_boundary(base, op.boundary());
+                let op = op.as_op();
                 let (w_joint, w_candidate, n_joint) = reference_left_masses(
                     &node,
                     &dataset,
                     column,
                     SplitKind::XSplit,
-                    op.as_ref(),
+                    op,
                     none_to_left,
                 );
                 let scan_w_joint = masses.w_joint_left
@@ -742,7 +747,7 @@ mod tests {
 
                 let (volume_left, volume_right) =
                     node.cell
-                        .child_target_volumes(column.name(), op.as_ref(), none_to_left);
+                        .child_target_volumes(column.name(), op, none_to_left);
                 let (left_stats, right_stats) = scan.child_stats(
                     &node,
                     &masses,
@@ -756,7 +761,7 @@ mod tests {
                     &dataset,
                     column,
                     SplitKind::XSplit,
-                    op.as_ref(),
+                    op,
                     none_to_left,
                 );
                 assert_close(

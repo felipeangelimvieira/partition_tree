@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+#[cfg(test)]
 use crate::column_split::clip_candidate_positions;
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
 use crate::dtype_plugin::DTypeRegistry;
@@ -207,6 +208,7 @@ pub(super) fn candidate_gain(
     )
 }
 
+#[cfg(test)]
 fn candidate(
     node: &Node,
     dataset: &dyn DatasetView,
@@ -264,81 +266,67 @@ fn candidate(
     ))
 }
 
-fn numeric_ops(
+fn visit_numeric_ops(
     node: &Node,
     column: &dyn ColumnView,
     kind: SplitKind,
-    max_candidates: Option<usize>,
-) -> Vec<Box<dyn SplitOp>> {
+    cap: Option<usize>,
+    mut visit: impl FnMut(super::histogram::BinBoundaryOp),
+) {
+    use super::histogram::{BinBoundaryOp, visit_clipped};
     let rows = match kind {
         SplitKind::XSplit => &node.sorted.sorted_x[column.name()],
         SplitKind::YSplit => &node.sorted.sorted_y[column.name()],
     };
-    let mut ops: Vec<Box<dyn SplitOp>> = Vec::new();
+    let indices = 0..rows.len().saturating_sub(1);
     match column.logical_dtype() {
         LogicalDType::Continuous => {
-            let valid: Vec<usize> = (0..rows.len().saturating_sub(1))
-                .filter(|&index| {
-                    matches!(
-                        (column.get_f64(rows[index] as usize), column.get_f64(rows[index + 1] as usize)),
-                        (Some(left), Some(right)) if left < right
+            let at = |i: usize| column.get_f64(rows[i] as usize);
+            let valid = indices.filter(|&i| matches!((at(i),at(i+1)), (Some(l),Some(r)) if l<r));
+            visit_clipped(valid, cap, |i| {
+                if let Some(threshold) =
+                    crate::column_split::continuous::interpolate_strictly_between(
+                        at(i).unwrap(),
+                        at(i + 1).unwrap(),
+                        0.5,
                     )
-                })
-                .collect();
-            for index in clip_candidate_positions(&valid, max_candidates) {
-                let left = column.get_f64(rows[index] as usize).unwrap();
-                let right = column.get_f64(rows[index + 1] as usize).unwrap();
-                let threshold =
-                    crate::column_split::continuous::interpolate_strictly_between(left, right, 0.5);
-                if let Some(threshold) = threshold {
-                    ops.push(Box::new(ContinuousSplitOp {
+                {
+                    visit(BinBoundaryOp::Continuous(ContinuousSplitOp {
                         threshold,
-                        k_candidate: index,
+                        k_candidate: i,
                         p_xy: 0,
                     }));
                 }
-            }
+            });
         }
         LogicalDType::Integer => {
-            let valid: Vec<usize> = (0..rows.len().saturating_sub(1))
-                .filter(|&index| {
-                    matches!(
-                        (column.get_i64(rows[index] as usize), column.get_i64(rows[index + 1] as usize)),
-                        (Some(left), Some(right)) if left < right
-                    )
-                })
-                .collect();
-            for index in clip_candidate_positions(&valid, max_candidates) {
-                ops.push(Box::new(IntegerSplitOp {
+            let at = |i: usize| column.get_i64(rows[i] as usize);
+            let valid = indices.filter(|&i| matches!((at(i),at(i+1)), (Some(l),Some(r)) if l<r));
+            visit_clipped(valid, cap, |i| {
+                visit(BinBoundaryOp::Integer(IntegerSplitOp {
                     threshold: crate::column_split::integer::integer_midpoint_cut(
-                        column.get_i64(rows[index] as usize).unwrap(),
-                        column.get_i64(rows[index + 1] as usize).unwrap(),
+                        at(i).unwrap(),
+                        at(i + 1).unwrap(),
                     ),
-                    k_candidate: index,
+                    k_candidate: i,
                     p_xy: 0,
-                }));
-            }
+                }))
+            });
         }
         LogicalDType::QuantizedContinuous(spec) => {
-            let resolution = spec.resolution();
-            let quantize = |row: u32| spec.quantize_value(column.get_f64(row as usize)?).ok();
-            let valid: Vec<usize> = (0..rows.len().saturating_sub(1))
-                .filter(|&index| {
-                    matches!((quantize(rows[index]), quantize(rows[index + 1])), (Some(left), Some(right)) if left < right)
-                })
-                .collect();
-            for index in clip_candidate_positions(&valid, max_candidates) {
-                ops.push(Box::new(QuantizedContinuousSplitOp {
-                    threshold_idx: quantize(rows[index + 1]).unwrap(),
-                    resolution,
-                    k_candidate: index,
+            let at = |i: usize| spec.quantize_value(column.get_f64(rows[i] as usize)?).ok();
+            let valid = indices.filter(|&i| matches!((at(i),at(i+1)), (Some(l),Some(r)) if l<r));
+            visit_clipped(valid, cap, |i| {
+                visit(BinBoundaryOp::Quantized(QuantizedContinuousSplitOp {
+                    threshold_idx: at(i + 1).unwrap(),
+                    resolution: spec.resolution(),
+                    k_candidate: i,
                     p_xy: 0,
-                }));
-            }
+                }))
+            });
         }
-        LogicalDType::Categorical => {}
+        LogicalDType::Categorical => unreachable!("numeric scan requires a numeric column"),
     }
-    ops
 }
 
 fn categorical_order(
@@ -392,6 +380,89 @@ fn categorical_order(
     categories
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn scan_categorical_candidates(
+    node: &Node,
+    dataset: &dyn DatasetView,
+    ascending_rows: &[u32],
+    column: &dyn ColumnView,
+    kind: SplitKind,
+    restrictions: &SplitRestrictions,
+    max_candidates: Option<usize>,
+    cache: &BalancingCategoricalCache,
+    by_score: bool,
+    score_context: crate::ScoreContext,
+    loss: &dyn LossFunc,
+    mut visit: impl FnMut(Boundary<'_>, bool, CellStats, CellStats, f64, usize),
+) {
+    let order = categorical_order(
+        node,
+        dataset,
+        column,
+        kind,
+        by_score,
+        cache
+            .first_occurrence(column.name())
+            .expect("fitted category order"),
+    );
+    let has_joint_null = node.sorted.sorted_xy[column.name()]
+        .last()
+        .is_some_and(|&row| column.is_null(row as usize));
+    let order: std::sync::Arc<[usize]> = order.into();
+    let positions = crate::column_split::clip_candidate_positions(
+        &(0..order.len().saturating_sub(1)).collect::<Vec<_>>(),
+        max_candidates,
+    );
+    let mut op = CategoricalSplitOp {
+        subset_left: HashSet::new(),
+    };
+    let mut start = 0;
+    let parent = CellStats::new(node.w_xy, node.w_x, node.w_y, node.cell.target_volume());
+    for end in positions {
+        op.subset_left.extend(&order[start..=end]);
+        start = end + 1;
+        for route in [true, false] {
+            let (mut n, mut left_mass, mut right_mass) = (0, 0., 0.);
+            for &row in ascending_rows {
+                if op.go_left(column, row as usize, route) {
+                    n += 1;
+                    left_mass += dataset.weights_xy()[row as usize];
+                } else {
+                    right_mass += dataset.weights_xy()[row as usize];
+                }
+            }
+            if n == 0 || n == ascending_rows.len() {
+                continue;
+            }
+            let (left, right) = split_stats(
+                node, dataset, column, kind, &op, route, left_mass, right_mass,
+            );
+            if !restrictions.is_valid_children(
+                &left,
+                &right,
+                node.depth,
+                node.cell.target_continuous_domain_volume(),
+                node.cell
+                    .child_target_continuous_volumes(column.name(), &op, route),
+            ) {
+                continue;
+            }
+            let gain = candidate_gain(&parent, &left, &right, score_context, loss);
+            if gain.is_finite() {
+                visit(
+                    Boundary::Prefix(&order, end, &op, has_joint_null, n),
+                    route,
+                    left,
+                    right,
+                    gain,
+                    n.abs_diff(ascending_rows.len() - n),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 fn categorical_ops(categories: &[usize], max_candidates: Option<usize>) -> Vec<Box<dyn SplitOp>> {
     let valid: Vec<usize> = (0..categories.len().saturating_sub(1)).collect();
     clip_candidate_positions(&valid, max_candidates)
@@ -405,6 +476,7 @@ fn categorical_ops(categories: &[usize], max_candidates: Option<usize>) -> Vec<B
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn coordinate_candidates(
     node: &Node,
     dataset: &dyn DatasetView,
@@ -450,9 +522,17 @@ pub(crate) fn coordinate_candidates(
             SplitKind::XSplit => &node.sorted.sorted_x[column.name()],
             SplitKind::YSplit => &node.sorted.sorted_y[column.name()],
         };
-        histogram_cache.numeric_ops(column, kind, rows, max_candidate_split_points)
+        histogram_cache
+            .numeric_ops(column, kind, rows, max_candidate_split_points)
+            .iter()
+            .map(|op| op.as_op().clone_box())
+            .collect()
     } else {
-        numeric_ops(node, column, kind, max_candidate_split_points)
+        let mut ops = Vec::new();
+        visit_numeric_ops(node, column, kind, max_candidate_split_points, |op| {
+            ops.push(op.as_op().clone_box())
+        });
+        ops
     };
     let mut candidates = Vec::new();
     for none_to_left in [true, false] {
@@ -496,117 +576,265 @@ pub(crate) fn coordinate_candidates(
     candidates
 }
 
-/// One split kept for canonical tie-breaking. Its canonical children are
-/// materialized only by [`smallest_canonical_winner`].
-pub(super) struct ScannedWinner {
-    op: Box<dyn SplitOp>,
-    none_to_left: bool,
-    left_stats: CellStats,
-    right_stats: CellStats,
-    gain: f64,
+#[derive(Clone, Copy)]
+pub(super) enum Boundary<'a> {
+    Numeric(&'a super::histogram::BinBoundaryOp, bool, usize),
+    Prefix(
+        &'a std::sync::Arc<[usize]>,
+        usize,
+        &'a CategoricalSplitOp,
+        bool,
+        usize,
+    ),
 }
 
-impl ScannedWinner {
-    fn new(
-        op: &dyn SplitOp,
-        none_to_left: bool,
-        left_stats: CellStats,
-        right_stats: CellStats,
-        gain: f64,
+impl<'a> Boundary<'a> {
+    pub(super) fn op(self) -> &'a dyn SplitOp {
+        match self {
+            Self::Numeric(n, ..) => n.as_op(),
+            Self::Prefix(_, _, op, ..) => op,
+        }
+    }
+    fn save(self) -> RetainedBoundary {
+        match self {
+            Self::Numeric(n, ..) => RetainedBoundary::Numeric(n.clone()),
+            Self::Prefix(order, end, ..) => RetainedBoundary::Prefix(order.clone(), end),
+        }
+    }
+}
+
+enum RetainedBoundary {
+    Numeric(super::histogram::BinBoundaryOp),
+    Prefix(std::sync::Arc<[usize]>, usize),
+}
+
+impl RetainedBoundary {
+    fn go_left(&self, column: &dyn ColumnView, row: usize, route: bool) -> bool {
+        match self {
+            Self::Numeric(n) => n.as_op().go_left(column, row, route),
+            Self::Prefix(order, end) => column
+                .get_cat(row)
+                .map_or(route, |c| order[..=*end].contains(&c)),
+        }
+    }
+
+    fn boxed(&self) -> Box<dyn SplitOp> {
+        match self {
+            Self::Numeric(n) => n.as_op().clone_box(),
+            Self::Prefix(order, end) => Box::new(CategoricalSplitOp {
+                subset_left: order[..=*end].iter().copied().collect(),
+            }),
+        }
+    }
+}
+
+pub(super) struct Winner<'a> {
+    rows: &'a [u32],
+    column: &'a dyn ColumnView,
+    dataset: &'a dyn DatasetView,
+    current: Option<(RetainedBoundary, bool, CellStats, CellStats, f64)>,
+    left_count: usize,
+}
+
+impl<'a> Winner<'a> {
+    pub(super) fn new(
+        dataset: &'a dyn DatasetView,
+        rows: &'a [u32],
+        column: &'a dyn ColumnView,
     ) -> Self {
         Self {
-            op: op.clone_box(),
-            none_to_left,
-            left_stats,
-            right_stats,
-            gain,
+            dataset,
+            rows,
+            column,
+            current: None,
+            left_count: 0,
         }
     }
-}
 
-/// The gain rule's tie set for one coordinate: every visited split with the
-/// largest strictly positive gain, in visit order.
-///
-/// Splits with `gain <= 0.0` are dropped: the builder only ever pops a
-/// gain-queue entry when the queue's maximum gain is strictly positive
-/// (`min_gain` is validated non-negative), so such entries are unobservable.
-#[derive(Default)]
-pub(super) struct GainWinners {
-    best_gain: f64,
-    pub(super) winners: Vec<ScannedWinner>,
-}
-
-impl GainWinners {
-    pub(super) fn offer(
+    fn offer(
         &mut self,
-        op: &dyn SplitOp,
-        none_to_left: bool,
-        left_stats: CellStats,
-        right_stats: CellStats,
-        gain: f64,
+        rank: Ordering,
+        boundary: Boundary<'_>,
+        view: crate::selection::CandidateView<'_>,
     ) {
-        if gain <= 0.0 {
+        if rank == Ordering::Less {
             return;
         }
-        match gain.total_cmp(&self.best_gain) {
-            Ordering::Greater => {
-                self.best_gain = gain;
-                self.winners.clear();
+        let (has_null, left_count) = match boundary {
+            Boundary::Numeric(_, missing, count) | Boundary::Prefix(_, _, _, missing, count) => {
+                (missing, count)
             }
-            Ordering::Equal => {}
-            Ordering::Less => return,
+        };
+        if let Some((old, route, ..)) = &self.current {
+            if rank == Ordering::Equal {
+                // Prefixes are nested at a fixed route. Equal row counts then imply identical partitions.
+                let order = if self.left_count == left_count
+                    && (*route == view.none_to_left || !has_null)
+                {
+                    Ordering::Equal
+                } else {
+                    // In a nonempty bipartition the canonical first child contains the smallest row.
+                    // Its complement is determined by the parent multiset, including bootstrap duplicates.
+                    let first = self.rows[0] as usize;
+                    let old_side = old.go_left(self.column, first, *route);
+                    let new_side = view.op.go_left(self.column, first, view.none_to_left);
+                    let old_rows = self
+                        .rows
+                        .iter()
+                        .copied()
+                        .filter(|&r| old.go_left(self.column, r as usize, *route) == old_side);
+                    let new_rows = self.rows.iter().copied().filter(|&r| {
+                        view.op.go_left(self.column, r as usize, view.none_to_left) == new_side
+                    });
+                    new_rows.cmp(old_rows)
+                };
+                if order.then_with(|| (!view.none_to_left).cmp(&!*route)) != Ordering::Less {
+                    return;
+                }
+            }
         }
-        self.winners.push(ScannedWinner::new(
-            op,
-            none_to_left,
-            left_stats,
-            right_stats,
-            gain,
+        self.left_count = left_count;
+        self.current = Some((
+            boundary.save(),
+            view.none_to_left,
+            view.left_stats,
+            view.right_stats,
+            view.gain,
         ));
     }
-}
 
-/// The exploration rule's tie set for one coordinate: every visited split
-/// with the smallest joint-row imbalance, in visit order.
-pub(super) struct BalanceWinners {
-    best_imbalance: usize,
-    pub(super) winners: Vec<ScannedWinner>,
-}
-
-impl Default for BalanceWinners {
-    fn default() -> Self {
-        Self {
-            best_imbalance: usize::MAX,
-            winners: Vec::new(),
-        }
+    pub(super) fn finish(
+        self,
+        kind: SplitKind,
+        coordinate_position: usize,
+    ) -> Option<ExplorationCandidate> {
+        let (boundary, none_to_left, left_stats, right_stats, gain) = self.current?;
+        let op = boundary.boxed();
+        let (left, right, _, _) = routed_joint_rows(
+            self.rows,
+            self.dataset,
+            self.column,
+            op.as_ref(),
+            none_to_left,
+        );
+        let canonical_children = canonical_bipartition(left, right);
+        Some(ExplorationCandidate {
+            coordinate_position,
+            imbalance: canonical_children
+                .0
+                .len()
+                .abs_diff(canonical_children.1.len()),
+            canonical_children,
+            split: SplitPoint {
+                col_name: self.column.name().to_owned(),
+                split_kind: kind,
+                none_to_left,
+                gain,
+                left_stats,
+                right_stats,
+                op,
+            },
+        })
     }
 }
 
-impl BalanceWinners {
+pub(super) struct GainSelection<'a> {
+    winner: Winner<'a>,
+    uniform: Option<crate::selection::Uniform>,
+    best_gain: f64,
+    floor: f64,
+}
+
+impl<'a> GainSelection<'a> {
+    pub(super) fn new(
+        winner: Winner<'a>,
+        request: crate::selection::SelectionRequest,
+        floor: f64,
+    ) -> Self {
+        Self {
+            winner,
+            uniform: (request.policy == crate::selection::SplitSelection::Uniform)
+                .then(|| crate::selection::uniform(request, floor)),
+            best_gain: 0.,
+            floor,
+        }
+    }
     pub(super) fn offer(
         &mut self,
-        op: &dyn SplitOp,
+        boundary: Boundary<'_>,
+        view: crate::selection::CandidateView<'_>,
+    ) {
+        use crate::selection::Reducer;
+        if view.gain <= 0. {
+            return;
+        }
+        if let Some(uniform) = &mut self.uniform {
+            if view.gain >= self.floor {
+                if uniform.retain(view.gain, false) {
+                    self.winner.offer(Ordering::Greater, boundary, view);
+                }
+                return;
+            }
+            if uniform.count() > 0 {
+                return;
+            }
+        }
+        let rank = view.gain.total_cmp(&self.best_gain);
+        if rank == Ordering::Greater {
+            self.best_gain = view.gain;
+        }
+        self.winner.offer(rank, boundary, view);
+    }
+    pub(super) fn finish(
+        self,
+        kind: SplitKind,
+        position: usize,
+    ) -> (Option<ExplorationCandidate>, u64) {
+        use crate::selection::Reducer;
+        (
+            self.winner.finish(kind, position),
+            self.uniform.as_ref().map_or(0, Reducer::count),
+        )
+    }
+}
+
+pub(super) struct BalanceWinners<'a> {
+    winner: Winner<'a>,
+    imbalance: usize,
+}
+
+impl<'a> BalanceWinners<'a> {
+    pub(super) fn new(winner: Winner<'a>) -> Self {
+        Self {
+            winner,
+            imbalance: usize::MAX,
+        }
+    }
+    pub(super) fn offer(
+        &mut self,
+        boundary: Boundary<'_>,
         none_to_left: bool,
         left_stats: CellStats,
         right_stats: CellStats,
         gain: f64,
         imbalance: usize,
     ) {
-        match imbalance.cmp(&self.best_imbalance) {
-            Ordering::Less => {
-                self.best_imbalance = imbalance;
-                self.winners.clear();
-            }
-            Ordering::Equal => {}
-            Ordering::Greater => return,
-        }
-        self.winners.push(ScannedWinner::new(
-            op,
-            none_to_left,
-            left_stats,
-            right_stats,
-            gain,
-        ));
+        let rank = self.imbalance.cmp(&imbalance);
+        self.imbalance = self.imbalance.min(imbalance);
+        self.winner.offer(
+            rank,
+            boundary,
+            crate::selection::CandidateView {
+                op: boundary.op(),
+                none_to_left,
+                left_stats,
+                right_stats,
+                gain,
+            },
+        );
+    }
+    pub(super) fn finish(self, kind: SplitKind, position: usize) -> Option<ExplorationCandidate> {
+        self.winner.finish(kind, position)
     }
 }
 
@@ -614,10 +842,8 @@ impl BalanceWinners {
 /// through [`CoordinateScan`], passing its null routing, child stats, finite
 /// gain and joint-row imbalance to `visit`.
 ///
-/// This is the fast equivalent of the per-candidate work in
-/// [`coordinate_candidates`] for every non-categorical dtype: it skips the
-/// same empty, invalid and non-finite-gain splits. `visit` receives the op by
-/// reference so that only kept splits pay for a clone.
+/// Boundary indices address the fitted marginal prefix, while the joint cursor
+/// advances through the corresponding threshold in sorted order.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn scan_numeric_candidates(
     node: &Node,
@@ -629,20 +855,8 @@ pub(super) fn scan_numeric_candidates(
     histogram_cache: &BalancingHistogramCache,
     score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
-    mut visit: impl FnMut(&dyn SplitOp, bool, CellStats, CellStats, f64, usize),
+    mut visit: impl FnMut(Boundary<'_>, bool, CellStats, CellStats, f64, usize),
 ) {
-    let ops = if histogram_cache.uses_histogram(kind) {
-        let rows = match kind {
-            SplitKind::XSplit => &node.sorted.sorted_x[column.name()],
-            SplitKind::YSplit => &node.sorted.sorted_y[column.name()],
-        };
-        histogram_cache.numeric_ops(column, kind, rows, max_candidate_split_points)
-    } else {
-        numeric_ops(node, column, kind, max_candidate_split_points)
-    };
-    if ops.is_empty() {
-        return;
-    }
     let Some(mut scan) = CoordinateScan::build(node, dataset, column, kind) else {
         return;
     };
@@ -658,31 +872,25 @@ pub(super) fn scan_numeric_candidates(
     };
     // A split that keeps the target cell has the same child target volumes
     // for every op, so they are computed once per coordinate.
-    let fixed_volumes = node
-        .cell
-        .split_keeps_target_cell(column.name())
-        .then(|| child_volumes(ops[0].as_ref(), true));
-
-    // `ops` is in ascending threshold order (`numeric_ops` and
-    // `BalancingHistogramCache::numeric_ops` both emit ascending
-    // boundaries, and `clip_candidate_positions` preserves order), which is
-    // what lets the scan cursor move only forward. The nesting is ops-outer /
-    // `none_to_left`-inner precisely so that `advance_to`/`with_boundary` are
-    // called once per op with a non-decreasing boundary; the two null routings
-    // are then folded into that single result instead of re-scanning.
-    // Callers that break ties by visit order must restore the reference
-    // order; see [`smallest_canonical_winner`].
-    for op in &ops {
-        let base = scan.advance_to(column, op.as_ref());
-        let k = op.candidate_boundary();
+    let fixed = node.cell.split_keeps_target_cell(column.name());
+    let mut fixed_volumes = None;
+    let emit = |op: super::histogram::BinBoundaryOp| {
+        if fixed && fixed_volumes.is_none() {
+            fixed_volumes = Some(child_volumes(op.as_op(), true));
+        }
+        let base = scan.advance_to(column, op.as_op());
+        let k = op.boundary();
         let masses = scan.with_boundary(base, k);
         for none_to_left in [true, false] {
+            if !none_to_left && !scan.has_nulls {
+                break;
+            }
             let (n_left, n_right) = scan.child_row_counts(&masses, none_to_left);
             if n_left == 0 || n_right == 0 {
                 continue;
             }
             let ((volume_left, volume_right), continuous_volumes) =
-                fixed_volumes.unwrap_or_else(|| child_volumes(op.as_ref(), none_to_left));
+                fixed_volumes.unwrap_or_else(|| child_volumes(op.as_op(), none_to_left));
             let (left_stats, right_stats) =
                 scan.child_stats(node, &masses, kind, none_to_left, volume_left, volume_right);
             if !restrictions.is_valid_children(
@@ -705,7 +913,7 @@ pub(super) fn scan_numeric_candidates(
                 continue;
             }
             visit(
-                op.as_ref(),
+                Boundary::Numeric(&op, scan.has_joint_null(), n_left),
                 none_to_left,
                 left_stats,
                 right_stats,
@@ -713,95 +921,21 @@ pub(super) fn scan_numeric_candidates(
                 n_left.abs_diff(n_right),
             );
         }
+    };
+    if histogram_cache.uses_histogram(kind) {
+        let rows = match kind {
+            SplitKind::XSplit => &node.sorted.sorted_x[column.name()],
+            SplitKind::YSplit => &node.sorted.sorted_y[column.name()],
+        };
+        histogram_cache.visit_numeric_ops(column, kind, rows, max_candidate_split_points, emit);
+    } else {
+        visit_numeric_ops(node, column, kind, max_candidate_split_points, emit);
     }
 }
 
-/// Materialize the canonical children of the tied `winners` and keep the
-/// smallest, the final tie-break of both the gain and the exploration rule.
-pub(super) fn smallest_canonical_winner(
-    mut winners: Vec<ScannedWinner>,
-    dataset: &dyn DatasetView,
-    ascending_rows: &[u32],
-    column: &dyn ColumnView,
-    kind: SplitKind,
-    coordinate_position: usize,
-) -> Option<ExplorationCandidate> {
-    // Restore `coordinate_candidates`' visit order (`none_to_left` outer, ops
-    // inner) so an exact tie between (op_i, false) and (op_k, true), i < k,
-    // resolves the way the reference path resolves it. `sort_by_key` is stable,
-    // so ascending op index is preserved within each group.
-    //
-    // Such a tie is reachable: `ConditionalLogLoss` is strictly concave in
-    // `w_candidate_left`, so two distinct candidate masses either side of its
-    // interior maximum score identically (bit-exactly so in the symmetric
-    // case, where the two summands are merely swapped). Combined with a node
-    // whose joint family is null-free while its candidate family is not --
-    // which a `YSplit` produces, since it partitions `sorted_xy` but inherits
-    // `sorted_x` whole -- the two orders would otherwise pick different
-    // thresholds, moving the child cell boundary and with it every
-    // descendant's `target_volume`.
-    winners.sort_by_key(|winner| !winner.none_to_left);
-
-    // Smallest canonical bipartition wins; on an exact tie the first in visit
-    // order is kept.
-    let mut best: Option<ExplorationCandidate> = None;
-    for winner in winners {
-        let (left_rows, right_rows, _, _) = routed_joint_rows(
-            ascending_rows,
-            dataset,
-            column,
-            winner.op.as_ref(),
-            winner.none_to_left,
-        );
-        let canonical_children = canonical_bipartition(left_rows, right_rows);
-        let imbalance = canonical_children
-            .0
-            .len()
-            .abs_diff(canonical_children.1.len());
-        let replace = best
-            .as_ref()
-            .is_none_or(|current| canonical_children < current.canonical_children);
-        if replace {
-            best = Some(ExplorationCandidate {
-                coordinate_position,
-                split: SplitPoint {
-                    col_name: column.name().to_string(),
-                    split_kind: kind,
-                    none_to_left: winner.none_to_left,
-                    gain: winner.gain,
-                    left_stats: winner.left_stats,
-                    right_stats: winner.right_stats,
-                    op: winner.op,
-                },
-                imbalance,
-                canonical_children,
-            });
-        }
-    }
-    best
-}
-
-/// Best strictly-positive-gain candidate for one coordinate, evaluated in
-/// O(1) per split op through [`CoordinateScan`].
-///
-/// Returns `None` for categorical coordinates -- the caller falls back to
-/// [`coordinate_candidates`] there, which stays the reference implementation.
-///
-/// The two return levels are load-bearing. Outer `None` means "this dtype is
-/// not handled here, use the slow fallback"; `Some(None)` means "handled, and
-/// no candidate had strictly positive gain". Collapsing them would send every
-/// numeric coordinate that found nothing back through the slow path, which
-/// re-adds exactly the zero-gain candidates the drop rule removes -- silently,
-/// because the tree that comes out is unchanged.
-///
-/// Candidates with `gain <= 0.0` are dropped: the builder only ever pops a
-/// gain-queue entry when the queue's maximum gain is strictly positive
-/// (`min_gain` is validated non-negative), so such entries are unobservable.
-/// Dropping them also keeps the exact-gain tie set small, which is what makes
-/// lazy canonicalization affordable -- `canonicalize_near_zero_gain` snaps a
-/// large fraction of candidates to exactly zero, and at the root every X-only
-/// split is one of them.
+/// Compare the streaming gain selector with direct row routing in the numeric fixtures.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn best_gain_candidate(
     node: &Node,
     dataset: &dyn DatasetView,
@@ -822,7 +956,11 @@ pub(crate) fn best_gain_candidate(
     }
     let kind = order.kinds[coordinate_position];
 
-    let mut found = GainWinners::default();
+    let mut found = GainSelection::new(
+        Winner::new(dataset, ascending_rows, column),
+        Default::default(),
+        restrictions.min_gain,
+    );
     scan_numeric_candidates(
         node,
         dataset,
@@ -834,17 +972,19 @@ pub(crate) fn best_gain_candidate(
         score_context,
         loss,
         |op, none_to_left, left_stats, right_stats, gain, _| {
-            found.offer(op, none_to_left, left_stats, right_stats, gain)
+            found.offer(
+                op,
+                crate::selection::CandidateView {
+                    op: op.op(),
+                    none_to_left,
+                    left_stats,
+                    right_stats,
+                    gain,
+                },
+            )
         },
     );
-    Some(smallest_canonical_winner(
-        found.winners,
-        dataset,
-        ascending_rows,
-        column,
-        kind,
-        coordinate_position,
-    ))
+    Some(found.finish(kind, coordinate_position).0)
 }
 
 /// Most balanced valid split of one numeric coordinate -- the selection
@@ -853,7 +993,7 @@ pub(crate) fn best_gain_candidate(
 ///
 /// Minimum joint-row imbalance wins, then the smallest canonical bipartition,
 /// then the first in the reference visit order. Returns `None` for
-/// categorical coordinates, like [`best_gain_candidate`].
+/// categorical coordinates.
 #[allow(clippy::too_many_arguments)]
 fn most_balanced_numeric_candidate(
     node: &Node,
@@ -871,7 +1011,7 @@ fn most_balanced_numeric_candidate(
     if column.logical_dtype() == LogicalDType::Categorical {
         return None;
     }
-    let mut found = BalanceWinners::default();
+    let mut found = BalanceWinners::new(Winner::new(dataset, ascending_rows, column));
     scan_numeric_candidates(
         node,
         dataset,
@@ -886,14 +1026,7 @@ fn most_balanced_numeric_candidate(
             found.offer(op, none_to_left, left_stats, right_stats, gain, imbalance)
         },
     );
-    Some(smallest_canonical_winner(
-        found.winners,
-        dataset,
-        ascending_rows,
-        column,
-        kind,
-        coordinate_position,
-    ))
+    Some(found.finish(kind, coordinate_position))
 }
 
 /// The most balanced valid split of the first coordinate, in cyclic order
@@ -939,26 +1072,26 @@ pub(crate) fn best_exploration_split(
             loss,
         ) {
             Some(found) => found,
-            None => coordinate_candidates(
-                node,
-                dataset,
-                ascending_rows,
-                coordinate_position,
-                order,
-                restrictions,
-                max_candidate_split_points,
-                histogram_cache,
-                categorical_cache,
-                false,
-                score_context,
-                loss,
-            )
-            .into_iter()
-            .min_by(|left, right| {
-                left.imbalance
-                    .cmp(&right.imbalance)
-                    .then_with(|| left.canonical_children.cmp(&right.canonical_children))
-            }),
+            None => {
+                let mut found = BalanceWinners::new(Winner::new(dataset, ascending_rows, column));
+                scan_categorical_candidates(
+                    node,
+                    dataset,
+                    ascending_rows,
+                    column,
+                    kind,
+                    restrictions,
+                    max_candidate_split_points,
+                    categorical_cache,
+                    false,
+                    score_context,
+                    loss,
+                    |op, route, left, right, gain, imbalance| {
+                        found.offer(op, route, left, right, gain, imbalance)
+                    },
+                );
+                found.finish(kind, coordinate_position)
+            }
         };
         if found.is_some() {
             return found;

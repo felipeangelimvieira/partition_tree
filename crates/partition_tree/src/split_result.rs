@@ -98,28 +98,6 @@ pub trait SplitOp: Send + Sync + fmt::Debug + fmt::Display {
 
     /// Clone into a new `Box`.
     fn clone_box(&self) -> Box<dyn SplitOp>;
-
-    /// Position of this op's boundary in the presorted candidate-family row
-    /// order (i.e. rows `0..=candidate_boundary()` go left).
-    ///
-    /// Default `0`; numeric ops that carry a `k_candidate` field override
-    /// this to return it. `CategoricalSplitOp` has no linear boundary and
-    /// keeps the default -- nothing reads it for that op.
-    ///
-    /// # Implementors
-    ///
-    /// **Any op evaluated through the balancing `CoordinateScan`
-    /// MUST override this.** The scan uses the returned index to seek the prefix
-    /// masses for the split, so the default `0` is not a neutral value: it
-    /// silently names the *first* candidate boundary. An op that forgets the
-    /// override therefore gets a well-formed but wrong `(left, right)` mass
-    /// pair -- plausible numbers, no panic, no assertion, and a wrong gain
-    /// for every candidate it produces. Only ops that never reach the scan
-    /// (currently just `CategoricalSplitOp`, which has no linear boundary)
-    /// may keep the default.
-    fn candidate_boundary(&self) -> usize {
-        0
-    }
 }
 
 impl Clone for Box<dyn SplitOp> {
@@ -184,10 +162,6 @@ impl SplitOp for ContinuousSplitOp {
 
     fn clone_box(&self) -> Box<dyn SplitOp> {
         Box::new(self.clone())
-    }
-
-    fn candidate_boundary(&self) -> usize {
-        self.k_candidate
     }
 }
 
@@ -300,10 +274,6 @@ impl SplitOp for IntegerSplitOp {
     fn clone_box(&self) -> Box<dyn SplitOp> {
         Box::new(self.clone())
     }
-
-    fn candidate_boundary(&self) -> usize {
-        self.k_candidate
-    }
 }
 
 impl fmt::Display for IntegerSplitOp {
@@ -368,10 +338,6 @@ impl SplitOp for QuantizedContinuousSplitOp {
 
     fn clone_box(&self) -> Box<dyn SplitOp> {
         Box::new(self.clone())
-    }
-
-    fn candidate_boundary(&self) -> usize {
-        self.k_candidate
     }
 }
 

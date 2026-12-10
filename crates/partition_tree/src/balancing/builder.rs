@@ -17,8 +17,8 @@ use crate::split_searcher::SplitKinds;
 use crate::tree::{FittedNode, SplitRecord, Tree};
 
 use super::exploration::{
-    ExplorationCandidate, GainCandidate, ascending_joint_rows, best_exploration_split,
-    best_gain_candidate, coordinate_candidates,
+    ExplorationCandidate, GainCandidate, GainSelection, ascending_joint_rows,
+    best_exploration_split, scan_categorical_candidates, scan_numeric_candidates,
 };
 use super::histogram_growth::{HistogramGrowth, HistogramLayout, HistogramLeaf};
 use super::{
@@ -154,6 +154,13 @@ impl BalancingTreeBuilder {
             Some(seed) => StdRng::seed_from_u64(seed),
             None => StdRng::from_os_rng(),
         };
+        let selection = crate::selection::SelectionRequest {
+            policy: self.config.split_selection,
+            seed: match self.config.split_selection {
+                crate::selection::SplitSelection::MaxGain => 0,
+                crate::selection::SplitSelection::Uniform => rand::Rng::random(&mut rng.clone()),
+            },
+        };
         let order = CoordinateOrder::interleaved(dataset);
         let root_cell = self.create_root_cell(dataset)?;
         let root_node = match self.config.row_subsampling_per_tree {
@@ -198,6 +205,7 @@ impl BalancingTreeBuilder {
         let mut kinds = remaining_kinds(x_splits, y_splits);
         let leaf_cap = self.config.max_leaves.unwrap_or(usize::MAX);
         let mut gain_queue = BinaryHeap::new();
+        let mut conditional = Vec::new();
         let mut exploration_queue: VecDeque<PendingExploration> = VecDeque::new();
         self.enqueue_leaf_candidates(
             0,
@@ -211,6 +219,8 @@ impl BalancingTreeBuilder {
             categorical_cache,
             &mut rng,
             &mut gain_queue,
+            &mut conditional,
+            selection.for_index(0),
             kinds,
             &mut exploration_queue,
         );
@@ -301,7 +311,13 @@ impl BalancingTreeBuilder {
                 SplitKind::XSplit => x_splits += 1,
                 SplitKind::YSplit => y_splits += 1,
             }
-            kinds = remaining_kinds(x_splits, y_splits);
+            let remaining = remaining_kinds(x_splits, y_splits);
+            if remaining != kinds {
+                gain_queue.extend(conditional.drain(..).filter(|c: &GainCandidate| {
+                    remaining.allows(c.split.split_kind) && nodes[c.node_index].is_leaf
+                }));
+            }
+            kinds = remaining;
             let child_cursor = order.next_opposite_cursor(candidate.coordinate_position);
             let children = self.execute_split(
                 candidate.node_index,
@@ -326,6 +342,8 @@ impl BalancingTreeBuilder {
                     categorical_cache,
                     &mut rng,
                     &mut gain_queue,
+                    &mut conditional,
+                    selection.for_index(child_index as u64),
                     kinds,
                     &mut exploration_queue,
                 );
@@ -517,6 +535,8 @@ impl BalancingTreeBuilder {
         categorical_cache: &BalancingCategoricalCache,
         rng: &mut StdRng,
         gain_queue: &mut BinaryHeap<GainCandidate>,
+        conditional: &mut Vec<GainCandidate>,
+        selection: crate::selection::SelectionRequest,
         kinds: SplitKinds,
         exploration_queue: &mut VecDeque<PendingExploration>,
     ) {
@@ -536,7 +556,8 @@ impl BalancingTreeBuilder {
                     order,
                     &eligible_order,
                     kinds,
-                    |eligible_position| {
+                    selection,
+                    |eligible_position, request| {
                         self.sorted_coordinate_candidates(
                             node,
                             dataset,
@@ -546,6 +567,7 @@ impl BalancingTreeBuilder {
                             score_context,
                             histogram_cache,
                             categorical_cache,
+                            request,
                         )
                     },
                 );
@@ -564,21 +586,26 @@ impl BalancingTreeBuilder {
                     order,
                     &eligible_order,
                     kinds,
-                    |eligible_position| {
+                    selection,
+                    |eligible_position, request| {
                         let global_position =
                             global_position(order, &eligible_order, eligible_position);
-                        growth
-                            .best_gain(leaf, &eligible_order, eligible_position, global_position)
-                            .into_iter()
-                            .collect()
+                        growth.best_gain(
+                            leaf,
+                            &eligible_order,
+                            eligible_position,
+                            global_position,
+                            request,
+                        )
                     },
                 );
-                growth.release_bins(leaf, candidate.iter().any(Option::is_some));
+                growth.release_bins(leaf, candidate.0.is_some());
                 (candidate, eligible_order, eligible_cursor)
             }
         };
         let (candidates, eligible_order, eligible_cursor) = candidates;
-        gain_queue.extend(candidates.into_iter().flatten());
+        gain_queue.extend(candidates.0);
+        conditional.extend(candidates.1);
         exploration_queue.push_back(PendingExploration {
             node_index,
             cursor: eligible_cursor,
@@ -599,94 +626,160 @@ impl BalancingTreeBuilder {
         score_context: crate::ScoreContext,
         histogram_cache: &BalancingHistogramCache,
         categorical_cache: &BalancingCategoricalCache,
-    ) -> Vec<ExplorationCandidate> {
-        // The two `Option` levels are distinct signals: `Some(_)` means the
-        // fast path handled this coordinate and its answer is final (even
-        // when empty), while `None` means the dtype is not handled there.
-        // Treating "handled, nothing positive" as a fallback would rescan
-        // every numeric coordinate with the slow path and silently restore
-        // the quadratic behaviour.
-        match best_gain_candidate(
-            node,
-            dataset,
-            ascending_rows,
-            eligible_position,
-            eligible_order,
-            &self.config.restrictions,
-            self.config.max_candidate_split_points,
-            histogram_cache,
-            score_context,
-            self.loss.as_ref(),
-        ) {
-            Some(candidate) => candidate.into_iter().collect(),
-            None => coordinate_candidates(
+        request: crate::selection::SelectionRequest,
+    ) -> (Option<ExplorationCandidate>, u64) {
+        let name = &eligible_order.columns[eligible_position];
+        let column = dataset.column(name).unwrap();
+        let kind = eligible_order.kinds[eligible_position];
+        let mut found = GainSelection::new(
+            super::exploration::Winner::new(dataset, ascending_rows, column),
+            request,
+            self.config.restrictions.min_gain,
+        );
+        let marginal = match kind {
+            SplitKind::XSplit => &node.sorted.sorted_x[name],
+            SplitKind::YSplit => &node.sorted.sorted_y[name],
+        };
+        let both_routes = request.policy == crate::selection::SplitSelection::MaxGain
+            || [marginal, &node.sorted.sorted_xy[name]]
+                .iter()
+                .any(|rows| rows.last().is_some_and(|&row| column.is_null(row as usize)));
+        let offer = |boundary: super::exploration::Boundary<'_>,
+                     none_to_left,
+                     left_stats,
+                     right_stats,
+                     gain,
+                     _| {
+            if both_routes || none_to_left {
+                found.offer(
+                    boundary,
+                    crate::selection::CandidateView {
+                        op: boundary.op(),
+                        none_to_left,
+                        left_stats,
+                        right_stats,
+                        gain,
+                    },
+                );
+            }
+        };
+        if column.logical_dtype() == LogicalDType::Categorical {
+            scan_categorical_candidates(
                 node,
                 dataset,
                 ascending_rows,
-                eligible_position,
-                eligible_order,
+                column,
+                kind,
                 &self.config.restrictions,
                 self.config.max_candidate_split_points,
-                histogram_cache,
                 categorical_cache,
                 true,
                 score_context,
                 self.loss.as_ref(),
-            ),
+                offer,
+            );
+        } else {
+            scan_numeric_candidates(
+                node,
+                dataset,
+                column,
+                kind,
+                &self.config.restrictions,
+                self.config.max_candidate_split_points,
+                histogram_cache,
+                score_context,
+                self.loss.as_ref(),
+                offer,
+            );
         }
+        found.finish(kind, eligible_position)
     }
 
-    /// Queue both side winners when one can become ineligible before this leaf is split.
+    /// Keep a conditional winner for the other kind when a budget can expire.
     fn best_gain_splits(
         &self,
         node_index: usize,
         order: &CoordinateOrder,
         eligible_order: &CoordinateOrder,
         kinds: SplitKinds,
-        coordinate_candidates: impl Fn(usize) -> Vec<ExplorationCandidate> + Sync,
-    ) -> [Option<GainCandidate>; 2] {
-        let best = |kinds: SplitKinds| {
-            (0..eligible_order.columns.len())
-                .into_par_iter()
-                .filter(|&position| kinds.allows(eligible_order.kinds[position]))
-                .filter_map(|eligible_position| {
-                    let global_position = global_position(order, eligible_order, eligible_position);
-                    // Equal categorical partitions can route missing values differently.
-                    // Keep the first winner within a coordinate; across coordinates Ord is total.
-                    coordinate_candidates(eligible_position)
-                        .into_iter()
-                        .map(|candidate| GainCandidate {
-                            node_index,
-                            coordinate_position: global_position,
-                            split: candidate.split,
-                            canonical_children: candidate.canonical_children,
-                        })
-                        .fold(None, |best: Option<GainCandidate>, candidate| {
-                            if best.as_ref().is_none_or(|current| candidate > *current) {
-                                Some(candidate)
-                            } else {
-                                best
-                            }
-                        })
-                })
-                .max()
+        selection: crate::selection::SelectionRequest,
+        coordinate: impl Fn(
+            usize,
+            crate::selection::SelectionRequest,
+        ) -> (Option<ExplorationCandidate>, u64)
+        + Sync,
+    ) -> (Option<GainCandidate>, Option<GainCandidate>) {
+        let scan = |position: usize| {
+            let global = global_position(order, eligible_order, position);
+            let (candidate, count) = coordinate(position, selection.for_index(global as u64));
+            candidate.map(|c| {
+                (
+                    GainCandidate {
+                        node_index,
+                        coordinate_position: global,
+                        split: c.split,
+                        canonical_children: c.canonical_children,
+                    },
+                    count,
+                )
+            })
         };
-        if kinds == SplitKinds::ALL
-            && (self.config.max_x_splits.is_some() || self.config.max_y_splits.is_some())
+        let positions = 0..eligible_order.columns.len();
+        if selection.policy == crate::selection::SplitSelection::MaxGain
+            && (!kinds.allow_x
+                || !kinds.allow_y
+                || self.config.max_x_splits.is_none() && self.config.max_y_splits.is_none())
         {
-            [
-                best(SplitKinds {
-                    allow_x: true,
-                    allow_y: false,
-                }),
-                best(SplitKinds {
-                    allow_x: false,
-                    allow_y: true,
-                }),
-            ]
-        } else {
-            [best(kinds), None]
+            return (
+                positions
+                    .into_par_iter()
+                    .filter(|&p| kinds.allows(eligible_order.kinds[p]))
+                    .filter_map(scan)
+                    .map(|(c, _)| c)
+                    .max(),
+                None,
+            );
         }
+        let summaries: Vec<_> = positions
+            .into_par_iter()
+            .map(|p| {
+                kinds
+                    .allows(eligible_order.kinds[p])
+                    .then(|| scan(p))
+                    .flatten()
+            })
+            .collect();
+        let mut sides: [Option<GainCandidate>; 2] = [None, None];
+        let mut counts = [0u64; 2];
+        let mut rng = StdRng::seed_from_u64(selection.for_index(u64::MAX).seed);
+        for (c, count) in summaries.into_iter().flatten() {
+            let side = usize::from(c.split.split_kind == SplitKind::YSplit);
+            let keep = if count > 0 {
+                crate::selection::merge_sample_count(&mut counts[side], count, &mut rng)
+            } else {
+                counts[side] == 0 && sides[side].as_ref().is_none_or(|old| &c > old)
+            };
+            if keep {
+                sides[side] = Some(c);
+            }
+        }
+        let [x, y] = sides;
+        let (x, y) = match (x, y) {
+            (Some(x), Some(y)) => (x, y),
+            (x, y) => return (x.or(y), None),
+        };
+        let y_first = if counts[1] + counts[0] == 0 {
+            y > x
+        } else {
+            let [mut x_count, y_count] = counts;
+            crate::selection::merge_sample_count(&mut x_count, y_count, &mut rng)
+        };
+        let (winner, other) = if y_first { (y, x) } else { (x, y) };
+        let bounded = match winner.split.split_kind {
+            SplitKind::XSplit => self.config.max_x_splits.is_some(),
+            SplitKind::YSplit => self.config.max_y_splits.is_some(),
+        };
+        (Some(winner), bounded.then_some(other))
     }
 }
 
@@ -973,6 +1066,105 @@ mod tests {
                 },
             ),
         ]
+    }
+
+    #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+    struct LeftJointGain;
+    #[typetag::serde(name = "BalancingLeftJointGain")]
+    impl LossFunc for LeftJointGain {
+        fn cell_loss(&self, _: &crate::CellStats, _: crate::ScoreContext) -> f64 {
+            0.
+        }
+        fn gain(
+            &self,
+            _: &crate::CellStats,
+            left: &crate::CellStats,
+            _: &crate::CellStats,
+            _: crate::ScoreContext,
+        ) -> f64 {
+            left.w_xy
+        }
+        fn clone_box(&self) -> Box<dyn LossFunc> {
+            Box::new(self.clone())
+        }
+    }
+
+    #[test]
+    fn uniform_balancing_preserves_admission_fallback_and_each_kind_budget() {
+        let name = target_name("y");
+        let frame = PTFrame::from_columns([
+            (
+                "x",
+                Arc::new(Int64Array::from_iter_values(0..10)) as ArrayRef,
+            ),
+            (
+                name.as_str(),
+                Arc::new(Int64Array::from_iter_values(0..10)) as ArrayRef,
+            ),
+        ])
+        .unwrap();
+        let data = NativeDataset::presorted(&frame, &Default::default()).unwrap();
+        let fit = |bins, seed, floor, rounds, x_cap, y_cap, leaves| {
+            BalancingTreeBuilder {
+                config: BalancingTreeBuilderConfig {
+                    x_max_bins: bins,
+                    y_max_bins: bins,
+                    seed: Some(seed),
+                    max_leaves: Some(leaves),
+                    max_exploration_rounds: rounds,
+                    max_x_splits: x_cap,
+                    max_y_splits: y_cap,
+                    split_selection: crate::selection::SplitSelection::Uniform,
+                    restrictions: SplitRestrictions {
+                        min_gain: floor,
+                        ..BalancingTreeBuilderConfig::default().restrictions
+                    },
+                    ..Default::default()
+                },
+                loss: Box::new(LeftJointGain),
+                registry: Arc::new(DTypeRegistry::default()),
+            }
+            .build(&data)
+            .unwrap()
+            .tree
+        };
+        for bins in [None, Some(16)] {
+            let mut observed = std::collections::BTreeSet::new();
+            for seed in 0..64 {
+                let t = fit(bins, seed, 7., 0, None, None, 2);
+                observed.insert((
+                    t.split_history[0].col_name.clone(),
+                    t.split_history[0].gain as usize,
+                ));
+            }
+            assert_eq!(observed.len(), 6);
+            assert!(observed.iter().all(|(_, g)| (7..=9).contains(g)));
+            assert!(fit(bins, 0, 10., 0, None, None, 3).split_history.is_empty());
+            let fallback = fit(bins, 0, 10., 1, None, None, 3);
+            assert_eq!(fallback.split_history.len(), 1);
+            assert_eq!(fallback.split_history[0].gain, 9.);
+            for (cap_x, cap_y, kind) in [
+                (Some(1), None, SplitKind::XSplit),
+                (None, Some(1), SplitKind::YSplit),
+            ] {
+                for seed in 0..16 {
+                    let t = fit(bins, seed, 0., 0, cap_x, cap_y, 6);
+                    let replay = fit(bins, seed, 0., 0, cap_x, cap_y, 6);
+                    assert_eq!(
+                        format!("{:?}", t.split_history),
+                        format!("{:?}", replay.split_history)
+                    );
+                    assert_eq!(t.split_history.len(), 5);
+                    assert!(
+                        t.split_history
+                            .iter()
+                            .filter(|s| s.split_kind == kind)
+                            .count()
+                            <= 1
+                    );
+                }
+            }
+        }
     }
 
     /// Histogram growth and sorted-list growth build the same trees on every

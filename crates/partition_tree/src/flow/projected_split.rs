@@ -467,7 +467,8 @@ fn scale_mass_fractions(fractions: &[f64], stored_mass: f64) -> Result<Vec<f64>,
     Ok(result)
 }
 
-pub(super) fn find_best_projected_y_split(
+pub(super) fn select_projected_y_split(
+    selection: crate::selection::SelectionRequest,
     node: &Node,
     dataset: &ProjectedFlowDataset<'_>,
     loss: &dyn LossFunc,
@@ -476,18 +477,18 @@ pub(super) fn find_best_projected_y_split(
     max_candidate_split_points: Option<usize>,
     context: crate::loss::ScoreContext,
     #[cfg(feature = "flow-fit-telemetry")] counters: Arc<RoundCounters>,
-) -> Result<Option<SplitPoint>, FitError> {
+) -> Result<crate::selection::SelectionSummary, FitError> {
     let Some(rule) = node.cell.get_rule(flow_target_name()) else {
-        return Ok(None);
+        return Ok(Default::default());
     };
     let Some(rule) = rule.as_any().downcast_ref::<ContinuousInterval>() else {
-        return Ok(None);
+        return Ok(Default::default());
     };
     let Some(row_ids_xy) = node.sorted.sorted_xy.get(flow_target_name()) else {
-        return Ok(None);
+        return Ok(Default::default());
     };
     let Some(row_ids_y) = node.sorted.sorted_y.get(flow_target_name()) else {
-        return Ok(None);
+        return Ok(Default::default());
     };
     let laws = dataset.laws();
     let candidates = target_candidates(
@@ -502,7 +503,7 @@ pub(super) fn find_best_projected_y_split(
         Some(counters.as_ref()),
     )?;
     if candidates.is_empty() {
-        return Ok(None);
+        return Ok(Default::default());
     }
     let cuts = candidates
         .iter()
@@ -520,51 +521,70 @@ pub(super) fn find_best_projected_y_split(
     let joint_fractions = mass_fractions(&joint_scan, node.w_xy)?;
     let left_xy = scale_mass_fractions(&joint_fractions, node.w_xy)?;
     let parent_stats = CellStats::new(node.w_xy, node.w_x, node.w_y, node.cell.target_volume());
-    let mut best = None;
-    let mut best_gain = f64::NEG_INFINITY;
-    for (candidate_index, (candidate, &w_xy_left)) in candidates.iter().zip(&left_xy).enumerate() {
-        let cut = candidate.cut;
-        let w_y_left = candidate.w_y_left;
-        let op = ContinuousSplitOp {
-            threshold: cut,
-            k_candidate: candidate_index,
-            p_xy: 0,
-        };
-        let (left_volume, right_volume) =
-            node.cell
-                .child_target_volumes(flow_target_name(), &op, true);
-        let left_stats = CellStats::new(w_xy_left, node.w_x, w_y_left, left_volume);
-        let right_stats = CellStats::new(
-            node.w_xy - w_xy_left,
-            node.w_x,
-            node.w_y - w_y_left,
-            right_volume,
-        );
-        if !restrictions.is_valid_children(
-            &left_stats,
-            &right_stats,
-            node.depth,
-            node.cell.target_continuous_domain_volume(),
-            node.cell
-                .child_target_continuous_volumes(flow_target_name(), &op, true),
-        ) {
-            continue;
+    let feasible = candidates.iter().zip(&left_xy).enumerate().filter_map(
+        |(candidate_index, (candidate, &w_xy_left))| {
+            let cut = candidate.cut;
+            let w_y_left = candidate.w_y_left;
+            let op = ContinuousSplitOp {
+                threshold: cut,
+                k_candidate: candidate_index,
+                p_xy: 0,
+            };
+            let (left_volume, right_volume) =
+                node.cell
+                    .child_target_volumes(flow_target_name(), &op, true);
+            let left_stats = CellStats::new(w_xy_left, node.w_x, w_y_left, left_volume);
+            let right_stats = CellStats::new(
+                node.w_xy - w_xy_left,
+                node.w_x,
+                node.w_y - w_y_left,
+                right_volume,
+            );
+            if !restrictions.is_valid_children(
+                &left_stats,
+                &right_stats,
+                node.depth,
+                node.cell.target_continuous_domain_volume(),
+                node.cell
+                    .child_target_continuous_volumes(flow_target_name(), &op, true),
+            ) {
+                return None;
+            }
+            let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
+            gain.is_finite()
+                .then_some((op, gain, left_stats, right_stats))
+        },
+    );
+    let floor = restrictions.min_gain;
+    Ok(match selection.policy {
+        crate::selection::SplitSelection::MaxGain => {
+            reduce(feasible, crate::selection::max_gain(floor))
         }
-        let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
-        if gain >= restrictions.min_gain && gain > best_gain {
-            best_gain = gain;
-            best = Some(SplitPoint {
-                col_name: flow_target_name().to_string(),
-                split_kind: SplitKind::YSplit,
-                none_to_left: true,
-                gain,
-                left_stats,
-                right_stats,
-                op: Box::new(op),
-            });
+        crate::selection::SplitSelection::Uniform => {
+            reduce(feasible, crate::selection::uniform(selection, floor))
         }
+    })
+}
+
+fn reduce(
+    candidates: impl Iterator<Item = (ContinuousSplitOp, f64, CellStats, CellStats)>,
+    mut reducer: impl crate::selection::Reducer,
+) -> crate::selection::SelectionSummary {
+    let best = candidates
+        .filter(|(_, gain, _, _)| reducer.retain(*gain, false))
+        .last();
+    crate::selection::SelectionSummary {
+        split: best.map(|(op, gain, left_stats, right_stats)| SplitPoint {
+            col_name: flow_target_name().to_string(),
+            split_kind: SplitKind::YSplit,
+            none_to_left: true,
+            gain,
+            left_stats,
+            right_stats,
+            op: Box::new(op),
+        }),
+        count: reducer.count(),
     }
-    Ok(best)
 }
 
 #[cfg(test)]

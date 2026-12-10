@@ -22,7 +22,7 @@ use crate::dtype_plugin::DTypeRegistry;
 use crate::loss::LossFunc;
 use crate::node::Node;
 use crate::selection::{SelectionRequest, SelectionSummary, SplitSelection};
-use crate::split_result::{SplitKind, SplitPoint, SplitRestrictions};
+use crate::split_result::{SplitKind, SplitRestrictions};
 
 pub trait XSplitStrategy: Send + Sync {
     fn for_children(&self, _kind: SplitKind) -> Option<Arc<dyn XSplitStrategy>> {
@@ -230,14 +230,6 @@ impl SplitSearcher {
             })
             .collect();
         selection.merge(summaries)
-    }
-
-    pub(crate) fn choose_candidate(candidates: Vec<SplitPoint>) -> Option<SplitPoint> {
-        candidates.into_iter().max_by(|a, b| {
-            a.gain
-                .partial_cmp(&b.gain)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
     }
 }
 

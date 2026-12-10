@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::binning::{BinBoundary, BinnedColumn, BinnedColumns, BinningColumn, MISSING_BIN};
-use crate::column_split::{clip_candidate_positions, continuous::interpolate_strictly_between};
+use crate::column_split::continuous::interpolate_strictly_between;
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
 use crate::split_result::{
     ContinuousSplitOp, IntegerSplitOp, QuantizedContinuousSplitOp, SplitKind, SplitOp,
@@ -11,6 +11,41 @@ use crate::split_result::{
 pub(crate) struct BalancingHistogramCache {
     x: Option<Arc<BinnedColumns>>,
     y: Option<Arc<BinnedColumns>>,
+}
+
+/// Visit a clipped range in source order. The uncapped scan needs one pass.
+pub(super) fn visit_clipped<T>(
+    values: impl Iterator<Item = T> + Clone,
+    cap: Option<usize>,
+    mut visit: impl FnMut(T),
+) {
+    let Some(cap) = cap else {
+        values.for_each(visit);
+        return;
+    };
+    let total = values.clone().count();
+    if cap >= total {
+        values.for_each(visit);
+        return;
+    }
+    let mut positions = (0..cap)
+        .map(|i| {
+            if cap == 1 {
+                total / 2
+            } else {
+                i * (total - 1) / (cap - 1)
+            }
+        })
+        .peekable();
+    for (i, value) in values.enumerate() {
+        if positions.peek() == Some(&i) {
+            positions.next();
+            visit(value);
+        }
+        if positions.peek().is_none() {
+            break;
+        }
+    }
 }
 
 impl BalancingHistogramCache {
@@ -38,13 +73,14 @@ impl BalancingHistogramCache {
         self.store(kind).is_some()
     }
 
-    pub(crate) fn numeric_ops(
+    pub(super) fn visit_numeric_ops(
         &self,
         column: &dyn ColumnView,
         kind: SplitKind,
         rows: &[u32],
         max_candidate_split_points: Option<usize>,
-    ) -> Vec<Box<dyn SplitOp>> {
+        visit: impl FnMut(BinBoundaryOp),
+    ) {
         let store = self
             .store(kind)
             .expect("numeric_ops requires histogram mode for this split kind");
@@ -70,26 +106,27 @@ impl BalancingHistogramCache {
             .filter_map(|(index, count)| (*count > 0).then_some(index))
             .collect();
 
-        let candidates: Vec<Box<dyn SplitOp>> = active
-            .windows(2)
-            .filter_map(|pair| {
-                BinBoundaryOp::between(
-                    binned_column.boundaries[pair[0]],
-                    binned_column.boundaries[pair[1]],
-                    prefix[pair[0] + 1] - 1,
-                )
-                .map(BinBoundaryOp::boxed)
-            })
-            .collect();
-        let positions = clip_candidate_positions(
-            &(0..candidates.len()).collect::<Vec<_>>(),
-            max_candidate_split_points,
-        );
+        let boundaries = active.windows(2).filter_map(|pair| {
+            BinBoundaryOp::between(
+                binned_column.boundaries[pair[0]],
+                binned_column.boundaries[pair[1]],
+                prefix[pair[0] + 1] - 1,
+            )
+        });
+        visit_clipped(boundaries, max_candidate_split_points, visit);
+    }
 
-        positions
-            .into_iter()
-            .map(|position| candidates[position].clone())
-            .collect()
+    #[cfg(test)]
+    pub(super) fn numeric_ops(
+        &self,
+        column: &dyn ColumnView,
+        kind: SplitKind,
+        rows: &[u32],
+        cap: Option<usize>,
+    ) -> Vec<BinBoundaryOp> {
+        let mut ops = Vec::new();
+        self.visit_numeric_ops(column, kind, rows, cap, |op| ops.push(op));
+        ops
     }
 
     /// The fitted bins of one numeric coordinate, if this cache bins it.
@@ -158,11 +195,11 @@ impl BinBoundaryOp {
         }
     }
 
-    fn boxed(self) -> Box<dyn SplitOp> {
+    pub(crate) fn boundary(&self) -> usize {
         match self {
-            Self::Continuous(op) => Box::new(op),
-            Self::Integer(op) => Box::new(op),
-            Self::Quantized(op) => Box::new(op),
+            Self::Continuous(op) => op.k_candidate,
+            Self::Integer(op) => op.k_candidate,
+            Self::Quantized(op) => op.k_candidate,
         }
     }
 }
@@ -244,7 +281,10 @@ mod tests {
 
         let active_gap = cache.numeric_ops(x, SplitKind::XSplit, &[0, 1, 8, 9], None);
         assert_eq!(active_gap.len(), 1);
-        assert_eq!(active_gap[0].to_string(), "Continuous(threshold=5.000000)");
+        assert_eq!(
+            active_gap[0].as_op().to_string(),
+            "Continuous(threshold=5.000000)"
+        );
 
         let clipped = cache.numeric_ops(x, SplitKind::XSplit, dataset.sorted_indices("x"), Some(1));
         assert_eq!(clipped.len(), 1);
@@ -252,7 +292,7 @@ mod tests {
         let clipped_active_gap = cache.numeric_ops(x, SplitKind::XSplit, &[0, 1, 8, 9], Some(1));
         assert_eq!(clipped_active_gap.len(), 1);
         assert_eq!(
-            clipped_active_gap[0].to_string(),
+            clipped_active_gap[0].as_op().to_string(),
             "Continuous(threshold=5.000000)",
         );
     }
@@ -288,9 +328,9 @@ mod tests {
         );
 
         assert_eq!(ops.len(), 1);
-        assert!(ops[0].go_left(column, 0, false));
-        assert!(!ops[0].go_left(column, 1, false));
-        assert!(!ops[0].go_left(column, 2, false));
+        assert!(ops[0].as_op().go_left(column, 0, false));
+        assert!(!ops[0].as_op().go_left(column, 1, false));
+        assert!(!ops[0].as_op().go_left(column, 2, false));
     }
 
     #[test]
@@ -315,7 +355,7 @@ mod tests {
             integer_dataset.sorted_indices(target_name("y").as_str()),
             None,
         );
-        assert_eq!(integer_ops[0].to_string(), "Integer(threshold=1)");
+        assert_eq!(integer_ops[0].as_op().to_string(), "Integer(threshold=1)");
 
         let quantized_frame = PTFrame::from_batch(
             record_batch!(
@@ -340,7 +380,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            quantized_ops[0].to_string(),
+            quantized_ops[0].as_op().to_string(),
             "QuantizedContinuous(threshold=0.250000, resolution=0.5)",
         );
     }

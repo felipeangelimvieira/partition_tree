@@ -67,10 +67,6 @@ impl DynRule for CountedRule {
 fn assert_same_split(actual: &SplitPoint, expected: &SplitPoint) {
     assert_eq!(actual.col_name, expected.col_name);
     assert_eq!(actual.op.to_string(), expected.op.to_string());
-    assert_eq!(
-        actual.op.candidate_boundary(),
-        expected.op.candidate_boundary()
-    );
     assert_eq!(actual.none_to_left, expected.none_to_left);
     assert_eq!(actual.gain.to_bits(), expected.gain.to_bits());
     for (a, e) in [

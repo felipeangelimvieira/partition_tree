@@ -6,6 +6,7 @@ use crate::{DatasetView, SplitKind, validate_max_bins};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BalancingTreeBuilderConfig {
+    pub split_selection: crate::selection::SplitSelection,
     pub reference: crate::ReferenceMeasure,
     /// Maximum number of leaves. `None` means that growth has no explicit
     /// leaf-count bound and stops only when no admissible split remains.
@@ -36,6 +37,7 @@ pub struct BalancingTreeBuilderConfig {
 impl Default for BalancingTreeBuilderConfig {
     fn default() -> Self {
         Self {
+            split_selection: Default::default(),
             reference: crate::ReferenceMeasure::Empirical,
             max_leaves: None,
             max_x_splits: None,

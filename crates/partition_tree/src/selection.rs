@@ -47,10 +47,7 @@ impl SelectionRequest {
                 let mut rng = StdRng::seed_from_u64(self.for_index(u64::MAX).seed);
                 let mut result = SelectionSummary::default();
                 for summary in summaries {
-                    result.count += summary.count;
-                    if result.count == summary.count
-                        || rng.random_range(0..result.count) < summary.count
-                    {
+                    if merge_sample_count(&mut result.count, summary.count, &mut rng) {
                         result.split = summary.split;
                     }
                 }
@@ -58,6 +55,11 @@ impl SelectionRequest {
             }
         }
     }
+}
+
+pub(crate) fn merge_sample_count(count: &mut u64, incoming: u64, rng: &mut StdRng) -> bool {
+    *count += incoming;
+    incoming > 0 && (*count == incoming || rng.random_range(0..*count) < incoming)
 }
 
 /// A finite-scored partition borrowed for the duration of one visit.

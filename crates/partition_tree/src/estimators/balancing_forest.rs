@@ -126,6 +126,7 @@ impl BalancingPartitionForest {
 
     fn build_config(&self) -> BalancingTreeBuilderConfig {
         BalancingTreeBuilderConfig {
+            split_selection: Default::default(),
             reference: self.reference_measure,
             max_leaves: self.max_leaves,
             max_x_splits: self.max_x_splits,
