@@ -95,10 +95,10 @@ The final reviewer must distinguish measured evidence from extrapolation. These 
 
 **Interfaces:** Produces baseline results and final concrete scanner/reducer/measure signatures for subsequent workers. No source changes before baseline capture finishes.
 
-- [ ] Run `cargo test --locked --release -p partition_tree`; record preexisting failures and environment limits.
-- [ ] Run `estimator_performance` serially with `--nocapture`, plus `search_allocations`; retain predictive, timing and heap evidence. Obtain representative Criterion baselines when affordable.
-- [ ] Independently review this design against actual scan, categorical, loss, Flow, builder, and plugin interfaces. Resolve concrete interface conflicts in the ledger before source implementation.
-- [ ] Gate 1: reviewer approves architecture and the baseline comparison matrix. Missing required performance cases must be added before their source path changes.
+- [x] Run `cargo test --locked --release -p partition_tree`; record preexisting failures and environment limits.
+- [x] Run `estimator_performance` serially with `--nocapture`, plus `search_allocations`; retain predictive, timing and heap evidence. Obtain representative Criterion baselines when affordable.
+- [x] Independently review this design against actual scan, categorical, loss, Flow, builder, and plugin interfaces. Resolve concrete interface conflicts in the ledger before source implementation.
+- [x] Gate 1: reviewer approves architecture and the baseline comparison matrix. Missing required performance cases must be added before their source path changes.
 
 ## Task 2: Separate measure interpretation and scalar leaf/scoring formulas
 
@@ -106,11 +106,11 @@ The final reviewer must distinguish measured evidence from extrapolation. These 
 
 **Interfaces:** Introduce an explicit `ReferenceMeasure` configuration/context (geometric or empirical Y) used by scanners and built-in scoring. Keep `CellStats`. Replace `uses_empirical_y_measure` callers directly. Reuse the existing `regularized_ratio`/`realized_cell_score` rather than duplicate formulas.
 
-- [ ] Write observable tests separating the same objective under geometric and empirical reference, including categorical reference ordering, weighted normalization, and zero masses.
-- [ ] Implement explicit measure wiring through all affected callers. Introduce a small scalar leaf-realization helper only where current prediction and scoring duplicate the same formula.
-- [ ] Verify realized versus surrogate Flow scoring modes and regularization against existing tests; preserve floors and cross-slice normalization semantics.
-- [ ] Run focused tests and full Rust suite once, format, self-review, commit, and report commands/results.
-- [ ] Gate 2: independent spec and numerical-quality review. Fix important findings before Task 3.
+- [x] Write observable tests separating the same objective under geometric and empirical reference, including categorical reference ordering, weighted normalization, and zero masses.
+- [x] Implement explicit measure wiring through all affected callers. Introduce a small scalar leaf-realization helper only where current prediction and scoring duplicate the same formula.
+- [x] Verify realized versus surrogate Flow scoring modes and regularization against existing tests; preserve floors and cross-slice normalization semantics.
+- [x] Run focused tests and full Rust suite once, format, self-review, commit, and report commands/results.
+- [x] Gate 2: independent spec and numerical-quality review. Fix important findings before Task 3.
 
 ## Task 3: Stream standard candidates into modular selection
 
@@ -118,12 +118,12 @@ The final reviewer must distinguish measured evidence from extrapolation. These 
 
 **Interfaces:** Define borrowed candidate context/view, owned winner materialization, maximum and uniform reducers, and merge summaries. Replace winner-only search interfaces. `SplitSearcher` owns eligible-column tasks and deterministic policy dispatch; scanners own enumeration/stat accumulation.
 
-- [ ] Test exhaustive small-column maximum and uniform populations, including a nonmaximum threshold being selected, unequal candidate counts per column, missing routing multiplicity, deterministic ties, and plugin visitation.
-- [ ] Implement reducers with local state and correct parallel merges. Define independent stable sampling randomness; keep argmax RNG consumption unchanged.
-- [ ] Convert all four exact column scanners and histogram X scans. Preserve moving cursors, bin reuse, category prefix preparation and lazy operation materialization.
-- [ ] Separate numerical/structural feasibility from gain admission. Replace wrapper overloads with a coherent context-based search call; update every caller and test.
-- [ ] Verify focused tests, allocation scaling, all Rust tests, and representative standard benchmarks; self-review and commit.
-- [ ] Gate 3: independent selection-probability, object-safety, allocation and default-behavior review.
+- [x] Test exhaustive small-column maximum and uniform populations, including a nonmaximum threshold being selected, unequal candidate counts per column, missing routing multiplicity, deterministic ties, and plugin visitation.
+- [x] Implement reducers with local state and correct parallel merges. Define independent stable sampling randomness; keep argmax RNG consumption unchanged.
+- [x] Convert all four exact column scanners and histogram X scans. Preserve moving cursors, bin reuse, category prefix preparation and lazy operation materialization.
+- [x] Separate numerical/structural feasibility from gain admission. Replace wrapper overloads with a coherent context-based search call; update every caller and test.
+- [x] Verify focused tests, allocation scaling, all Rust tests, and representative standard benchmarks; self-review and commit.
+- [x] Gate 3: independent selection-probability, object-safety, allocation and default-behavior review.
 
 ## Task 4: Integrate balancing and projected Flow selection
 
@@ -131,12 +131,12 @@ The final reviewer must distinguish measured evidence from extrapolation. These 
 
 **Interfaces:** All scanners feed the shared candidate/reducer contract. Balancing admission/ties retain gain versus exploration semantics, coordinate order, imbalance, and lazy canonical metadata. Projected integration remains fallible and may route laws into both children.
 
-- [ ] Test projected candidate selection, additive target mass and crossing laws; balancing sorted/histogram equivalent candidate statistics and exploration fallback budgets.
-- [ ] Adapt sorted and histogram balancing scans and reducers without collecting all candidates or eagerly running exploration searches.
-- [ ] Adapt projected Y scans and X candidate composition; use consuming child propagation where parent ownership permits it.
-- [ ] Verify default golden/quality tests and new sampling behavior; benchmark balancing and projected Flow paths against baseline.
-- [ ] Self-review, commit, and report numerical/performance evidence.
-- [ ] Gate 4: independent review of histogram subtraction, canonical ties, exploration laziness, projected overlap, and policy composition.
+- [x] Test projected candidate selection, additive target mass and crossing laws; balancing sorted/histogram equivalent candidate statistics and exploration fallback budgets.
+- [x] Adapt sorted and histogram balancing scans and reducers without collecting all candidates or eagerly running exploration searches.
+- [x] Adapt projected Y scans and X candidate composition; use consuming child propagation where parent ownership permits it.
+- [x] Verify default golden/quality tests and new sampling behavior; benchmark balancing and projected Flow paths against baseline.
+- [x] Self-review, commit, and report numerical/performance evidence.
+- [x] Gate 4: independent review of histogram subtraction, canonical ties, exploration laziness, projected overlap, and policy composition.
 
 ## Task 5: Share growth bookkeeping and expose final configuration
 
@@ -144,12 +144,12 @@ The final reviewer must distinguish measured evidence from extrapolation. These 
 
 **Interfaces:** Shared fitted-node/arena split commitment and X/Y budget state; compact shared best-first driver for standard/projected growth where justified. `SplitSelection` has `MaxGain` and `Uniform` choices; Python uses `split_selection="max_gain"|"uniform"`, validated and round-trippable. Existing estimators default to maximum gain. Balancing exploration fallback retains its explicit policy.
 
-- [ ] Test global X/Y budgets, stale-candidate invalidation, max-leaf limits, sampling search lifetime, and native/Python configuration round trips with predictions.
-- [ ] Share arena bookkeeping and standard/projected scheduling without erasing specialized backend state or error propagation. Preserve per-node histogram strategy inheritance.
-- [ ] Wire implemented policies through each estimator family and all applicable Python frameworks; honor sklearn constructor/get_params conventions and clone behavior.
-- [ ] Update documentation and final persisted configuration directly. Replace superseded signatures/exports rather than keeping compatibility overloads.
-- [ ] Rebuild PyO3, run native binding, adapter, integration and Rust suites; self-review, commit, report.
-- [ ] Gate 5: independent end-to-end API, growth correctness, and scope/duplication review.
+- [x] Test global X/Y budgets, stale-candidate invalidation, max-leaf limits, sampling search lifetime, and native/Python configuration round trips with predictions.
+- [x] Share arena bookkeeping and standard/projected scheduling without erasing specialized backend state or error propagation. Preserve per-node histogram strategy inheritance.
+- [x] Wire implemented policies through each estimator family and all applicable Python frameworks; honor sklearn constructor/get_params conventions and clone behavior.
+- [x] Update documentation and final persisted configuration directly. Replace superseded signatures/exports rather than keeping compatibility overloads.
+- [x] Rebuild PyO3, run native binding, adapter, integration and Rust suites; self-review, commit, report.
+- [x] Gate 5: independent end-to-end API, growth correctness, and scope/duplication review.
 
 ## Task 6: Final predictive and performance acceptance gate
 
@@ -157,16 +157,20 @@ The final reviewer must distinguish measured evidence from extrapolation. These 
 
 **Interfaces:** Produces a reproducible baseline/final comparison table and independent whole-branch verdict. No gate passes on source inspection alone.
 
-- [ ] Run `cargo fmt --all -- --check` and `cargo test --locked --release -p partition_tree`, including relevant heap/allocation and predictive tests.
-- [ ] Rebuild native extension in the available supported Python environment; run `pyo3_partition_tree/tests/`, `partition_tree/tests/`, and root `tests/`. Record unavailable environments/dependencies explicitly.
-- [ ] Repeat the baseline matrix serially, same settings and seeds. Compare held-out likelihood, representative predictions, tree complexity, fit/predict medians, peak heap, and allocation scaling. Investigate and fix any confirmed >5% regression.
-- [ ] Run representative Criterion comparisons for standard, balancing and Flow; ensure projected and categorical paths have actual measurements.
-- [ ] Dispatch an independent whole-branch reviewer with the plan, complete diff, stage reports and measured comparison. Require separate predictive-quality, runtime-quality, spec and maintainability verdicts.
-- [ ] Fix blocking findings, rerun affected measurements/tests, and obtain scoped re-review. Record any unmet gate as unmet; do not claim completion until required checks pass.
-- [ ] Commit final evidence/docs. Leave branch ready for review without pushing or merging.
+- [x] Run `cargo fmt --all -- --check` and `cargo test --locked --release -p partition_tree`, including relevant heap/allocation and predictive tests.
+- [x] Rebuild native extension in the available supported Python environment; run `pyo3_partition_tree/tests/`, `partition_tree/tests/`, and root `tests/`. Record unavailable environments/dependencies explicitly.
+- [x] Repeat the baseline matrix serially, same settings and seeds. Compare held-out likelihood, representative predictions, tree complexity, fit/predict medians, peak heap, and allocation scaling. Investigate and fix any confirmed >5% regression.
+- [x] Run representative Criterion comparisons for standard, balancing and Flow; ensure projected and categorical paths have actual measurements.
+- [x] Dispatch an independent whole-branch reviewer with the plan, complete diff, stage reports and measured comparison. Require separate predictive-quality, runtime-quality, spec and maintainability verdicts.
+- [x] Fix blocking findings, rerun affected measurements/tests, and obtain scoped re-review. Record any unmet gate as unmet; do not claim completion until required checks pass.
+- [x] Commit final evidence/docs. Leave branch ready for review without pushing or merging.
 
 ## Execution and review protocol
 
 One source implementer at a time because these stages share interfaces. Read-only baseline/design work may run concurrently. Each implementer receives this file, its task brief, baseline SHA, and prior gate decisions. Implementers self-review and commit but do not spawn reviewers. The controller dispatches a fresh reviewer for each major stage with the full stage diff and test report. Critical/important findings block dependent stages until fixed and re-reviewed.
 
 Track baseline, task ranges, gate verdicts, and any design rulings in the per-plan SDD ledger. Keep benchmark raw logs outside product source; commit a concise evidence summary with exact commands and limitations. No migration-history comments or absence tests in source.
+
+## Completion
+
+Implemented and independently approved through source commit `4dd83b95`. Every stage passed its review gate after required corrections. The final specification, predictive, runtime and maintainability verdicts passed. See [acceptance evidence](2026-12-10-modular-tree-growth-evidence.md) for measurements, the documented projected Flow numerical correction, decisions and coverage limits. The branch and existing worktree are preserved; no push or merge was performed.
