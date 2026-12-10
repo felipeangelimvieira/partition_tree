@@ -69,6 +69,8 @@ Do not implement speculative pruning. The contract may support early termination
 
 Move reference Y interpretation out of objective introspection into explicit configuration/context. Map estimator defaults to geometric or empirical reference consistently in scanning, category ordering, scoring, prediction, and serialization. Reuse `CellStats`; avoid redundant conversions or a second mass accumulator.
 
+Concrete scoring interface: `ScoreContext { reference: ReferenceMeasure, normalization_mass: f64 }` replaces the scalar normalization argument to `LossFunc::cell_loss` and `LossFunc::gain`. `ReferenceMeasure` has geometric and empirical Y variants. Built-in forward objectives evaluate either measure through this context; inverse objectives retain their empirical interpretation. Custom objectives receive the context and may override gain. Builders own the context; categorical scans use the same reference for ordering. Balancing validates its empirical context rather than inferring it through a loss hook.
+
 Keep objective scoring and leaf realization related but independently configured. Realized scoring uses the same pure regularized-ratio and damping formulas as prediction. Unconstrained scoring remains a deliberate surrogate. Keep numerical fallback protections and stable built-in gain calculations. Minimum gain is admission; child mass/depth/geometry restrictions are feasibility.
 
 ### Growth and public API
