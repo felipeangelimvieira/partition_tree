@@ -255,3 +255,55 @@ fn weighted_categorical_routes_match_joint_and_marginal_rows() {
         assert_eq!(count, if col.is_target() { 4 } else { 2 });
     }
 }
+
+#[test]
+fn excluded_categorical_levels_retain_routed_joint_mass() {
+    let frame = PTFrame::from_columns([(
+        "x",
+        Arc::new(StringArray::from(vec![
+            Some("a"),
+            Some("b"),
+            Some("c"),
+            None,
+        ])) as ArrayRef,
+    )])
+    .unwrap();
+    let dataset = NativeDataset::presorted(&frame, &Default::default())
+        .unwrap()
+        .with_measure_weights([
+            Some(vec![0., 0., 1., 1e17]),
+            Some(vec![1., 1., 0., 1.]),
+            None,
+        ])
+        .unwrap();
+    let node = root(&dataset, &DTypeRegistry::default());
+    let col = dataset.column("x").unwrap();
+    let ctx = ColumnScanContext {
+        node: &node,
+        cell: &node.cell,
+        col,
+        split_kind: SplitKind::XSplit,
+        dataset: &dataset,
+        loss: &LeftMass,
+        restrictions: &SplitRestrictions {
+            min_samples_xy: 1.,
+            ..Default::default()
+        },
+        max_candidate_split_points: None,
+        context: ReferenceMeasure::Geometric.context(node.w_xy),
+        first_occurrence: false,
+    };
+    for policy in [SplitSelection::MaxGain, SplitSelection::Uniform] {
+        let summary =
+            CategoricalColumnSplitSearcher.select(&ctx, SelectionRequest { policy, seed: 0 });
+        assert_eq!(summary.count, 1);
+        let split = summary.split.unwrap();
+        assert!(split.none_to_left);
+        let right: f64 = (0..dataset.n_rows())
+            .filter(|&i| !split.op.go_left(col, i, split.none_to_left))
+            .map(|i| dataset.weights_xy()[i])
+            .sum();
+        assert_eq!(right, 1.);
+        assert_eq!(split.right_stats.w_xy, right);
+    }
+}

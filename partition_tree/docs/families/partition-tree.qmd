@@ -26,8 +26,10 @@ several such laws when you want to reduce sensitivity to any one partition.
   and marginal support floors. `min_samples_split` governs whether a parent
   can be split.
 - `x_split_backend="histogram"` limits numeric feature thresholds to a fitted
-  grid controlled by `x_max_bins`. Use `"exact"` to search distinct numeric
-  feature values.
+  grid controlled by `x_max_bins`. For continuous features, the histogram search
+  keeps bin gaps of at least machine epsilon with a representable interior
+  midpoint. It excludes adjacent floating-point values before applying the
+  candidate limit. Use `"exact"` to search distinct numeric feature values.
 - `boundaries_expansion_factor` pads bounded numeric support. Use
   `dtype_overrides` to choose continuous or quantized handling where the
   regressor supports it.

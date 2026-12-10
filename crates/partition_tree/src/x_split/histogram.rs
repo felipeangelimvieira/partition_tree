@@ -329,12 +329,17 @@ impl HistogramXSplitStrategy {
     }
 }
 
+fn histogram_midpoint(left: f64, right: f64) -> Option<f64> {
+    let midpoint = left.midpoint(right);
+    (right - left >= f64::EPSILON && left < midpoint && midpoint < right).then_some(midpoint)
+}
+
 pub(crate) fn is_valid_candidate_boundary(left: BinBoundary, right: BinBoundary) -> bool {
     match (left, right) {
         (
             BinBoundary::Numeric { v_hi: left_hi, .. },
             BinBoundary::Numeric { v_lo: right_lo, .. },
-        ) => (left_hi - right_lo).abs() >= f64::EPSILON,
+        ) => histogram_midpoint(left_hi, right_lo).is_some(),
         (BinBoundary::Integer { .. }, BinBoundary::Integer { .. })
         | (BinBoundary::Quantized { .. }, BinBoundary::Quantized { .. }) => true,
         _ => unreachable!("histogram numeric boundary kind mismatch"),
@@ -350,7 +355,8 @@ pub(crate) fn split_op(
     match (left, right) {
         (BinBoundary::Numeric { v_hi, .. }, BinBoundary::Numeric { v_lo, .. }) => {
             Box::new(ContinuousSplitOp {
-                threshold: 0.5 * (v_hi + v_lo),
+                threshold: histogram_midpoint(v_hi, v_lo)
+                    .expect("retained histogram cut has an interior midpoint"),
                 k_candidate: candidate_index,
                 p_xy,
             })
@@ -1208,6 +1214,50 @@ mod tests {
             let histogram = histogram_x_candidate(&strategy, &dataset, &node);
 
             assert_candidates_equivalent(&node, &dataset, &histogram, &exact);
+        }
+    }
+
+    #[test]
+    fn finite_histogram_cuts_preserve_routed_masses() {
+        for values in [
+            vec![1.0, 1.0_f64.next_up(), 3.0],
+            vec![1.0e308, 1.5e308],
+            vec![-1.5e308, -1.0e308],
+            vec![-1.5e308, 1.5e308],
+        ] {
+            let frame =
+                PTFrame::from_columns([("x", Arc::new(Float64Array::from(values)) as ArrayRef)])
+                    .unwrap();
+            let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
+            let node = Node::root(&dataset, root_cell(&dataset));
+            let strategy = HistogramXSplitStrategy::fit(&dataset, 4).unwrap();
+            let col = dataset.column("x").unwrap();
+            let ctx = crate::column_split::ColumnScanContext {
+                node: &node,
+                cell: &node.cell,
+                col,
+                split_kind: SplitKind::XSplit,
+                dataset: &dataset,
+                loss: &ZeroGainLoss,
+                restrictions: &SplitRestrictions::default(),
+                context: crate::ReferenceMeasure::Geometric.context(node.w_xy),
+                max_candidate_split_points: None,
+                first_occurrence: false,
+            };
+            for policy in [
+                crate::selection::SplitSelection::MaxGain,
+                crate::selection::SplitSelection::Uniform,
+            ] {
+                let summary =
+                    strategy.select(&ctx, crate::selection::SelectionRequest { policy, seed: 0 });
+                assert_eq!(summary.count, 1);
+                let split = summary.split.unwrap();
+                let n_left = (0..dataset.n_rows())
+                    .filter(|&i| split.op.go_left(col, i, split.none_to_left))
+                    .count();
+                assert_eq!(split.left_stats.w_x, n_left as f64);
+                assert_eq!(split.right_stats.w_xy, (dataset.n_rows() - n_left) as f64);
+            }
         }
     }
 

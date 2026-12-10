@@ -124,16 +124,19 @@ impl super::BuiltInScanner for CategoricalColumnSplitSearcher {
             }
         }
 
-        // Build active category list with (cat, a_c, b_c, r_c, wy_c)
-        let mut cats: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
+        // Store category code, joint weight, raw marginal weight and ordering score.
+        let mut cats: Vec<(usize, f64, f64, f64)> = Vec::new();
         for (&cat, &b) in &map_b {
             if b <= 0.0 {
                 continue;
             }
             let a = map_a.remove(&cat).unwrap_or(0.0);
             let r = a / b;
-            let wy = *map_wy.get(&cat).unwrap_or(&0.0);
-            cats.push((cat, a, b, r, wy));
+            let marginal = match split_kind {
+                SplitKind::XSplit => b,
+                SplitKind::YSplit => map_wy[&cat],
+            };
+            cats.push((cat, a, marginal, r));
         }
 
         if cats.len() < 2 {
@@ -162,13 +165,21 @@ impl super::BuiltInScanner for CategoricalColumnSplitSearcher {
                 })
         });
 
-        // 2) Prefix sums
-        let a_pref = cumsum(cats.iter().map(|c| c.1));
-        let b_pref = cumsum(cats.iter().map(|c| c.2));
-        let wy_pref = cumsum(cats.iter().map(|c| c.4));
-        let a_total = *a_pref.last().unwrap();
-        let b_total = *b_pref.last().unwrap();
-        let wy_total = *wy_pref.last().unwrap();
+        // A category outside the ordered family always routes right.
+        let excluded_xy: f64 = if map_a.is_empty() {
+            0.0
+        } else {
+            sxy.iter()
+                .filter(|&&row| {
+                    col.get_cat(row as usize)
+                        .is_some_and(|cat| map_a.contains_key(&cat))
+                })
+                .map(|&row| weights_xy[row as usize])
+                .sum()
+        };
+        // Accumulate each side independently so a large prefix cannot erase a small child.
+        let joint_suffix = cumsum(cats.iter().rev().map(|cat| cat.1));
+        let marginal_suffix = cumsum(cats.iter().rev().map(|cat| cat.2));
 
         // Parent stats
         let vol_parent = cell.target_volume();
@@ -199,62 +210,35 @@ impl super::BuiltInScanner for CategoricalColumnSplitSearcher {
                 subset_left: HashSet::with_capacity(cats.len()),
             };
             let mut prefix_end = 0;
+            let mut joint_prefix = 0.0;
+            let mut marginal_prefix = 0.0;
             // 3) Scan prefix splits
             for &t in &candidate_positions {
                 while prefix_end <= t {
-                    cat_op.subset_left.insert(cats[prefix_end].0);
+                    let cat = &cats[prefix_end];
+                    cat_op.subset_left.insert(cat.0);
+                    joint_prefix += cat.1;
+                    marginal_prefix += cat.2;
                     prefix_end += 1;
                 }
                 if !BOTH_ROUTES && !has_nulls && !none_to_left {
                     continue;
                 }
-                let a_left = a_pref[t] + if none_to_left { missing_xy } else { 0.0 };
-                let b_left = b_pref[t] + if none_to_left { missing_marginal } else { 0.0 };
-                // Levels without a positive ordering mass always route right.
-                let a_right = if map_a.is_empty() {
-                    (a_total - a_pref[t]) + if none_to_left { 0.0 } else { missing_xy }
-                } else {
-                    node.w_xy - a_left
+                let suffix_index = cats.len() - t - 2;
+                let w_xy_left = joint_prefix + if none_to_left { missing_xy } else { 0.0 };
+                let w_xy_right = joint_suffix[suffix_index]
+                    + excluded_xy
+                    + if none_to_left { 0.0 } else { missing_xy };
+                let marginal_left =
+                    marginal_prefix + if none_to_left { missing_marginal } else { 0.0 };
+                let marginal_right = marginal_suffix[suffix_index]
+                    + if none_to_left { 0.0 } else { missing_marginal };
+                let (w_x_left, w_x_right, w_y_left, w_y_right) = match split_kind {
+                    SplitKind::XSplit => (marginal_left, marginal_right, node.w_y, node.w_y),
+                    SplitKind::YSplit => (node.w_x, node.w_x, marginal_left, marginal_right),
                 };
-                let b_right =
-                    (b_total - b_pref[t]) + if none_to_left { 0.0 } else { missing_marginal };
-                let wy_left = wy_pref[t] + if none_to_left { missing_marginal } else { 0.0 };
-                let wy_right =
-                    (wy_total - wy_pref[t]) + if none_to_left { 0.0 } else { missing_marginal };
-
-                let (
-                    w_xy_left,
-                    w_xy_right,
-                    w_x_left,
-                    w_x_right,
-                    w_y_left,
-                    w_y_right,
-                    vol_left,
-                    vol_right,
-                ) = match split_kind {
-                    SplitKind::XSplit => {
-                        let (vl, vr) = fixed_target_volumes.unwrap_or_else(|| {
-                            cell.child_target_volumes(col_name, &cat_op, none_to_left)
-                        });
-                        (a_left, a_right, b_left, b_right, node.w_y, node.w_y, vl, vr)
-                    }
-                    SplitKind::YSplit => {
-                        // For Y-split on categorical target: w_x unchanged,
-                        // volumes come from the rule split (category counts).
-                        //
-                        // `w_y` is the *empirical* Y-weight (Σ weights_y), not
-                        // `b_left`/`b_right`: under a geometric Y-measure those
-                        // are category counts, and feeding them to `w_y` turns
-                        // `min_samples_y` into a minimum-categories-per-child
-                        // rule. Under an empirical reference the two coincide.
-                        let (vl, vr) = fixed_target_volumes.unwrap_or_else(|| {
-                            cell.child_target_volumes(col_name, &cat_op, none_to_left)
-                        });
-                        (
-                            a_left, a_right, node.w_x, node.w_x, wy_left, wy_right, vl, vr,
-                        )
-                    }
-                };
+                let (vol_left, vol_right) = fixed_target_volumes
+                    .unwrap_or_else(|| cell.child_target_volumes(col_name, &cat_op, none_to_left));
 
                 let left_stats = CellStats::new(w_xy_left, w_x_left, w_y_left, vol_left);
                 let right_stats = CellStats::new(w_xy_right, w_x_right, w_y_right, vol_right);
