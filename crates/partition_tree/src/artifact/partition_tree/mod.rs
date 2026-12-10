@@ -11,9 +11,8 @@ use crate::{
         },
         partition_options::{self, FitOptions},
         tree::v0::{
-            DTypeOverrideV0, LossSpecV0, PartitionTreeStateV0, XSplitBackendV0,
-            dtype_overrides_from_runtime, dtype_overrides_into_runtime,
-            validate_partition_float_params,
+            DTypeOverrideV0, PartitionTreeStateV0, XSplitBackendV0, dtype_overrides_from_runtime,
+            dtype_overrides_into_runtime, validate_partition_float_params,
         },
         wire::{LoadBudget, WireVec},
     },
@@ -40,7 +39,6 @@ pub(crate) struct PartitionTreeParamsV0 {
     max_candidate_split_points: Option<u64>,
     x_split_backend: XSplitBackendV0,
     x_max_bins: u64,
-    loss: LossSpecV0,
     seed: Option<u64>,
     dtype_overrides: WireVec<DTypeOverrideV0>,
 }
@@ -86,9 +84,6 @@ impl PartitionTreeParamsV0 {
                 .map_err(SaveError::not_representable)?,
             x_split_backend: params.x_split_backend.into(),
             x_max_bins: u64::try_from(params.x_max_bins).map_err(SaveError::not_representable)?,
-            loss: LossSpecV0::try_from_runtime(partition_options::base_loss(
-                params.loss.as_deref(),
-            ))?,
             seed: params.seed,
             dtype_overrides: dtype_overrides_from_runtime(&params.dtype_overrides)?,
         })
@@ -146,7 +141,7 @@ impl PartitionTreeParamsV0 {
             max_candidate_split_points,
             x_split_backend: self.x_split_backend.into(),
             x_max_bins,
-            loss: self.loss.into_runtime(budget)?,
+            loss: None,
             seed: self.seed,
             dtype_overrides: dtype_overrides_into_runtime(self.dtype_overrides, options, budget)?,
         })
@@ -207,6 +202,7 @@ impl ArtifactV0 {
             &mut params.max_y_splits,
             &mut params.n_jobs,
             &mut params.loss,
+            budget,
         )?;
         let fitted = self
             .fitted

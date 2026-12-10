@@ -21,7 +21,7 @@ use crate::balancing::{
 use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::dtype_plugin::DTypeRegistry;
 use crate::estimators::target_join::{align_target_columns, join_targets};
-use crate::loss::{BalancedLogLoss, LossFunc};
+use crate::loss::{LossFunc, SplitObjective};
 use crate::predict::{
     DensityRatioCell, DensityRatioNormalization, PiecewiseDensityRatioDistribution,
 };
@@ -159,7 +159,7 @@ impl BalancingPartitionForest {
     fn resolved_loss(&self) -> Box<dyn LossFunc> {
         match &self.loss {
             Some(loss) => loss.clone_box(),
-            None => Box::new(BalancedLogLoss),
+            None => Box::new(SplitObjective::Nll),
         }
     }
 

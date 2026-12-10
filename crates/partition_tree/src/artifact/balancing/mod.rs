@@ -7,12 +7,12 @@ use crate::artifact::{
         ProvenanceV0, invalid_artifact, profile_id, read_artifact_file, validate_payload_profile,
         write_artifact_file,
     },
-    partition_options::{FitOptions, base_loss},
+    partition_options::FitOptions,
     tree::{
         growth_v0::{GrowthTreeV0, cell_clone_cost, index},
         v0::{
-            CompactRuleV0, DTypeOverrideV0, LossSpecV0, PredictionSchemaV0,
-            dtype_overrides_from_runtime, dtype_overrides_into_runtime,
+            CompactRuleV0, DTypeOverrideV0, PredictionSchemaV0, dtype_overrides_from_runtime,
+            dtype_overrides_into_runtime,
         },
     },
     wire::{LoadBudget, WireString, WireVec},
@@ -50,7 +50,6 @@ struct Params {
     x_max_bins: Option<u64>,
     y_max_bins: Option<u64>,
     normalization: WireString,
-    loss: LossSpecV0,
     dtype_overrides: WireVec<DTypeOverrideV0>,
     fit: FitOptions,
 }
@@ -79,7 +78,6 @@ macro_rules! params {
             x_max_bins: m.x_max_bins.map(|x| x as u64),
             y_max_bins: m.y_max_bins.map(|x| x as u64),
             normalization: m.normalization.clone().into(),
-            loss: LossSpecV0::try_from_runtime(base_loss(m.loss.as_deref()))?,
             dtype_overrides: dtype_overrides_from_runtime(&m.dtype_overrides)?,
             fit: FitOptions::from_runtime(
                 m.split_selection,
@@ -111,7 +109,6 @@ macro_rules! restore_params {
         m.x_max_bins = p.x_max_bins.map(size).transpose()?;
         m.y_max_bins = p.y_max_bins.map(size).transpose()?;
         m.normalization = p.normalization.into_inner();
-        m.loss = p.loss.into_runtime($b)?;
         m.dtype_overrides = dtype_overrides_into_runtime(p.dtype_overrides, $o, $b)?;
         p.fit.restore(
             &mut m.split_selection,
@@ -120,6 +117,7 @@ macro_rules! restore_params {
             &mut m.max_y_splits,
             &mut m.n_jobs,
             &mut m.loss,
+            $b,
         )?;
         m.build_config_for_validation()
             .map_err(|e| invalid_artifact("params", e))?;
@@ -521,9 +519,7 @@ impl Fitted {
                     .unwrap_or_default()
                     .into_boxed_slice(),
             });
-            root_rules.push(CompactRuleV0::try_from_runtime(
-                &CompactRule::try_from_dyn_rule(r)?,
-            )?);
+            root_rules.push(CompactRuleV0::from(&CompactRule::try_from_dyn_rule(r)?));
         }
         let schema = PredictionSchema::try_from_axes(axes, &LoadOptions::default())
             .map_err(SaveError::not_representable)?;
@@ -685,7 +681,7 @@ struct ForestRecord {
     fitted: Option<Fitted>,
 }
 
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 
 impl ModelPersistence for BalancingPartitionTree {
     const MODEL_KIND: ModelKind = ModelKind::BalancingPartitionTree;

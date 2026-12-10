@@ -9,30 +9,43 @@ use super::{
     model::invalid_artifact,
     wire::LoadBudget,
 };
-use crate::loss::{DensityRatioSquaredError, InverseWeightSquaredError, LossFunc};
+use crate::loss::{InverseWeightSquaredError, LossFunc, SplitObjective};
 use crate::parallelism::WorkerBudget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-enum QuadraticLoss {
-    DensityRatio,
-    InverseWeight,
+enum LossSpec {
+    Objective(SplitObjective),
+    InverseWeightSquaredError,
 }
 
-impl QuadraticLoss {
-    fn from_loss(loss: Option<&dyn LossFunc>) -> Option<Self> {
-        let ty = loss?.type_id();
-        if ty == TypeId::of::<DensityRatioSquaredError>() {
-            Some(Self::DensityRatio)
-        } else if ty == TypeId::of::<InverseWeightSquaredError>() {
-            Some(Self::InverseWeight)
-        } else {
-            None
+impl LossSpec {
+    fn from_runtime(loss: &dyn LossFunc) -> Result<Self, SaveError> {
+        if loss.type_id() == TypeId::of::<InverseWeightSquaredError>() {
+            return Ok(Self::InverseWeightSquaredError);
+        }
+        if loss.type_id() == TypeId::of::<SplitObjective>() {
+            if let Some(objective) = loss.split_objective() {
+                objective.validate().map_err(SaveError::not_representable)?;
+                return Ok(Self::Objective(objective));
+            }
+        }
+        Err(SaveError::not_representable(
+            "custom loss cannot be represented in a model artifact",
+        ))
+    }
+
+    fn into_runtime(self, budget: &mut LoadBudget) -> Result<Box<dyn LossFunc>, LoadError> {
+        match self {
+            Self::Objective(objective) => {
+                objective
+                    .validate()
+                    .map_err(|reason| invalid_artifact("params.loss", reason))?;
+                budget.charge_items::<SplitObjective>(1)?;
+                Ok(Box::new(objective))
+            }
+            Self::InverseWeightSquaredError => Ok(Box::new(InverseWeightSquaredError)),
         }
     }
-}
-
-pub(super) fn base_loss(loss: Option<&dyn LossFunc>) -> Option<&dyn LossFunc> {
-    loss.filter(|_| QuadraticLoss::from_loss(loss).is_none())
 }
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -42,7 +55,7 @@ pub(super) struct FitOptions {
     max_x_splits: Option<u64>,
     max_y_splits: Option<u64>,
     n_jobs: Option<i64>,
-    quadratic_loss: Option<QuadraticLoss>,
+    loss: Option<LossSpec>,
 }
 
 impl FitOptions {
@@ -69,7 +82,7 @@ impl FitOptions {
             max_x_splits: fixed(x)?,
             max_y_splits: fixed(y)?,
             n_jobs: jobs.requested(),
-            quadratic_loss: QuadraticLoss::from_loss(loss),
+            loss: loss.map(LossSpec::from_runtime).transpose()?,
         })
     }
 
@@ -81,6 +94,7 @@ impl FitOptions {
         y: &mut Option<usize>,
         jobs: &mut WorkerBudget,
         loss: &mut Option<Box<dyn LossFunc>>,
+        budget: &mut LoadBudget,
     ) -> Result<(), LoadError> {
         let local = |value: Option<u64>| {
             value
@@ -94,22 +108,17 @@ impl FitOptions {
         *y = local(self.max_y_splits)?;
         *jobs = WorkerBudget::new(self.n_jobs)
             .map_err(|error| invalid_artifact("params.n_jobs", error))?;
-        if let Some(quadratic) = self.quadratic_loss {
-            if loss.is_some() {
-                return Err(invalid_artifact("params.loss", "two loss specifications"));
-            }
-            *loss = Some(match quadratic {
-                QuadraticLoss::DensityRatio => Box::new(DensityRatioSquaredError),
-                QuadraticLoss::InverseWeight => Box::new(InverseWeightSquaredError),
-            });
-        }
+        *loss = self
+            .loss
+            .map(|spec| spec.into_runtime(budget))
+            .transpose()?;
         reference
             .validate_loss(loss.as_deref())
             .map_err(|error| invalid_artifact("params.reference", error))
     }
 }
 
-pub(super) const SCHEMA_VERSION: u32 = 3;
+pub(super) const SCHEMA_VERSION: u32 = 4;
 
 pub(super) fn encode<T: Serialize>(
     kind: ModelKind,

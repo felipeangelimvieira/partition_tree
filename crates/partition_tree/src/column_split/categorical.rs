@@ -333,7 +333,7 @@ mod tests {
     use super::*;
     use crate::dataset_view::NativeDataset;
     use crate::dtype_plugin::DTypeRegistry;
-    use crate::loss::BalancedLogLoss;
+    use crate::loss::SplitObjective;
 
     fn tied_categorical_setup() -> (NativeDataset, Node) {
         let x = (
@@ -411,7 +411,7 @@ mod tests {
                     col: column,
                     split_kind: SplitKind::XSplit,
                     dataset: &dataset,
-                    loss: &BalancedLogLoss,
+                    loss: &SplitObjective::Nll,
                     restrictions: &SplitRestrictions::default(),
                     max_candidate_split_points: Some(1),
                     context: crate::ReferenceMeasure::Empirical.context(6.0),
@@ -438,7 +438,7 @@ mod tests {
                     col: column,
                     split_kind: SplitKind::XSplit,
                     dataset: &dataset,
-                    loss: &BalancedLogLoss,
+                    loss: &SplitObjective::Nll,
                     restrictions: &SplitRestrictions::default(),
                     max_candidate_split_points: Some(1),
                     context: crate::ReferenceMeasure::Empirical.context(6.0),

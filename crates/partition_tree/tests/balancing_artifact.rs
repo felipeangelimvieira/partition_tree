@@ -5,7 +5,7 @@ use partition_tree::artifact::{
 };
 use partition_tree::conf::target_name;
 use partition_tree::{
-    BalancingPartitionForest, BalancingPartitionTree, DensityRatioSquaredError, LogicalDType,
+    BalancingPartitionForest, BalancingPartitionTree, LogicalDType, SplitObjective,
 };
 
 #[test]
@@ -38,7 +38,7 @@ fn forest_file_retains_weighted_mixed_target_atoms_and_member_laws() {
     f.max_exploration_rounds = 8;
     f.max_x_splits = Some(4);
     f.y_max_bins = Some(8);
-    f.loss = Some(Box::new(DensityRatioSquaredError));
+    f.loss = Some(Box::new(SplitObjective::Mise));
     f.dtype_overrides.insert(
         target_name("step").into(),
         LogicalDType::quantized_continuous(0.5).unwrap(),

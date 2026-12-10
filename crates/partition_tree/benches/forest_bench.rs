@@ -11,8 +11,7 @@ use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, 
 use partition_tree::PTFrame;
 
 use partition_tree::{
-    ConditionalLogLoss, DTypeRegistry, NativeDataset, PartitionForest, TreeBuilder,
-    TreeBuilderConfig,
+    DTypeRegistry, NativeDataset, PartitionForest, SplitObjective, TreeBuilder, TreeBuilderConfig,
     artifact::{ArtifactOptions, LoadOptions},
 };
 
@@ -116,7 +115,7 @@ fn bench_single_tree_build(c: &mut Criterion) {
                     seed: Some(42),
                     ..Default::default()
                 };
-                let loss: Box<dyn partition_tree::LossFunc> = Box::new(ConditionalLogLoss);
+                let loss: Box<dyn partition_tree::LossFunc> = Box::new(SplitObjective::Nll);
                 let registry = Arc::new(DTypeRegistry::default());
                 let builder = TreeBuilder::new(config, loss, registry).unwrap();
                 builder.build(&dataset)

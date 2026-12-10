@@ -29,8 +29,8 @@ pub mod geometric;
 pub mod piecewise_distribution;
 
 pub use compact_tree::{
-    AxisId, AxisRole, AxisSpec, CompactNode, CompactRule, CompactRuleExtension, CompactTree,
-    LeafId, NodeId, OutcomeRegion, PredictionSchema,
+    AxisId, AxisRole, AxisSpec, CompactNode, CompactRule, CompactTree, LeafId, NodeId,
+    OutcomeRegion, PredictionSchema,
 };
 mod interval_batch;
 pub use interval_batch::IntervalBatch;

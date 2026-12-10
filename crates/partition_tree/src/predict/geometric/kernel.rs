@@ -657,9 +657,7 @@ impl Kernel {
                     right,
                 } => match inputs[*axis] {
                     Input::Point(_) => {
-                        let goes_left = observed_rule
-                            .contains(observed[*axis].as_ref())
-                            .map_err(|e| Failure::Invalid(e.to_string()))?;
+                        let goes_left = observed_rule.contains(observed[*axis].as_ref());
                         stack.push((if goes_left { *left } else { *right }, region));
                     }
                     Input::Slab {

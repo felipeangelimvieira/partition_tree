@@ -108,7 +108,6 @@ impl AxisSet {
                 labels.sort_unstable();
                 Self::Categories(labels)
             }
-            CompactRule::Extension(_) => return Err("unsupported geometric rule extension".into()),
         };
         set.validate()?;
         Ok(set)
@@ -469,7 +468,7 @@ mod tests {
             };
             let set = AxisSet::from_rule(&rule, &axis).unwrap();
             assert_eq!(set.measure(), expected_mass);
-            assert_eq!(set.measure(), rule.volume().unwrap());
+            assert_eq!(set.measure(), rule.volume());
             assert!(!set.contains(&Value::Lattice(low)));
             assert!(!set.contains(&Value::Lattice(high)));
         }

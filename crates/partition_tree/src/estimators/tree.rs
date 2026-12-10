@@ -40,7 +40,7 @@ use crate::estimators::partition_state::{
     ResearchDiagnosticsError, validate_dtype_overrides_against_schema,
 };
 use crate::estimators::target_join::{join_targets, validate_target_dtypes};
-use crate::loss::{ConditionalLogLoss, LossFunc};
+use crate::loss::{LossFunc, SplitObjective};
 use crate::predict::PredictionSchema;
 use crate::predict::piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
 use crate::split_result::SplitRestrictions;
@@ -584,7 +584,7 @@ impl PartitionTree {
             .loss
             .as_deref()
             .map(|l| l.clone_box())
-            .unwrap_or_else(|| Box::new(ConditionalLogLoss));
+            .unwrap_or_else(|| Box::new(SplitObjective::Nll));
         let registry = Arc::new(DTypeRegistry::default());
 
         let builder = TreeBuilder::new(config, loss.clone_box(), registry)?;

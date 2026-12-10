@@ -3,7 +3,7 @@ use partition_tree::PTFrame;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use partition_tree::loss::{ConditionalLogLoss, LossFunc};
+use partition_tree::loss::{LossFunc, SplitObjective};
 use partition_tree::parallelism::WorkerBudget;
 use partition_tree::{CellStats, PartitionForest};
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ impl LossFunc for ObserveSplitPool {
     fn cell_loss(&self, cell: &CellStats, total: partition_tree::ScoreContext) -> f64 {
         assert_eq!(rayon::current_num_threads(), self.expected);
         self.calls.fetch_add(1, Ordering::Relaxed);
-        ConditionalLogLoss.cell_loss(cell, total)
+        SplitObjective::Nll.cell_loss(cell, total)
     }
 
     fn clone_box(&self) -> Box<dyn LossFunc> {

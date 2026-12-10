@@ -1,7 +1,7 @@
 //! Allocation-bounded collection types for immutable artifact DTOs.
 //!
-//! Released DTOs must use [`WireVec`], [`WireString`], and [`WireBytes`] for
-//! every sequence, text, and opaque-byte field. In particular, a model DTO
+//! Released DTOs must use [`WireVec`] and [`WireString`] for
+//! every sequence and text field. In particular, a model DTO
 //! must not deserialize an attacker-controlled `Vec<T>` or `String` directly.
 //! Test-only benign fixtures may place ordinary strings inside a `WireVec`.
 
@@ -414,57 +414,5 @@ impl<'de> Deserialize<'de> for WireString {
         String::from_utf8(bytes)
             .map(Self)
             .map_err(|_| D::Error::custom("artifact wire string is not valid UTF-8"))
-    }
-}
-
-/// Opaque bytes whose length and preallocation are checked before decoding.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub(crate) struct WireBytes(pub(crate) Vec<u8>);
-
-impl WireBytes {
-    pub(crate) fn into_inner(self) -> Vec<u8> {
-        self.0
-    }
-
-    pub(crate) fn as_slice(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl From<Vec<u8>> for WireBytes {
-    fn from(value: Vec<u8>) -> Self {
-        Self(value)
-    }
-}
-
-impl Deref for WireBytes {
-    type Target = [u8];
-
-    fn deref(&self) -> &Self::Target {
-        self.as_slice()
-    }
-}
-
-impl DerefMut for WireBytes {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl Serialize for WireBytes {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_bytes(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for WireBytes {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        deserializer.deserialize_seq(WireBytesVisitor).map(Self)
     }
 }

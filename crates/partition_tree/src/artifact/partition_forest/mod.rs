@@ -13,8 +13,8 @@ use crate::{
         },
         partition_options::{self, FitOptions},
         tree::v0::{
-            DTypeOverrideV0, LossSpecV0, PartitionTreeMemberV0, PredictionSchemaV0,
-            XSplitBackendV0, dtype_overrides_from_runtime, dtype_overrides_into_runtime,
+            DTypeOverrideV0, PartitionTreeMemberV0, PredictionSchemaV0, XSplitBackendV0,
+            dtype_overrides_from_runtime, dtype_overrides_into_runtime,
             validate_partition_float_params,
         },
         wire::{LoadBudget, WireVec},
@@ -37,7 +37,6 @@ pub(crate) struct PartitionForestParamsV0 {
     min_volume_fraction: f64,
     max_depth: u64,
     min_samples_split: f64,
-    loss: LossSpecV0,
     seed: Option<u64>,
     row_subsampling_per_tree: Option<f64>,
     row_subsampling_per_tree_with_replacement: bool,
@@ -80,9 +79,6 @@ impl PartitionForestParamsV0 {
             min_volume_fraction: params.min_volume_fraction,
             max_depth: u64::try_from(params.max_depth).map_err(SaveError::not_representable)?,
             min_samples_split: params.min_samples_split,
-            loss: LossSpecV0::try_from_runtime(partition_options::base_loss(
-                params.loss.as_deref(),
-            ))?,
             seed: params.seed.map(u64::try_from).transpose().map_err(|_| {
                 SaveError::not_representable("forest seed cannot be represented as u64")
             })?,
@@ -147,7 +143,7 @@ impl PartitionForestParamsV0 {
             min_volume_fraction: self.min_volume_fraction,
             max_depth: checked_usize(self.max_depth, "params.max_depth")?,
             min_samples_split: self.min_samples_split,
-            loss: self.loss.into_runtime(budget)?,
+            loss: None,
             seed: self
                 .seed
                 .map(|value| checked_usize(value, "params.seed"))
@@ -330,6 +326,7 @@ impl ArtifactV0 {
             &mut params.max_y_splits,
             &mut params.n_jobs,
             &mut params.loss,
+            budget,
         )?;
         let fitted = self
             .fitted
@@ -454,7 +451,6 @@ mod tests {
         let mut artifact =
             ArtifactV0::try_from_runtime(&model, ArtifactOptions::production()).unwrap();
         artifact.params.n_estimators = u64::MAX;
-        artifact.params.loss = LossSpecV0::SplitObjectiveSkewKl { weight: 0.5 };
         let allocating_overrides = (0..64)
             .map(|index| {
                 (
@@ -502,7 +498,6 @@ mod tests {
             .last_mut()
             .unwrap()
             .append_poison_leaf_for_test();
-        artifact.params.loss = LossSpecV0::SplitObjectiveNll;
         let options = LoadOptions::default();
         let mut budget = LoadBudget::new(&options);
         let outcome = catch_unwind(AssertUnwindSafe(|| {

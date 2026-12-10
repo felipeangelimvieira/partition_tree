@@ -153,7 +153,7 @@ mod tests {
 
     use super::*;
     use crate::dtype_plugin::DTypeRegistry;
-    use crate::loss::ConditionalLogLoss;
+    use crate::loss::SplitObjective;
     use crate::tree::Tree;
     use crate::tree_builder::{TreeBuilder, TreeBuilderConfig};
 
@@ -285,7 +285,7 @@ mod tests {
         let builder = || {
             TreeBuilder::new(
                 TreeBuilderConfig::default(),
-                Box::new(ConditionalLogLoss),
+                Box::new(SplitObjective::Nll),
                 Arc::new(DTypeRegistry::default()),
             )
             .unwrap()

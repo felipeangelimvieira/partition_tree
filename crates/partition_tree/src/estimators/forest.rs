@@ -31,7 +31,7 @@ use crate::estimators::partition_state::{
 };
 use crate::estimators::target_join::{join_targets, validate_target_dtypes};
 use crate::estimators::tree::loss_params_equal;
-use crate::loss::{ConditionalLogLoss, LossFunc};
+use crate::loss::{LossFunc, SplitObjective};
 use crate::predict::PredictionSchema;
 use crate::predict::piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
 use crate::split_result::SplitRestrictions;
@@ -798,7 +798,7 @@ impl PartitionForest {
             .loss
             .as_deref()
             .map(|l| l.clone_box())
-            .unwrap_or_else(|| Box::new(ConditionalLogLoss));
+            .unwrap_or_else(|| Box::new(SplitObjective::Nll));
 
         #[cfg(test)]
         let builder_lifetime_probe = self.builder_lifetime_probe.clone();

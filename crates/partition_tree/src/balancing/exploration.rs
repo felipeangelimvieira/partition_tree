@@ -1108,7 +1108,7 @@ mod tests {
 
     use super::*;
     use crate::balancing::{BalancingHistogramCache, CoordinateScan};
-    use crate::loss::{BalancedLogLoss, ConditionalLogLoss};
+    use crate::loss::SplitObjective;
     use crate::{Cell, DTypeRegistry};
 
     /// Reference winner for one coordinate, computed from
@@ -1273,7 +1273,7 @@ mod tests {
     /// those with `x_sparse` in {0,1,2,5,6,7}, which makes the boundaries at
     /// 2.5 and 4.5 route the joint family identically (nothing joint lies
     /// between them) while placing their candidate masses symmetrically about
-    /// `w_x / 2`. Under `ConditionalLogLoss` that symmetry makes the two
+    /// `w_x / 2`. Under `SplitObjective::Nll` that symmetry makes the two
     /// scores a literal swap of the same two summands, so they are bit-equal.
     /// `x_dense` adds a second, null-free, repeated-value coordinate.
     fn tie_fixture() -> PTFrame {
@@ -1392,7 +1392,7 @@ mod tests {
                             None,
                             histogram_cache,
                             crate::ReferenceMeasure::Empirical.context(root.w_xy),
-                            &ConditionalLogLoss,
+                            &SplitObjective::Nll,
                         )
                         .unwrap_or_else(|| {
                             panic!("{label}: every coordinate of this fixture is numeric")
@@ -1409,7 +1409,7 @@ mod tests {
                             &BalancingCategoricalCache::default(),
                             false,
                             crate::ReferenceMeasure::Empirical.context(root.w_xy),
-                            &ConditionalLogLoss,
+                            &SplitObjective::Nll,
                         )
                         .into_iter()
                         .min_by(|left, right| {
@@ -1433,10 +1433,6 @@ mod tests {
         let root = root_node(&dataset);
         let (left, right) = y_split_children(&root, &dataset);
 
-        let losses: [(&str, Box<dyn LossFunc>); 2] = [
-            ("balanced", Box::new(BalancedLogLoss)),
-            ("conditional", Box::new(ConditionalLogLoss)),
-        ];
         let histograms = [
             ("exact", BalancingHistogramCache::default()),
             (
@@ -1447,44 +1443,40 @@ mod tests {
 
         for (node_label, node) in [("root", &root), ("y-left", &left), ("y-right", &right)] {
             let ascending_rows = ascending_joint_rows(node);
-            for (loss_label, loss) in &losses {
-                for (histogram_label, histogram_cache) in &histograms {
-                    for position in 0..order.columns.len() {
-                        let label = format!(
-                            "{node_label}/{loss_label}/{histogram_label}/{}",
-                            order.columns[position]
-                        );
-                        let actual = best_gain_candidate(
-                            node,
-                            &dataset,
-                            &ascending_rows,
-                            position,
-                            &order,
-                            &restrictions,
-                            None,
-                            histogram_cache,
-                            crate::ReferenceMeasure::Empirical.context(root.w_xy),
-                            loss.as_ref(),
-                        )
-                        .unwrap_or_else(|| {
-                            panic!("{label}: every coordinate of this fixture is numeric")
-                        });
-                        let expected = reference_best(coordinate_candidates(
-                            node,
-                            &dataset,
-                            &ascending_rows,
-                            position,
-                            &order,
-                            &restrictions,
-                            None,
-                            histogram_cache,
-                            &BalancingCategoricalCache::default(),
-                            true,
-                            crate::ReferenceMeasure::Empirical.context(root.w_xy),
-                            loss.as_ref(),
-                        ));
-                        assert_same_winner(&label, &actual, &expected);
-                    }
+            for (histogram_label, histogram_cache) in &histograms {
+                for position in 0..order.columns.len() {
+                    let label =
+                        format!("{node_label}/{histogram_label}/{}", order.columns[position]);
+                    let actual = best_gain_candidate(
+                        node,
+                        &dataset,
+                        &ascending_rows,
+                        position,
+                        &order,
+                        &restrictions,
+                        None,
+                        histogram_cache,
+                        crate::ReferenceMeasure::Empirical.context(root.w_xy),
+                        &SplitObjective::Nll,
+                    )
+                    .unwrap_or_else(|| {
+                        panic!("{label}: every coordinate of this fixture is numeric")
+                    });
+                    let expected = reference_best(coordinate_candidates(
+                        node,
+                        &dataset,
+                        &ascending_rows,
+                        position,
+                        &order,
+                        &restrictions,
+                        None,
+                        histogram_cache,
+                        &BalancingCategoricalCache::default(),
+                        true,
+                        crate::ReferenceMeasure::Empirical.context(root.w_xy),
+                        &SplitObjective::Nll,
+                    ));
+                    assert_same_winner(&label, &actual, &expected);
                 }
             }
         }
@@ -1541,7 +1533,7 @@ mod tests {
             &BalancingCategoricalCache::default(),
             true,
             crate::ReferenceMeasure::Empirical.context(root.w_xy),
-            &ConditionalLogLoss,
+            &SplitObjective::Nll,
         );
         let best_gain = candidates
             .iter()
@@ -1589,7 +1581,7 @@ mod tests {
             None,
             &BalancingHistogramCache::default(),
             crate::ReferenceMeasure::Empirical.context(root.w_xy),
-            &ConditionalLogLoss,
+            &SplitObjective::Nll,
         )
         .unwrap()
         .expect("the coordinate has a positive-gain winner");
@@ -1621,7 +1613,7 @@ mod tests {
                 &stats,
                 &stats,
                 crate::ReferenceMeasure::Empirical.context(12.0),
-                &BalancedLogLoss,
+                &SplitObjective::Nll,
             ),
             0.0,
         );
@@ -1632,7 +1624,7 @@ mod tests {
                 &stats,
                 &stats,
                 crate::ReferenceMeasure::Empirical.context(12.0),
-                &BalancedLogLoss,
+                &SplitObjective::Nll,
             ),
             1.0e-12,
         );
@@ -1678,7 +1670,7 @@ mod tests {
             &categorical_cache,
             false,
             crate::ReferenceMeasure::Empirical.context(node.w_xy),
-            &BalancedLogLoss,
+            &SplitObjective::Nll,
         );
 
         let subsets: Vec<Vec<u32>> = candidates
@@ -1742,7 +1734,7 @@ mod tests {
             &BalancingCategoricalCache::default(),
             true,
             crate::ReferenceMeasure::Empirical.context(node.w_xy),
-            &BalancedLogLoss,
+            &SplitObjective::Nll,
         );
         let exact_candidates = coordinate_candidates(
             &node,
@@ -1756,7 +1748,7 @@ mod tests {
             &BalancingCategoricalCache::default(),
             true,
             crate::ReferenceMeasure::Empirical.context(node.w_xy),
-            &BalancedLogLoss,
+            &SplitObjective::Nll,
         );
         let column = dataset.column("x").unwrap();
 

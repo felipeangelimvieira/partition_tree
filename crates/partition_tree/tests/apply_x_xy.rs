@@ -114,7 +114,7 @@ fn leaf_contains_y(fitted: &PartitionTree, leaf: usize, value: f64) -> bool {
         .1
         .iter()
         .filter(|(axis, _)| predictor.schema().axis(*axis).unwrap().role == AxisRole::Target)
-        .all(|(_, rule)| rule.contains(Some(&DynValue::Continuous(value))).unwrap())
+        .all(|(_, rule)| rule.contains(Some(&DynValue::Continuous(value))))
 }
 
 // ---------------------------------------------------------------------------
@@ -343,7 +343,7 @@ fn apply_xy_with_null_y_follows_the_accept_none_flag() {
         if predictor.schema().axis(*axis).unwrap().role != AxisRole::Target {
             continue;
         }
-        if rule.contains(None).unwrap() {
+        if rule.contains(None) {
             accepting += 1;
         } else {
             rejecting += 1;
@@ -383,7 +383,7 @@ fn apply_xy_with_null_y_follows_the_accept_none_flag() {
                     .flatten()
                     .map(DynValue::Continuous)
             };
-            idx = usize::try_from(if rule.contains(value.as_ref()).unwrap() {
+            idx = usize::try_from(if rule.contains(value.as_ref()) {
                 *left
             } else {
                 *right
@@ -795,9 +795,7 @@ fn forest_apply_x_and_xy_hold_the_same_invariants_per_tree() {
                         .filter(|(axis, _)| {
                             predictor.schema().axis(*axis).unwrap().role == AxisRole::Target
                         })
-                        .all(|(_, rule)| {
-                            rule.contains(Some(&DynValue::Continuous(ys[row]))).unwrap()
-                        })
+                        .all(|(_, rule)| rule.contains(Some(&DynValue::Continuous(ys[row]))))
                 })
                 .collect();
             assert_eq!(

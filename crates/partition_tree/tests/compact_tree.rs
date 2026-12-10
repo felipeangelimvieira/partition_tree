@@ -15,7 +15,7 @@ use partition_tree::estimators::partition_state::{
     FeatureImportances, PartitionLeaf, PartitionResearchDiagnostics, PartitionTreeDiagnostics,
     PartitionTreePredictor, ResearchNode,
 };
-use partition_tree::loss::{BalancedLogLoss, ConditionalLogLoss};
+use partition_tree::loss::SplitObjective;
 use partition_tree::predict::{
     AxisId, AxisRole, AxisSpec, CompactNode, CompactRule, CompactTree, ConditionedCell,
     OutcomeRegion, PiecewiseConstantDistribution, PredictionSchema,
@@ -508,7 +508,7 @@ fn built_continuous_tree_fixture() -> (Tree, PTFrame, PredictionSchema) {
         PredictionSchema::from_training(&training, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
         permissive_builder_config(6),
-        Box::new(ConditionalLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -552,7 +552,7 @@ fn built_categorical_tree_fixture() -> (Tree, CategoricalDataset, PredictionSche
             reference: partition_tree::ReferenceMeasure::Empirical,
             ..permissive_builder_config(5)
         },
-        Box::new(BalancedLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -716,7 +716,7 @@ fn assert_partition_predictor_parity(
             .leaf_payload(u32::try_from(node_id).unwrap())
             .unwrap();
         assert_eq!(
-            leaf.conditional_density().unwrap().to_bits(),
+            leaf.conditional_density().to_bits(),
             node.conditional_density().to_bits()
         );
         assert_eq!(
@@ -854,7 +854,7 @@ fn predictor_root_rules_preserve_unsplit_continuous_and_gapped_categorical_axes(
         PredictionSchema::from_training(&dataset, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
         permissive_builder_config(1),
-        Box::new(ConditionalLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -915,7 +915,7 @@ fn gapped_categorical_point_predictions_match_builder_domain_order_for_tree_and_
             reference: partition_tree::ReferenceMeasure::Empirical,
             ..permissive_builder_config(1)
         },
-        Box::new(BalancedLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -1058,7 +1058,7 @@ fn late_multi_target_categorical_predictions_keep_gapped_domains_and_target_orde
             reference: partition_tree::ReferenceMeasure::Empirical,
             ..permissive_builder_config(1)
         },
-        Box::new(BalancedLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -1527,7 +1527,7 @@ fn research_diagnostics_accept_large_weighted_builder_summation_drift() {
         PredictionSchema::from_training(&training, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
         permissive_builder_config(6),
-        Box::new(ConditionalLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -1759,7 +1759,7 @@ fn compact_partition_runtime_constructors_reject_invalid_numeric_and_ordered_sta
     let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let tree = TreeBuilder::new(
         permissive_builder_config(2),
-        Box::new(ConditionalLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -1825,7 +1825,7 @@ fn builder_categorical_gapped_domain_converts_and_preserves_routing() {
             reference: partition_tree::ReferenceMeasure::Empirical,
             ..permissive_builder_config(5)
         },
-        Box::new(BalancedLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -1921,7 +1921,7 @@ fn builder_continuous_x_y_tree_conversion_preserves_boundaries_nulls_and_ids() {
         PredictionSchema::from_training(&training, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
         permissive_builder_config(6),
-        Box::new(ConditionalLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap()
@@ -2479,7 +2479,7 @@ impl DynRule for UnsupportedRule {
 fn unsupported_custom_rule_is_not_representable_without_typed_hook() {
     let error = CompactRule::try_from_dyn_rule(&UnsupportedRule).unwrap_err();
     assert!(matches!(error, SaveError::NotRepresentable { .. }));
-    assert!(error.to_string().contains("typed artifact extension"));
+    assert!(error.to_string().contains("custom split rule"));
 }
 
 fn compact_continuous_decision() -> CompactRule {

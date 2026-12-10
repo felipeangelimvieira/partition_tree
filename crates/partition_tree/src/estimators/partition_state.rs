@@ -89,12 +89,12 @@ impl PartitionLeaf {
 
     /// Conditional density `w_xy / (w_x * target_volume)`, matching
     /// [`FittedNode::conditional_density`].
-    pub fn conditional_density(&self) -> Result<f64, LoadError> {
-        let volume = self.outcome.target_volume()?;
+    pub fn conditional_density(&self) -> f64 {
+        let volume = self.outcome.target_volume();
         if self.w_x > 0.0 && volume > 0.0 {
-            Ok(self.w_xy / (self.w_x * volume))
+            self.w_xy / (self.w_x * volume)
         } else {
-            Ok(0.0)
+            0.0
         }
     }
 
@@ -423,8 +423,8 @@ impl PartitionTreePredictor {
                 let leaf = self.tree.leaf_payload(node_id).ok_or_else(|| {
                     invalid_prediction(format!("leaf node {node_index} has no payload"))
                 })?;
-                let target_volume = leaf.outcome.target_volume().map_err(load_as_prediction)?;
-                let conditional_density = leaf.conditional_density().map_err(load_as_prediction)?;
+                let target_volume = leaf.outcome.target_volume();
+                let conditional_density = leaf.conditional_density();
                 Ok(LeafInfo {
                     index: node_index,
                     depth: usize::try_from(depths[node_index]).map_err(|_| {
@@ -799,7 +799,7 @@ impl ResearchNode {
                     )
                 })?;
                 if spec.role == AxisRole::Target {
-                    Ok::<_, LoadError>(volume * rule.volume()?)
+                    Ok::<_, LoadError>(volume * rule.volume())
                 } else {
                     Ok(volume)
                 }
@@ -2138,17 +2138,10 @@ fn checked_right_child_rule(
                 domain_high_index: *domain_high_index,
                 accept_none: *parent_accept_none && !left_accept_none,
             };
-            if left.volume()? <= 0.0 || right.volume()? <= 0.0 {
+            if left.volume() <= 0.0 || right.volume() <= 0.0 {
                 return Err(invalid());
             }
             Ok(right)
-        }
-        (CompactRule::Extension(extension), _) | (_, CompactRule::Extension(extension)) => {
-            Err(LoadError::MissingExtension {
-                namespace: extension.key().namespace().to_string(),
-                kind: crate::artifact::ExtensionKind::Rule,
-                version: extension.key().version(),
-            })
         }
         _ => Err(invalid()),
     }
@@ -2200,7 +2193,6 @@ fn is_full_domain_rule(rule: &CompactRule) -> bool {
                 && *upper_closed
                 && *accept_none
         }
-        CompactRule::Extension(_) => false,
     }
 }
 

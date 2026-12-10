@@ -280,7 +280,7 @@ mod tests {
     use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::NativeDataset;
-    use crate::loss::ConditionalLogLoss;
+    use crate::loss::SplitObjective;
     use crate::split_result::SplitKind;
     use crate::x_split::{XHistogramConfig, XSplitBackend};
     use arrow_array::{ArrayRef, Float64Array};
@@ -321,7 +321,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
@@ -347,7 +347,7 @@ mod tests {
         };
         let builder = TreeBuilder::new(
             config,
-            Box::new(ConditionalLogLoss),
+            Box::new(SplitObjective::Nll),
             Arc::new(DTypeRegistry::default()),
         )
         .unwrap();
@@ -401,7 +401,7 @@ mod tests {
             restrictions: SplitRestrictions::default(),
             ..Default::default()
         };
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
@@ -422,7 +422,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
@@ -449,7 +449,7 @@ mod tests {
         let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
 
         let config = TreeBuilderConfig::default();
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
@@ -481,7 +481,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
@@ -536,7 +536,7 @@ mod tests {
             seed: Some(42),
             ..Default::default()
         };
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
@@ -569,7 +569,7 @@ mod tests {
             seed: Some(42),
             ..Default::default()
         };
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
@@ -598,7 +598,7 @@ mod tests {
                 seed: Some(seed),
                 ..Default::default()
             };
-            let loss = Box::new(ConditionalLogLoss);
+            let loss = Box::new(SplitObjective::Nll);
             let registry = Arc::new(DTypeRegistry::default());
             TreeBuilder::new(config, loss, registry)
                 .unwrap()
@@ -640,7 +640,7 @@ mod tests {
                 seed: Some(seed),
                 ..Default::default()
             };
-            let loss = Box::new(ConditionalLogLoss);
+            let loss = Box::new(SplitObjective::Nll);
             let registry = Arc::new(DTypeRegistry::default());
             TreeBuilder::new(config, loss, registry)
                 .unwrap()
@@ -680,7 +680,7 @@ mod tests {
             max_candidate_split_points: Some(0),
             ..Default::default()
         };
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
@@ -748,7 +748,7 @@ mod tests {
             seed: Some(0),
             ..Default::default()
         };
-        let loss = Box::new(ConditionalLogLoss);
+        let loss = Box::new(SplitObjective::Nll);
         let registry = Arc::new(DTypeRegistry::default());
         TreeBuilder::new(config, loss, registry)
             .unwrap()
@@ -807,7 +807,7 @@ mod tests {
         };
         TreeBuilder::new(
             config,
-            Box::new(ConditionalLogLoss),
+            Box::new(SplitObjective::Nll),
             Arc::new(DTypeRegistry::default()),
         )
         .unwrap()
@@ -850,7 +850,7 @@ mod tests {
         }
     }
 
-    /// The `ConditionalLogLoss` split gain is invariant under an affine rescale
+    /// The `SplitObjective::Nll` split gain is invariant under an affine rescale
     /// of a continuous target, so the fitted tree structure MUST be identical
     /// when the target is multiplied by a constant. This failed before the
     /// `target_volume()` `.max(1.0)` clamp bug was fixed: narrowing the target
@@ -947,7 +947,7 @@ mod tests {
         };
         TreeBuilder::new(
             config,
-            Box::new(ConditionalLogLoss),
+            Box::new(SplitObjective::Nll),
             Arc::new(DTypeRegistry::default()),
         )
         .unwrap()

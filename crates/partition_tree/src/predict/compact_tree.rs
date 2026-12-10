@@ -17,7 +17,7 @@ use std::sync::Arc;
 use crate::PTFrame;
 use crate::api::PredictError;
 
-use crate::artifact::{ExtensionKey, ExtensionKind, LoadError, LoadOptions, SaveError};
+use crate::artifact::{LoadError, LoadOptions, SaveError};
 use crate::cell::Cell;
 use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, NativeDataset};
 use crate::rule::{DynRule, DynValue};
@@ -327,45 +327,6 @@ fn validate_category_dictionary(
     Ok(())
 }
 
-/// Validated owned identity and payload for a future executable rule
-/// extension. Wire DTO and bounded decoder types never enter runtime state.
-///
-/// Current custom [`DynRule`] values are intentionally not converted into this
-/// record: typed rule factories arrive in release hardening, so unsupported
-/// rules return [`SaveError::NotRepresentable`] instead of producing an opaque,
-/// non-runnable model.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompactRuleExtension {
-    key: ExtensionKey,
-    payload: Box<[u8]>,
-}
-
-impl CompactRuleExtension {
-    #[allow(dead_code)] // Used by typed rule factories added during release hardening.
-    pub(crate) fn new(key: ExtensionKey, payload: Vec<u8>) -> Result<Self, String> {
-        if key.kind() != ExtensionKind::Rule {
-            return Err(format!(
-                "compact rule extension key has kind {}, expected rule",
-                key.kind()
-            ));
-        }
-        Ok(Self {
-            key,
-            payload: payload.into_boxed_slice(),
-        })
-    }
-
-    /// Stable validated extension identity.
-    pub fn key(&self) -> &ExtensionKey {
-        &self.key
-    }
-
-    /// Owned opaque extension payload.
-    pub fn payload(&self) -> &[u8] {
-        &self.payload
-    }
-}
-
 /// Owned left-child membership decision for every built-in rule family.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompactRule {
@@ -402,13 +363,10 @@ pub enum CompactRule {
         domain_high_index: i64,
         accept_none: bool,
     },
-    Extension(CompactRuleExtension),
 }
 
 impl CompactRule {
     /// Converts one of the four currently supported concrete rule types.
-    /// Unknown custom rules are rejected until typed extension factories can
-    /// construct an executable runtime rule.
     pub fn try_from_dyn_rule(rule: &dyn DynRule) -> Result<Self, SaveError> {
         if let Some(rule) = rule.as_any().downcast_ref::<ContinuousInterval>() {
             return Ok(Self::Continuous {
@@ -476,16 +434,16 @@ impl CompactRule {
         }
 
         Err(SaveError::not_representable(format!(
-            "custom split rule {rule:?} has no registered typed artifact extension"
+            "custom split rule {rule:?} cannot be represented as a compact rule"
         )))
     }
 
     /// Geometric/counting volume with the same formulas as the concrete rule.
-    pub fn volume(&self) -> Result<f64, LoadError> {
+    pub fn volume(&self) -> f64 {
         match self {
-            Self::Continuous { low, high, .. } => Ok((high - low).abs()),
-            Self::Categorical { accepted, .. } => Ok(accepted.len() as f64),
-            Self::Integer { low, high, .. } => Ok(IntegerInterval::discrete_volume(*low, *high)),
+            Self::Continuous { low, high, .. } => (high - low).abs(),
+            Self::Categorical { accepted, .. } => accepted.len() as f64,
+            Self::Integer { low, high, .. } => IntegerInterval::discrete_volume(*low, *high),
             Self::QuantizedContinuous {
                 low_index,
                 high_index,
@@ -493,17 +451,14 @@ impl CompactRule {
                 upper_closed,
                 resolution,
                 ..
-            } => Ok(QuantizedContinuousInterval::discrete_volume(
-                *low_index,
-                *high_index,
-                *lower_closed,
-                *upper_closed,
-            ) * resolution),
-            Self::Extension(extension) => Err(LoadError::MissingExtension {
-                namespace: extension.key().namespace().to_string(),
-                kind: ExtensionKind::Rule,
-                version: extension.key().version(),
-            }),
+            } => {
+                QuantizedContinuousInterval::discrete_volume(
+                    *low_index,
+                    *high_index,
+                    *lower_closed,
+                    *upper_closed,
+                ) * resolution
+            }
         }
     }
 
@@ -582,20 +537,14 @@ impl CompactRule {
                 domain_high_index: *domain_high_index,
                 accept_none: *accept_none,
             }),
-            Self::Extension(extension) => Err(LoadError::MissingExtension {
-                namespace: extension.key().namespace().to_string(),
-                kind: ExtensionKind::Rule,
-                version: extension.key().version(),
-            }),
         }
     }
 
     /// Evaluates this compact membership rule for inspection and diagnostics.
     ///
-    /// `None` follows the fitted rule's `accept_none` decision. Extension
-    /// rules without an installed runtime implementation return a typed error.
-    pub fn contains(&self, value: Option<&DynValue>) -> Result<bool, PredictError> {
-        let contains = match self {
+    /// `None` follows the fitted rule's `accept_none` decision.
+    pub fn contains(&self, value: Option<&DynValue>) -> bool {
+        match self {
             Self::Continuous {
                 low,
                 high,
@@ -681,15 +630,7 @@ impl CompactRule {
                     Some(_) => false,
                 }
             }
-            Self::Extension(extension) => {
-                return Err(PredictError::InvalidInput(format!(
-                    "compact rule extension {} (version {}) has no executable runtime factory",
-                    extension.key().namespace(),
-                    extension.key().version()
-                )));
-            }
-        };
-        Ok(contains)
+        }
     }
 
     /// Rebuilds the existing rule object used by public distribution APIs.
@@ -789,11 +730,6 @@ impl CompactRule {
                 domain: (*domain_low_index, *domain_high_index),
                 accept_none: *accept_none,
             })),
-            Self::Extension(extension) => Err(LoadError::MissingExtension {
-                namespace: extension.key().namespace().to_string(),
-                kind: ExtensionKind::Rule,
-                version: extension.key().version(),
-            }),
         }
     }
 
@@ -893,13 +829,6 @@ impl CompactRule {
                     ));
                 }
             }
-            (Self::Extension(extension), _) => {
-                return Err(LoadError::MissingExtension {
-                    namespace: extension.key().namespace().to_string(),
-                    kind: ExtensionKind::Rule,
-                    version: extension.key().version(),
-                });
-            }
             _ => {
                 return Err(invalid_artifact(
                     path,
@@ -958,10 +887,8 @@ impl OutcomeRegion {
     }
 
     /// Product of target-rule volumes, including the empty-product convention.
-    pub fn target_volume(&self) -> Result<f64, LoadError> {
-        self.rules
-            .iter()
-            .try_fold(1.0, |volume, (_, rule)| Ok(volume * rule.volume()?))
+    pub fn target_volume(&self) -> f64 {
+        self.rules.iter().map(|(_, rule)| rule.volume()).product()
     }
 
     /// Revalidates a stored region against the schema that will execute it.
@@ -1451,7 +1378,7 @@ impl<L> CompactTree<L> {
                     match columns.get(axis.name.as_str()) {
                         Some(column) => {
                             let value = column.get_dyn_value(row);
-                            stack.push(if rule.contains(value.as_ref())? {
+                            stack.push(if rule.contains(value.as_ref()) {
                                 *left
                             } else {
                                 *right

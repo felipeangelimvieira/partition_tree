@@ -233,7 +233,7 @@ mod tests {
     use crate::column_split::{ColumnSplitSearcher, ContinuousColumnSplitSearcher};
     use crate::conf::target_name;
     use crate::dataset_view::{LogicalDTypeKind, NativeDataset};
-    use crate::loss::ConditionalLogLoss;
+    use crate::loss::SplitObjective;
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
     use arrow_array::{ArrayRef, Float64Array, StringArray};
@@ -344,7 +344,7 @@ mod tests {
         let strategy = RecordingXStrategy {
             calls: AtomicUsize::new(0),
         };
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
         let mut rng = StdRng::seed_from_u64(42);
 
@@ -385,7 +385,7 @@ mod tests {
         use rand::rngs::StdRng;
 
         let (dataset, node, searcher) = make_test_setup();
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
         let mut rng = StdRng::seed_from_u64(42);
 
@@ -420,7 +420,7 @@ mod tests {
         // Setup has 1 feature (x1) and 1 target (target y1).
         // col_subsample_per_node=Some(1) keeps the only feature → should still find a split.
         let (dataset, node, searcher) = make_test_setup();
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
         let mut rng = StdRng::seed_from_u64(42);
 
@@ -458,7 +458,7 @@ mod tests {
                 NodeSearchContext {
                     node: &node,
                     dataset: &dataset,
-                    loss: &ConditionalLogLoss,
+                    loss: &SplitObjective::Nll,
                     restrictions: &SplitRestrictions::default(),
                     col_subsample_per_node: None,
                     max_candidate_split_points: None,
@@ -540,7 +540,7 @@ mod tests {
         let node = Node::root(&dataset, cell);
         let registry = Arc::new(DTypeRegistry::default());
         let searcher = SplitSearcher::new(registry);
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
 
         // Run many iterations — with col_subsample_per_node=1, only 1 of 2 features

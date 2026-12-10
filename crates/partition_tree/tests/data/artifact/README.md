@@ -1,6 +1,6 @@
 # Model artifact fixtures
 
-All five schema 3 fixtures store the maximum-gain split selection policy.
+All five schema 4 fixtures store the maximum-gain split selection policy.
 
 ## `partition_tree.bin`
 
@@ -10,16 +10,16 @@ All five schema 3 fixtures store the maximum-gain split selection policy.
   `min_samples_split=2.0`, `row_subsampling_per_tree=None`,
   `row_subsampling_per_tree_with_replacement=true`,
   `col_subsample_per_node=None`, `max_candidate_split_points=None`, exact X backend,
-  `x_max_bins=256`, `loss=ConditionalLogLoss`, `seed=7`, and no dtype
+  `x_max_bins=256`, `loss=SplitObjective::Nll`, `seed=7`, and no dtype
   overrides.
-- Header: container version 0, model schema version 3, Partition Tree kind, fixed-int
+- Header: container version 0, model schema version 4, Partition Tree kind, fixed-int
   little-endian bincode 1, Zstd level 3, Production profile.
-- Total artifact length: 296 bytes.
-- Stored compressed payload length: 256 bytes.
-- Decoded uncompressed payload length: 746 bytes.
-- Stored-payload CRC32C: `1eb67c88`; full-artifact CRC32C: `cd3f1c09`.
+- Total artifact length: 289 bytes.
+- Stored compressed payload length: 249 bytes.
+- Decoded uncompressed payload length: 750 bytes.
+- Stored-payload CRC32C: `77538c85`; full-artifact CRC32C: `c90d96cc`.
 - SHA-256:
-  `afe5443f49c79b6f6f8841690db1bda7c4159402299b3c24e4434e865af32443`.
+  `d9c57f123cc2a28cd88f99141aac618709715a619561fb5331214ff8f1a8c3ee`.
 - Query `x=[0.5,2.5]` retains prediction bits
   `[4603174215131657667,4603174215131657667]`, total-mass bits
   `[4605681218924227242;2]`, both exact ordered density-segment bit triples,
@@ -40,15 +40,15 @@ All five schema 3 fixtures store the maximum-gain split selection policy.
   `min_gain` and `min_volume_fraction` equal `0.0`, `row_subsampling_per_tree=0.75`,
   `row_subsampling_per_tree_with_replacement=true`, `col_subsample_per_node=None`,
   `max_candidate_split_points=None`, exact X backend, `x_max_bins=256`,
-  `loss=ConditionalLogLoss`, `seed=19`, and no dtype overrides.
-- Header: container version 0, model schema version 3, Partition Forest kind, fixed-int
+  `loss=SplitObjective::Nll`, `seed=19`, and no dtype overrides.
+- Header: container version 0, model schema version 4, Partition Forest kind, fixed-int
   little-endian bincode 1, Zstd level 3, Production profile.
 - Total artifact length: 505 bytes.
 - Stored compressed payload length: 465 bytes.
-- Decoded uncompressed payload length: 2527 bytes.
-- Stored-payload CRC32C: `f124119a`; full-artifact CRC32C: `06e45804`.
+- Decoded uncompressed payload length: 2531 bytes.
+- Stored-payload CRC32C: `22e86ed9`; full-artifact CRC32C: `f1e4ee3f`.
 - SHA-256:
-  `56d4583dcc65b8e3b55e4a638476a4145e891e93b6f2b694c0ac955ed08e7966`.
+  `37714242eaecd2d87a6b520ad2f60441ab032fcdfbf8b05d7fe9e127045584f3`.
 - Query `x=[-0.1,0.25,2.25,3.0]` retains predictions
   `[red,red,blue,blue]`, the `[blue,red]` category order, exact one-hot
   probability bits, and each ordered member's arena-node apply result

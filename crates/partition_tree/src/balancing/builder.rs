@@ -766,7 +766,7 @@ mod tests {
 
     use super::*;
 
-    use crate::loss::{BalancedLogLoss, InverseWeightSquaredError};
+    use crate::loss::{InverseWeightSquaredError, SplitObjective};
     use crate::split_result::SplitRestrictions;
 
     /// Features: continuous with nulls, integer with nulls and few values,
@@ -1173,7 +1173,7 @@ mod tests {
             ] {
                 for (config_label, config) in configs(n) {
                     let losses: [(&str, Box<dyn LossFunc>); 2] = [
-                        ("balanced log", Box::new(BalancedLogLoss)),
+                        ("balanced log", Box::new(SplitObjective::Nll)),
                         ("inverse weight", Box::new(InverseWeightSquaredError)),
                     ];
                     for (loss_label, loss) in losses {

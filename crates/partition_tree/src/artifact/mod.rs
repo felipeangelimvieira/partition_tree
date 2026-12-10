@@ -41,26 +41,21 @@
 //!
 //! Typed estimator loaders are the supported public decoding entry points. They
 //! select the model kind and schema, decode its immutable DTO, validate it, and
-//! only then construct the runtime estimator. Generic payload codecs, wire DTO
-//! helpers, and V0 extension records remain crate-private so callers cannot
+//! only then construct the runtime estimator. Generic payload codecs and wire DTO
+//! helpers remain crate-private so callers cannot
 //! bypass that validation.
 //!
 //! ```compile_fail
 //! use partition_tree::artifact::{
 //!     codec::{decode_value_v0, encode_value_v0},
-//!     wire::{WireBytes, WireString, WireVec},
+//!     wire::{WireString, WireVec},
 //! };
-//! ```
-//!
-//! ```compile_fail
-//! use partition_tree::artifact::ExtensionComponentV0;
 //! ```
 
 mod balancing;
 pub(crate) mod codec;
 mod envelope;
 mod error;
-pub(crate) mod extension;
 pub(crate) mod model;
 mod options;
 pub(crate) mod partition_forest;
@@ -72,7 +67,6 @@ pub(crate) mod wire;
 pub use envelope::{
     ArtifactMetadata, CONTAINER_VERSION, Compression, Encoding, EnvelopeHeader, HEADER_LEN, MAGIC,
 };
-pub use error::{ExtensionKind, LoadError, ModelKind, SaveError};
-pub use extension::{ExtensionDecoder, ExtensionKey, ExtensionRegistry};
+pub use error::{LoadError, ModelKind, SaveError};
 pub use model::ModelPersistence;
 pub use options::{ArtifactOptions, ArtifactProfile, LoadOptions};

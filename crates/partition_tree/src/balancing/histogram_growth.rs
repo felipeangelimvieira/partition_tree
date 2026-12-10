@@ -766,7 +766,7 @@ mod tests {
 
     use crate::balancing::exploration::scan_numeric_candidates;
     use crate::dtype_plugin::DTypeRegistry;
-    use crate::loss::BalancedLogLoss;
+    use crate::loss::SplitObjective;
 
     #[test]
     fn retained_child_bins_match_their_routed_rows() {
@@ -1111,7 +1111,7 @@ mod tests {
                     restrictions: &restrictions,
                     max_candidate_split_points: max_candidates,
                     score_context: crate::ReferenceMeasure::Empirical.context(node.w_xy),
-                    loss: &BalancedLogLoss,
+                    loss: &SplitObjective::Nll,
                 };
                 let leaf = growth.root(node.clone());
                 compare_subtree(

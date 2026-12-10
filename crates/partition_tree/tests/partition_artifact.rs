@@ -1,14 +1,14 @@
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
 use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::{any::TypeId, collections::HashMap};
 
 use partition_tree::artifact::{
     ArtifactMetadata, ArtifactOptions, ArtifactProfile, Compression, Encoding, LoadError,
     LoadOptions, ModelKind, SaveError,
 };
-use partition_tree::{ConditionalLogLoss, PartitionForest, PartitionTree};
+use partition_tree::{PartitionForest, PartitionTree, SplitObjective};
 
 fn continuous_fixture() -> (PTFrame, PTFrame) {
     (
@@ -101,10 +101,10 @@ fn probability_bytes(model: &PartitionTree, query: &PTFrame) -> Vec<u8> {
     bincode::serialize(&snapshot).unwrap()
 }
 
-fn assert_conditional_log_loss(loss: &Option<Box<dyn partition_tree::LossFunc>>) {
+fn assert_nll(loss: &Option<Box<dyn partition_tree::LossFunc>>) {
     assert_eq!(
-        loss.as_deref().map(std::any::Any::type_id),
-        Some(TypeId::of::<ConditionalLogLoss>())
+        loss.as_deref().and_then(|loss| loss.split_objective()),
+        Some(SplitObjective::Nll)
     );
 }
 
@@ -126,7 +126,7 @@ fn partition_tree_production_round_trip_preserves_predictions_and_params() {
     ));
     let metadata = ArtifactMetadata::inspect(&bytes).unwrap();
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
-    assert_eq!(metadata.model_schema_version, 3);
+    assert_eq!(metadata.model_schema_version, 4);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
 }
 
@@ -353,7 +353,7 @@ impl partition_tree::LossFunc for ObjectiveSpoofingLoss {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct ZeroSizedTypetagSpoof;
 
-#[typetag::serde(name = "ConditionalLogLoss")]
+#[typetag::serde(name = "InverseWeightSquaredError")]
 impl partition_tree::LossFunc for ZeroSizedTypetagSpoof {
     fn cell_loss(
         &self,
@@ -451,11 +451,7 @@ fn inverse_weight_estimators_require_empirical_reference_for_fit_and_persistence
 #[test]
 fn every_builtin_loss_configuration_round_trips_exactly() {
     let losses: Vec<Box<dyn partition_tree::LossFunc>> = vec![
-        Box::new(partition_tree::ConditionalLogLoss),
-        Box::new(partition_tree::BalancedLogLoss),
-        Box::new(partition_tree::DensityRatioSquaredError),
         Box::new(partition_tree::InverseWeightSquaredError),
-        Box::new(partition_tree::MeanIntegratedSquaredError),
         Box::new(partition_tree::SplitObjective::Nll),
         Box::new(partition_tree::SplitObjective::Mise),
         Box::new(partition_tree::SplitObjective::SkewKl { weight: 0.375 }),
@@ -542,7 +538,7 @@ fn all_tree_and_forest_parameters_round_trip_exactly() {
         params.x_split_backend = partition_tree::XSplitBackend::Histogram;
         params.x_max_bins = 17;
         params.reference_measure = partition_tree::ReferenceMeasure::Empirical;
-        params.loss = Some(Box::new(partition_tree::BalancedLogLoss));
+        params.loss = Some(Box::new(partition_tree::SplitObjective::Nll));
         params.seed = Some(u64::MAX - 2);
         params.dtype_overrides = HashMap::from([("q".to_string(), quantized)]);
     }
@@ -686,7 +682,7 @@ fn categorical_labels_nulls_and_missing_query_columns_round_trip() {
     let mut model = PartitionTree::with_defaults();
     model.params_mut().max_leaves = 5;
     model.params_mut().reference_measure = partition_tree::ReferenceMeasure::Empirical;
-    model.params_mut().loss = Some(Box::new(partition_tree::BalancedLogLoss));
+    model.params_mut().loss = Some(Box::new(partition_tree::SplitObjective::Nll));
     let fitted = model.fit(&x, &y, None).unwrap();
     let partial = PTFrame::from_columns([(
         "group",
@@ -956,7 +952,7 @@ fn assert_released_tree_params(model: &PartitionTree) {
     assert_eq!(params.max_candidate_split_points, None);
     assert_eq!(params.x_split_backend, partition_tree::XSplitBackend::Exact);
     assert_eq!(params.x_max_bins, 256);
-    assert_conditional_log_loss(&params.loss);
+    assert_nll(&params.loss);
     assert_eq!(params.seed, Some(7));
     assert!(params.dtype_overrides.is_empty());
 }
@@ -976,7 +972,7 @@ fn assert_released_forest_params(model: &PartitionForest) {
     assert_eq!(params.min_volume_fraction.to_bits(), 0);
     assert_eq!(params.max_depth, 4);
     assert_eq!(params.min_samples_split.to_bits(), 0);
-    assert_conditional_log_loss(&params.loss);
+    assert_nll(&params.loss);
     assert_eq!(params.seed, Some(19));
     assert_eq!(params.row_subsampling_per_tree, Some(0.75));
     assert!(params.row_subsampling_per_tree_with_replacement);
@@ -1010,15 +1006,15 @@ fn partition_tree_fixture_preserves_predictions_and_metadata() {
     )])
     .unwrap();
 
-    assert_eq!(PARTITION_TREE_FIXTURE.len(), 296);
+    assert_eq!(PARTITION_TREE_FIXTURE.len(), 289);
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
-    assert_eq!(metadata.model_schema_version, 3);
+    assert_eq!(metadata.model_schema_version, 4);
     assert_eq!(metadata.encoding, Encoding::Bincode1FixintLittleEndian);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
     assert_eq!(metadata.compression, Compression::Zstd3);
-    assert_eq!(metadata.encoded_len, 256);
-    assert_eq!(metadata.decoded_len, 746);
-    assert_eq!(metadata.checksum, 0x1eb67c88);
+    assert_eq!(metadata.encoded_len, 249);
+    assert_eq!(metadata.decoded_len, 750);
+    assert_eq!(metadata.checksum, 0x77538c85);
     assert_released_tree_params(&restored);
     assert_eq!(
         restored
@@ -1130,13 +1126,13 @@ fn partition_forest_fixture_preserves_predictions_and_metadata() {
     .unwrap();
     assert_eq!(PARTITION_FOREST_FIXTURE.len(), 505);
     assert_eq!(metadata.model_kind, ModelKind::PartitionForest);
-    assert_eq!(metadata.model_schema_version, 3);
+    assert_eq!(metadata.model_schema_version, 4);
     assert_eq!(metadata.encoding, Encoding::Bincode1FixintLittleEndian);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
     assert_eq!(metadata.compression, Compression::Zstd3);
     assert_eq!(metadata.encoded_len, 465);
-    assert_eq!(metadata.decoded_len, 2527);
-    assert_eq!(metadata.checksum, 0xf124119a);
+    assert_eq!(metadata.decoded_len, 2531);
+    assert_eq!(metadata.checksum, 0x22e86ed9);
     assert_released_forest_params(&restored);
     assert_eq!(
         restored

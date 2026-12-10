@@ -15,7 +15,7 @@ use crate::dtype_plugin::DTypeRegistry;
 use crate::rule::{DynRule, DynValue};
 use crate::split_searcher::XSplitStrategy;
 use crate::x_split::histogram::HistogramXSplitStrategy;
-use crate::{ConditionalLogLoss, LogicalDType, NativeDataset};
+use crate::{LogicalDType, NativeDataset, SplitObjective};
 
 #[derive(Clone, Debug)]
 struct CountedRule {
@@ -173,7 +173,7 @@ fn feature_search_evaluates_invariant_volumes_once() {
                                 col: column,
                                 split_kind: crate::split_result::SplitKind::XSplit,
                                 dataset: &dataset,
-                                loss: &ConditionalLogLoss,
+                                loss: &SplitObjective::Nll,
                                 restrictions: &restrictions,
                                 max_candidate_split_points: None,
                                 context: crate::ReferenceMeasure::Geometric.context(n as f64),
@@ -193,7 +193,7 @@ fn feature_search_evaluates_invariant_volumes_once() {
                                 col: column,
                                 split_kind: SplitKind::XSplit,
                                 dataset: &dataset,
-                                loss: &ConditionalLogLoss,
+                                loss: &SplitObjective::Nll,
                                 restrictions: &restrictions,
                                 max_candidate_split_points: None,
                                 context: crate::ReferenceMeasure::Geometric.context(n as f64),

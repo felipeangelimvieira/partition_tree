@@ -36,7 +36,7 @@
 //! use std::sync::Arc;
 //! use partition_tree::{
 //!     TreeBuilder, TreeBuilderConfig, SplitRestrictions,
-//!     ConditionalLogLoss, DTypeRegistry, NativeDataset,
+//!     SplitObjective, DTypeRegistry, NativeDataset,
 //! };
 //!
 //! // 1. Prepare the training columns
@@ -48,7 +48,7 @@
 //!     boundaries_expansion_factor: 0.0,
 //!     restrictions: SplitRestrictions { max_depth: 5, ..Default::default() },
 //! };
-//! let loss = Box::new(ConditionalLogLoss);
+//! let loss = Box::new(SplitObjective::Nll);
 //! let registry = Arc::new(DTypeRegistry::default());
 //! let tree = TreeBuilder::new(config, loss, registry).unwrap().build(&dataset);
 //!
@@ -95,9 +95,7 @@ pub use selection::SplitSelection;
 
 /// Loss function trait and built-in implementations.
 pub use loss::{
-    BalancedLogLoss, CellStats, ConditionalLogLoss, DensityRatioSquaredError,
-    InverseWeightSquaredError, LossFunc, MeanIntegratedSquaredError, ReferenceMeasure,
-    ScoreContext, SplitObjective,
+    CellStats, InverseWeightSquaredError, LossFunc, ReferenceMeasure, ScoreContext, SplitObjective,
 };
 
 pub use balancing::{

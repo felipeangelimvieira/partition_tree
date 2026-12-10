@@ -1,12 +1,11 @@
 //! Immutable shared compact-tree DTOs for model schema version 0.
 
-use std::{any::TypeId, sync::Arc};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BalancedLogLoss, ConditionalLogLoss, LogicalDType, LossFunc, MeanIntegratedSquaredError,
-    QuantizedContinuousSpec, SplitObjective, XSplitBackend,
+    LogicalDType, QuantizedContinuousSpec, XSplitBackend,
     estimators::{
         FeatureImportances, PartitionLeaf, PartitionResearchDiagnostics, PartitionTreeDiagnostics,
         PartitionTreeFittedState, PartitionTreePredictor, ResearchNode,
@@ -20,88 +19,9 @@ use crate::{
 
 use super::super::{
     LoadError, LoadOptions, SaveError,
-    extension::ExtensionComponentV0,
     model::invalid_artifact,
     wire::{LoadBudget, WireString, WireVec},
 };
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) enum LossSpecV0 {
-    DefaultConditional,
-    ConditionalLogLoss,
-    BalancedLogLoss,
-    MeanIntegratedSquaredError,
-    SplitObjectiveNll,
-    SplitObjectiveMise,
-    SplitObjectiveSkewKl { weight: f64 },
-    SplitObjectiveJensenShannon,
-    SplitObjectiveHellinger,
-}
-
-impl LossSpecV0 {
-    pub(crate) fn try_from_runtime(loss: Option<&dyn LossFunc>) -> Result<Self, SaveError> {
-        let Some(loss) = loss else {
-            return Ok(Self::DefaultConditional);
-        };
-        let concrete_type = loss.type_id();
-        if concrete_type == TypeId::of::<SplitObjective>() {
-            let objective = loss.split_objective().ok_or_else(|| {
-                SaveError::not_representable(
-                    "exact SplitObjective loss did not expose its objective value",
-                )
-            })?;
-            return match objective {
-                SplitObjective::Nll => Ok(Self::SplitObjectiveNll),
-                SplitObjective::Mise => Ok(Self::SplitObjectiveMise),
-                SplitObjective::SkewKl { weight } => {
-                    objective.validate().map_err(SaveError::not_representable)?;
-                    Ok(Self::SplitObjectiveSkewKl { weight })
-                }
-                SplitObjective::JensenShannon => Ok(Self::SplitObjectiveJensenShannon),
-                SplitObjective::Hellinger => Ok(Self::SplitObjectiveHellinger),
-            };
-        }
-        if concrete_type == TypeId::of::<ConditionalLogLoss>() {
-            return Ok(Self::ConditionalLogLoss);
-        }
-        if concrete_type == TypeId::of::<BalancedLogLoss>() {
-            return Ok(Self::BalancedLogLoss);
-        }
-        if concrete_type == TypeId::of::<MeanIntegratedSquaredError>() {
-            return Ok(Self::MeanIntegratedSquaredError);
-        }
-        Err(SaveError::not_representable(
-            "custom or unrecognized loss has no registered V0 artifact extension",
-        ))
-    }
-
-    pub(crate) fn into_runtime(
-        self,
-        budget: &mut LoadBudget,
-    ) -> Result<Option<Box<dyn LossFunc>>, LoadError> {
-        if !matches!(self, Self::DefaultConditional) {
-            budget.charge_items::<SplitObjective>(1)?;
-        }
-        let loss: Option<Box<dyn LossFunc>> = match self {
-            Self::DefaultConditional => None,
-            Self::ConditionalLogLoss => Some(Box::new(ConditionalLogLoss)),
-            Self::BalancedLogLoss => Some(Box::new(BalancedLogLoss)),
-            Self::MeanIntegratedSquaredError => Some(Box::new(MeanIntegratedSquaredError)),
-            Self::SplitObjectiveNll => Some(Box::new(SplitObjective::Nll)),
-            Self::SplitObjectiveMise => Some(Box::new(SplitObjective::Mise)),
-            Self::SplitObjectiveSkewKl { weight } => {
-                let objective = SplitObjective::SkewKl { weight };
-                objective
-                    .validate()
-                    .map_err(|reason| invalid_artifact("params.loss.skew_kl.weight", reason))?;
-                Some(Box::new(objective))
-            }
-            Self::SplitObjectiveJensenShannon => Some(Box::new(SplitObjective::JensenShannon)),
-            Self::SplitObjectiveHellinger => Some(Box::new(SplitObjective::Hellinger)),
-        };
-        Ok(loss)
-    }
-}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) enum XSplitBackendV0 {
@@ -410,11 +330,10 @@ pub(crate) enum CompactRuleV0 {
         domain_high_index: i64,
         accept_none: bool,
     },
-    Extension(ExtensionComponentV0),
 }
 
-impl CompactRuleV0 {
-    pub(crate) fn try_from_runtime(rule: &CompactRule) -> Result<Self, SaveError> {
+impl From<&CompactRule> for CompactRuleV0 {
+    fn from(rule: &CompactRule) -> Self {
         match rule {
             CompactRule::Continuous {
                 low,
@@ -424,7 +343,7 @@ impl CompactRuleV0 {
                 domain_low,
                 domain_high,
                 accept_none,
-            } => Ok(Self::Continuous {
+            } => Self::Continuous {
                 low: *low,
                 high: *high,
                 lower_closed: *lower_closed,
@@ -432,29 +351,29 @@ impl CompactRuleV0 {
                 domain_low: *domain_low,
                 domain_high: *domain_high,
                 accept_none: *accept_none,
-            }),
+            },
             CompactRule::Categorical {
                 accepted,
                 domain,
                 accept_none,
-            } => Ok(Self::Categorical {
+            } => Self::Categorical {
                 accepted: accepted.to_vec().into(),
                 domain: domain.to_vec().into(),
                 accept_none: *accept_none,
-            }),
+            },
             CompactRule::Integer {
                 low,
                 high,
                 domain_low,
                 domain_high,
                 accept_none,
-            } => Ok(Self::Integer {
+            } => Self::Integer {
                 low: *low,
                 high: *high,
                 domain_low: *domain_low,
                 domain_high: *domain_high,
                 accept_none: *accept_none,
-            }),
+            },
             CompactRule::QuantizedContinuous {
                 low_index,
                 high_index,
@@ -464,7 +383,7 @@ impl CompactRuleV0 {
                 domain_low_index,
                 domain_high_index,
                 accept_none,
-            } => Ok(Self::QuantizedContinuous {
+            } => Self::QuantizedContinuous {
                 low_index: *low_index,
                 high_index: *high_index,
                 lower_closed: *lower_closed,
@@ -473,16 +392,12 @@ impl CompactRuleV0 {
                 domain_low_index: *domain_low_index,
                 domain_high_index: *domain_high_index,
                 accept_none: *accept_none,
-            }),
-            CompactRule::Extension(extension) => Err(SaveError::not_representable(format!(
-                "runtime rule extension {} ({}, version {}) has no V0 executable factory",
-                extension.key().namespace(),
-                extension.key().kind(),
-                extension.key().version()
-            ))),
+            },
         }
     }
+}
 
+impl CompactRuleV0 {
     pub(crate) fn into_runtime(self, budget: &mut LoadBudget) -> Result<CompactRule, LoadError> {
         match self {
             Self::Continuous {
@@ -547,31 +462,7 @@ impl CompactRuleV0 {
                 domain_high_index,
                 accept_none,
             }),
-            Self::Extension(component) => {
-                let (key, _) = component
-                    .into_key_and_payload()
-                    .map_err(|reason| invalid_artifact("rule.extension", reason))?;
-                if key.kind() != super::super::ExtensionKind::Rule {
-                    return Err(invalid_artifact(
-                        "rule.extension.kind",
-                        format!("expected rule extension kind, found {}", key.kind()),
-                    ));
-                }
-                Err(LoadError::MissingExtension {
-                    namespace: key.namespace().to_string(),
-                    kind: key.kind(),
-                    version: key.version(),
-                })
-            }
         }
-    }
-}
-
-impl TryFrom<&CompactRule> for CompactRuleV0 {
-    type Error = SaveError;
-
-    fn try_from(value: &CompactRule) -> Result<Self, Self::Error> {
-        Self::try_from_runtime(value)
     }
 }
 
@@ -586,7 +477,7 @@ fn rules_from_runtime(rules: &[(u32, CompactRule)]) -> Result<WireVec<AxisRuleV0
     for (axis, rule) in rules {
         output.push(AxisRuleV0 {
             axis: *axis,
-            rule: CompactRuleV0::try_from_runtime(rule)?,
+            rule: CompactRuleV0::from(rule),
         });
     }
     Ok(output.into())
@@ -618,24 +509,26 @@ pub(crate) enum CompactNodeV0 {
     },
 }
 
-impl CompactNodeV0 {
-    fn try_from_runtime(node: &CompactNode) -> Result<Self, SaveError> {
+impl From<&CompactNode> for CompactNodeV0 {
+    fn from(node: &CompactNode) -> Self {
         match node {
             CompactNode::Split {
                 axis,
                 rule,
                 left,
                 right,
-            } => Ok(Self::Split {
+            } => Self::Split {
                 axis: *axis,
-                rule: CompactRuleV0::try_from_runtime(rule)?,
+                rule: CompactRuleV0::from(rule),
                 left: *left,
                 right: *right,
-            }),
-            CompactNode::Leaf { payload } => Ok(Self::Leaf { payload: *payload }),
+            },
+            CompactNode::Leaf { payload } => Self::Leaf { payload: *payload },
         }
     }
+}
 
+impl CompactNodeV0 {
     fn into_runtime(self, budget: &mut LoadBudget) -> Result<CompactNode, LoadError> {
         match self {
             Self::Split {
@@ -651,14 +544,6 @@ impl CompactNodeV0 {
             }),
             Self::Leaf { payload } => Ok(CompactNode::Leaf { payload }),
         }
-    }
-}
-
-impl TryFrom<&CompactNode> for CompactNodeV0 {
-    type Error = SaveError;
-
-    fn try_from(value: &CompactNode) -> Result<Self, Self::Error> {
-        Self::try_from_runtime(value)
     }
 }
 
@@ -785,7 +670,7 @@ impl CompactPartitionTreeV0 {
     fn try_from_runtime(tree: &CompactTree<PartitionLeaf>) -> Result<Self, SaveError> {
         let mut nodes = save_vec(tree.nodes().len(), "compact nodes")?;
         for node in tree.nodes() {
-            nodes.push(CompactNodeV0::try_from_runtime(node)?);
+            nodes.push(CompactNodeV0::from(node));
         }
         let mut leaves = save_vec(tree.leaf_payloads().len(), "partition leaves")?;
         for leaf in tree.leaf_payloads() {
@@ -1551,11 +1436,7 @@ mod tests {
 
     use crate::{
         PartitionTree,
-        artifact::{
-            ExtensionKey, ExtensionKind,
-            codec::{decode_value_v0, encode_value_v0},
-            extension::ExtensionComponentV0,
-        },
+        artifact::codec::{decode_value_v0, encode_value_v0},
     };
 
     use super::*;
@@ -1985,56 +1866,6 @@ mod tests {
             Err(LoadError::InvalidArtifact { path, .. })
                 if path == "diagnostics.feature_importances"
                     || path.starts_with("feature_importances.raw")
-        ));
-    }
-
-    #[test]
-    fn opaque_rule_extension_fails_typed_before_constructing_runtime_state() {
-        let schema = Arc::new(
-            categorical_schema()
-                .into_runtime(&LoadOptions::default())
-                .unwrap(),
-        );
-        let mut body = categorical_body();
-        let key = ExtensionKey::new("org.example.rule", ExtensionKind::Rule, 9).unwrap();
-        body.root_rules[0].rule = CompactRuleV0::Extension(
-            ExtensionComponentV0::from_key_and_payload(key, vec![1, 2, 3]),
-        );
-
-        let result = wire_round_trip(&body).into_runtime(schema, &LoadOptions::default());
-        assert!(matches!(
-            result,
-            Err(LoadError::MissingExtension {
-                namespace,
-                kind: ExtensionKind::Rule,
-                version: 9,
-            }) if namespace == "org.example.rule"
-        ));
-
-        let key = ExtensionKey::new("org.example.runtime-rule", ExtensionKind::Rule, 1).unwrap();
-        let runtime_rule = CompactRule::Extension(
-            crate::predict::CompactRuleExtension::new(key, vec![4, 5, 6]).unwrap(),
-        );
-        assert!(matches!(
-            CompactRuleV0::try_from_runtime(&runtime_rule),
-            Err(SaveError::NotRepresentable { .. })
-        ));
-
-        let mut wrong_kind = categorical_body();
-        let key = ExtensionKey::new("org.example.not-a-rule", ExtensionKind::Loss, 4).unwrap();
-        wrong_kind.root_rules[0].rule =
-            CompactRuleV0::Extension(ExtensionComponentV0::from_key_and_payload(key, vec![7, 8]));
-        let result = wire_round_trip(&wrong_kind).into_runtime(
-            Arc::new(
-                categorical_schema()
-                    .into_runtime(&LoadOptions::default())
-                    .unwrap(),
-            ),
-            &LoadOptions::default(),
-        );
-        assert!(matches!(
-            result,
-            Err(LoadError::InvalidArtifact { path, .. }) if path == "rule.extension.kind"
         ));
     }
 }

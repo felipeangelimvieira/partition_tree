@@ -391,7 +391,7 @@ mod tests {
 
     use super::*;
     use crate::balancing::{BalancingTreeBuilder, BalancingTreeBuilderConfig};
-    use crate::{BalancedLogLoss, DTypeRegistry};
+    use crate::{DTypeRegistry, SplitObjective};
 
     /// Every node's summary equals the Y-weighted aggregate of the full
     /// training rows inside its target cell, divided by the total Y weight.
@@ -427,7 +427,7 @@ mod tests {
                 seed: Some(3),
                 ..Default::default()
             },
-            loss: Box::new(BalancedLogLoss),
+            loss: Box::new(SplitObjective::Nll),
             registry: Arc::new(DTypeRegistry::default()),
         }
         .build(&dataset)

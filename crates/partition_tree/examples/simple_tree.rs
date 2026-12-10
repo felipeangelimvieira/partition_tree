@@ -5,7 +5,7 @@ use std::time::Instant;
 use arrow_array::{ArrayRef, Float64Array, StringArray};
 use partition_tree::PTFrame;
 use partition_tree::{
-    ConditionalLogLoss, DTypeRegistry, NativeDataset, SplitRestrictions, Tree, TreeBuilder,
+    DTypeRegistry, NativeDataset, SplitObjective, SplitRestrictions, Tree, TreeBuilder,
     TreeBuilderConfig,
 };
 
@@ -101,7 +101,7 @@ fn main() {
 
     let builder = TreeBuilder::new(
         config,
-        Box::new(ConditionalLogLoss),
+        Box::new(SplitObjective::Nll),
         Arc::new(DTypeRegistry::default()),
     )
     .unwrap();

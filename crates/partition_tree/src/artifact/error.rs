@@ -5,8 +5,6 @@ use std::{
     path::PathBuf,
 };
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
-
 /// A stable identifier for an artifact's persisted model family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ModelKind {
@@ -27,68 +25,6 @@ impl Display for ModelKind {
             Self::FlowPartitionTree => "flow partition tree",
         };
         f.write_str(name)
-    }
-}
-
-/// The kind of a registered artifact extension component.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ExtensionKind {
-    Loss,
-    Rule,
-    DType,
-    OutcomeBase,
-}
-
-impl Display for ExtensionKind {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let name = match self {
-            Self::Loss => "loss",
-            Self::Rule => "rule",
-            Self::DType => "dtype",
-            Self::OutcomeBase => "outcome base",
-        };
-        f.write_str(name)
-    }
-}
-
-impl ExtensionKind {
-    /// Returns this extension kind's stable on-disk identifier.
-    pub const fn to_id(self) -> u8 {
-        match self {
-            Self::Loss => 0,
-            Self::Rule => 1,
-            Self::DType => 2,
-            Self::OutcomeBase => 3,
-        }
-    }
-
-    /// Converts a stable on-disk identifier into an extension kind.
-    pub fn try_from_id(id: u8) -> Result<Self, String> {
-        match id {
-            0 => Ok(Self::Loss),
-            1 => Ok(Self::Rule),
-            2 => Ok(Self::DType),
-            3 => Ok(Self::OutcomeBase),
-            _ => Err(format!("unknown extension kind id {id}")),
-        }
-    }
-}
-
-impl Serialize for ExtensionKind {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_u8(self.to_id())
-    }
-}
-
-impl<'de> Deserialize<'de> for ExtensionKind {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Self::try_from_id(u8::deserialize(deserializer)?).map_err(D::Error::custom)
     }
 }
 
@@ -168,11 +104,6 @@ pub enum LoadError {
     ChecksumMismatch,
     Decompression,
     Decode,
-    MissingExtension {
-        namespace: String,
-        kind: ExtensionKind,
-        version: u32,
-    },
     InvalidArtifact {
         path: String,
         reason: String,
@@ -207,14 +138,6 @@ impl Display for LoadError {
             Self::ChecksumMismatch => f.write_str("model artifact checksum mismatch"),
             Self::Decompression => f.write_str("failed to decompress model artifact"),
             Self::Decode => f.write_str("failed to decode model artifact"),
-            Self::MissingExtension {
-                namespace,
-                kind,
-                version,
-            } => write!(
-                f,
-                "missing model artifact extension {namespace} ({kind}, version {version})"
-            ),
             Self::InvalidArtifact { path, reason } => {
                 write!(f, "invalid model artifact at {path}: {reason}")
             }

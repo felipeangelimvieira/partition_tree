@@ -381,7 +381,7 @@ mod tests {
     use crate::conf::target_name;
     use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
     use crate::dtype_plugin::DTypeRegistry;
-    use crate::loss::{CellStats, ConditionalLogLoss, LossFunc};
+    use crate::loss::{CellStats, LossFunc, SplitObjective};
     use crate::node::Node;
     use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions};
     use crate::split_searcher::{SplitSearcher, XSplitStrategy};
@@ -601,7 +601,7 @@ mod tests {
     fn exact_x_candidate(dataset: &dyn DatasetView, node: &Node) -> SplitPoint {
         let col = dataset.column("x").unwrap();
         let registry = DTypeRegistry::default();
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         registry
             .get_or_panic(col.logical_dtype())
             .split_searcher()
@@ -629,7 +629,7 @@ mod tests {
         dataset: &dyn DatasetView,
         node: &Node,
     ) -> SplitPoint {
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         histogram_x_candidate_with(
             strategy,
             dataset,
@@ -1033,7 +1033,7 @@ mod tests {
                 node.w_y,
                 node.cell.target_volume(),
             );
-            ConditionalLogLoss.gain(
+            SplitObjective::Nll.gain(
                 &parent,
                 &left,
                 &right,
@@ -1083,7 +1083,7 @@ mod tests {
         let node = target_left_child(&dataset, 0.5);
         let strategy = HistogramXSplitStrategy::fit(&dataset, 8).unwrap();
         let searcher = SplitSearcher::new(Arc::new(DTypeRegistry::default()));
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
         let noise = strategy
             .select(
@@ -1272,7 +1272,7 @@ mod tests {
 
         let col = dataset.column("x").unwrap();
         let registry = DTypeRegistry::default();
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
         let exact = registry
             .get_or_panic(col.logical_dtype())
@@ -1368,7 +1368,7 @@ mod tests {
                 &uncached,
                 &dataset,
                 &child,
-                &ConditionalLogLoss,
+                &SplitObjective::Nll,
                 &SplitRestrictions::default(),
                 None,
             );
@@ -1380,7 +1380,7 @@ mod tests {
                         col: dataset.column("x").unwrap(),
                         split_kind: crate::split_result::SplitKind::XSplit,
                         dataset: &dataset,
-                        loss: &ConditionalLogLoss,
+                        loss: &SplitObjective::Nll,
                         restrictions: &SplitRestrictions::default(),
                         max_candidate_split_points: None,
                         context: crate::ReferenceMeasure::Geometric

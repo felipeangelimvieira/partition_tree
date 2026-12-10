@@ -20,7 +20,7 @@ fn build_xy(x: Vec<i64>, y: Vec<i64>, config: BalancingTreeBuilderConfig) -> par
     .unwrap();
     BalancingTreeBuilder {
         config,
-        loss: Box::new(partition_tree::BalancedLogLoss),
+        loss: Box::new(partition_tree::SplitObjective::Nll),
         registry: Arc::new(DTypeRegistry::default()),
     }
     .build(&NativeDataset::presorted(&xy, &Default::default()).unwrap())
@@ -43,7 +43,7 @@ fn build_float_xy(
     .unwrap();
     BalancingTreeBuilder {
         config,
-        loss: Box::new(partition_tree::BalancedLogLoss),
+        loss: Box::new(partition_tree::SplitObjective::Nll),
         registry: Arc::new(DTypeRegistry::default()),
     }
     .build(&NativeDataset::presorted(&xy, &Default::default()).unwrap())
@@ -67,7 +67,7 @@ fn build_categorical_xy(config: BalancingTreeBuilderConfig) -> partition_tree::T
 
     BalancingTreeBuilder {
         config,
-        loss: Box::new(partition_tree::BalancedLogLoss),
+        loss: Box::new(partition_tree::SplitObjective::Nll),
         registry: Arc::new(DTypeRegistry::default()),
     }
     .build(&NativeDataset::presorted(&frame, &Default::default()).unwrap())
@@ -104,7 +104,7 @@ fn build_xyz(
     .unwrap();
     BalancingTreeBuilder {
         config,
-        loss: Box::new(partition_tree::BalancedLogLoss),
+        loss: Box::new(partition_tree::SplitObjective::Nll),
         registry: Arc::new(DTypeRegistry::default()),
     }
     .build(&NativeDataset::presorted(&xyz, &Default::default()).unwrap())
@@ -429,7 +429,7 @@ fn tiny_weights_can_grow_with_zero_marginal_floors() {
             },
             ..BalancingTreeBuilderConfig::default()
         },
-        loss: Box::new(partition_tree::BalancedLogLoss),
+        loss: Box::new(partition_tree::SplitObjective::Nll),
         registry: Arc::new(DTypeRegistry::default()),
     };
     assert_eq!(builder.build(&dataset).unwrap().tree.split_history.len(), 1);
@@ -461,7 +461,7 @@ fn min_samples_xy_rejects_splits_by_weighted_mass() {
             },
             ..BalancingTreeBuilderConfig::default()
         },
-        loss: Box::new(partition_tree::BalancedLogLoss),
+        loss: Box::new(partition_tree::SplitObjective::Nll),
         registry: Arc::new(DTypeRegistry::default()),
     };
     assert_eq!(builder.build(&dataset).unwrap().tree.split_history.len(), 0);
@@ -730,7 +730,7 @@ fn root_is_always_unbounded_and_leaves_volume_infinite() {
             max_leaves: Some(2),
             ..BalancingTreeBuilderConfig::default()
         },
-        loss: Box::new(partition_tree::BalancedLogLoss),
+        loss: Box::new(partition_tree::SplitObjective::Nll),
         registry: Arc::new(DTypeRegistry::default()),
     };
     let tree = builder.build(&dataset).unwrap().tree;
@@ -816,7 +816,7 @@ fn bootstrap_normalization_keeps_zero_gain_root_out_of_exploitation() {
                 seed: Some(0),
                 ..BalancingTreeBuilderConfig::default()
             },
-            loss: Box::new(partition_tree::BalancedLogLoss),
+            loss: Box::new(partition_tree::SplitObjective::Nll),
             registry: Arc::new(DTypeRegistry::default()),
         };
         let tree = builder.build(&dataset).unwrap().tree;

@@ -273,21 +273,9 @@ impl Params {
 
 #[derive(Serialize, Deserialize)]
 enum Base {
-    Marginal {
-        y: WireVec<f64>,
-        u: WireVec<f64>,
-    },
-    Affine {
-        lo: f64,
-        hi: f64,
-    },
-    // Wire discriminant 2 is reserved.
-    #[allow(dead_code)]
-    Reserved,
-    UniformLattice {
-        resolution: f64,
-        domain: (i64, i64),
-    },
+    Marginal { y: WireVec<f64>, u: WireVec<f64> },
+    Affine { lo: f64, hi: f64 },
+    UniformLattice { resolution: f64, domain: (i64, i64) },
 }
 
 impl Base {
@@ -451,9 +439,7 @@ impl Fitted {
                 let mut root_refs = Vec::new();
                 for (i, a) in axes.axes().iter().enumerate() {
                     if let Some(rule) = root.cell.get_rule(&a.name) {
-                        let rule = CompactRuleV0::try_from_runtime(
-                            &CompactRule::try_from_dyn_rule(rule)?,
-                        )?;
+                        let rule = CompactRuleV0::from(&CompactRule::try_from_dyn_rule(rule)?);
                         let axis = index(i)?;
                         let key = (
                             axis,
@@ -678,7 +664,7 @@ impl Fitted {
     }
 }
 
-const SCHEMA_VERSION: u32 = 3;
+const SCHEMA_VERSION: u32 = 4;
 
 impl ModelPersistence for FlowPartitionTree {
     const MODEL_KIND: ModelKind = ModelKind::FlowPartitionTree;

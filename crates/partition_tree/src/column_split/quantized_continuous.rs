@@ -241,7 +241,7 @@ mod tests {
     use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::{LogicalDType, NativeDataset};
-    use crate::loss::ConditionalLogLoss;
+    use crate::loss::SplitObjective;
     use crate::rule::DynRule;
     use crate::rules::QuantizedContinuousInterval;
     use crate::{Cell, ColumnSplitSearcher, DatasetView, Node, SplitRestrictions};
@@ -289,7 +289,7 @@ mod tests {
         let dataset = make_test_dataset();
         let node = make_root_node(&dataset);
         let col = dataset.column(target_name("y1").as_str()).unwrap();
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
 
         let searcher = QuantizedContinuousColumnSplitSearcher;

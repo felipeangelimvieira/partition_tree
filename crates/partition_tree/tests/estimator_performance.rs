@@ -190,7 +190,7 @@ fn partition_forest() {
             forest.x_split_backend = XSplitBackend::Histogram;
             forest.x_max_bins = 32;
             forest.n_estimators = 4;
-            forest.loss = Some(Box::new(partition_tree::MeanIntegratedSquaredError));
+            forest.loss = Some(Box::new(partition_tree::SplitObjective::Mise));
             forest.col_subsample_per_node = None;
             forest.seed = Some(42);
             forest.fit(&train.x, &train.y, None).unwrap()
@@ -215,7 +215,7 @@ fn balancing_partition_tree() {
             balancing.max_leaves = Some(8);
             balancing.x_max_bins = Some(16);
             balancing.seed = Some(42);
-            balancing.loss = Some(Box::new(partition_tree::DensityRatioSquaredError));
+            balancing.loss = Some(Box::new(partition_tree::SplitObjective::Mise));
             balancing.fit(&train.x, &train.y, None).unwrap()
         },
         |model, x, y| model.predict_distribution(x)?.probability_mass(y),

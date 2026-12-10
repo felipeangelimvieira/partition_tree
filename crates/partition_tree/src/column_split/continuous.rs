@@ -387,7 +387,7 @@ mod tests {
     use crate::PTFrame;
     use crate::conf::target_name;
     use crate::dataset_view::NativeDataset;
-    use crate::loss::{CellStats, ConditionalLogLoss, LossFunc};
+    use crate::loss::{CellStats, LossFunc, SplitObjective};
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
     use crate::{Cell, ColumnSplitSearcher, DatasetView, Node, SplitRestrictions};
@@ -507,7 +507,7 @@ mod tests {
                     col,
                     split_kind: SplitKind::YSplit,
                     dataset: &dataset,
-                    loss: &ConditionalLogLoss,
+                    loss: &SplitObjective::Nll,
                     restrictions: &SplitRestrictions::default(),
                     max_candidate_split_points: None,
                     context: crate::ReferenceMeasure::Geometric.context(5.0),
@@ -560,7 +560,7 @@ mod tests {
                         col,
                         split_kind: SplitKind::YSplit,
                         dataset: &dataset,
-                        loss: &ConditionalLogLoss,
+                        loss: &SplitObjective::Nll,
                         restrictions: &SplitRestrictions::default(),
                         max_candidate_split_points: None,
                         context: crate::ReferenceMeasure::Geometric.context(5.0),
@@ -612,7 +612,7 @@ mod tests {
                         col,
                         split_kind: SplitKind::YSplit,
                         dataset: &dataset,
-                        loss: &ConditionalLogLoss,
+                        loss: &SplitObjective::Nll,
                         restrictions: &SplitRestrictions::default(),
                         max_candidate_split_points: None,
                         context: crate::ReferenceMeasure::Geometric.context(5.0),
@@ -665,7 +665,7 @@ mod tests {
                     col,
                     split_kind: SplitKind::YSplit,
                     dataset: &dataset,
-                    loss: &ConditionalLogLoss,
+                    loss: &SplitObjective::Nll,
                     restrictions: &SplitRestrictions::default(),
                     max_candidate_split_points: None,
                     context: crate::ReferenceMeasure::Geometric.context(2.0),
@@ -702,7 +702,7 @@ mod tests {
                     col,
                     split_kind: SplitKind::XSplit,
                     dataset: &dataset,
-                    loss: &ConditionalLogLoss,
+                    loss: &SplitObjective::Nll,
                     restrictions: &SplitRestrictions::default(),
                     max_candidate_split_points: None,
                     context: crate::ReferenceMeasure::Geometric.context(5.0),
@@ -721,9 +721,9 @@ mod tests {
         let dataset = make_test_dataset();
         let node = make_root_node(&dataset);
         // Search on the target column (YSplit) — this changes volume and produces
-        // positive gain under ConditionalLogLoss.
+        // positive gain under SplitObjective::Nll.
         let col = dataset.column(target_name("y1").as_str()).unwrap();
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
 
         let searcher = ContinuousColumnSplitSearcher::new();
@@ -792,7 +792,7 @@ mod tests {
         let dataset = make_test_dataset();
         let node = make_root_node(&dataset);
         let col = dataset.column(target_name("y1").as_str()).unwrap();
-        let loss = ConditionalLogLoss;
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
 
         let searcher = ContinuousColumnSplitSearcher::new();

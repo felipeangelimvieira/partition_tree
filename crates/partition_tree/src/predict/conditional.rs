@@ -612,7 +612,7 @@ pub(crate) fn paired_density<'a>(
                                 (i > *low_index || (*lower_closed && i == *low_index))
                                     && (i < *high_index || (*upper_closed && i == *high_index))
                             }),
-                            _ => rule.contains(Some(&value))?,
+                            _ => rule.contains(Some(&value)),
                         };
                         if !contains {
                             matches = false;
@@ -620,9 +620,7 @@ pub(crate) fn paired_density<'a>(
                         }
                     }
                     if matches {
-                        density += leaf
-                            .conditional_density()
-                            .map_err(|e| PredictError::Numerical(e.to_string()))?;
+                        density += leaf.conditional_density();
                     }
                 }
                 if normalizer > 0. {

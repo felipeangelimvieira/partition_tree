@@ -18,10 +18,7 @@ use partition_tree::flow::{
     FlowTargetKind, QuantizedRunBatch, QuantizedRunBatchView, QuantizedRunDistribution,
 };
 use partition_tree::learning_rate::LearningRateSchedule;
-use partition_tree::loss::{
-    BalancedLogLoss, ConditionalLogLoss, DensityRatioSquaredError, InverseWeightSquaredError,
-    LossFunc, MeanIntegratedSquaredError, ReferenceMeasure, SplitObjective,
-};
+use partition_tree::loss::{InverseWeightSquaredError, LossFunc, ReferenceMeasure, SplitObjective};
 use partition_tree::predict::{
     CompactNode, CompactRule, PiecewiseConstantDistribution, PiecewiseDensityRatioDistribution,
 };
@@ -163,11 +160,11 @@ fn parse_loss(loss: Option<String>) -> PyResult<Option<(ReferenceMeasure, Box<dy
         return Ok(None);
     };
     let (reference, objective): (_, Box<dyn LossFunc>) = match loss.as_str() {
-        "conditional_log_loss" => (Geometric, Box::new(ConditionalLogLoss)),
-        "balanced_log_loss" => (Empirical, Box::new(BalancedLogLoss)),
-        "density_ratio_mise" => (Empirical, Box::new(DensityRatioSquaredError)),
+        "conditional_log_loss" => (Geometric, Box::new(SplitObjective::Nll)),
+        "balanced_log_loss" => (Empirical, Box::new(SplitObjective::Nll)),
+        "density_ratio_mise" => (Empirical, Box::new(SplitObjective::Mise)),
         "inverse_weight_mise" => (Empirical, Box::new(InverseWeightSquaredError)),
-        "mise" => (Geometric, Box::new(MeanIntegratedSquaredError)),
+        "mise" => (Geometric, Box::new(SplitObjective::Mise)),
         _ => {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "Invalid loss function. Supported: 'conditional_log_loss', 'balanced_log_loss', 'mise', 'density_ratio_mise', 'inverse_weight_mise'",
@@ -492,11 +489,6 @@ fn compact_rule_to_dict<'py>(
                 .filter_map(|index| categories.get(index).cloned())
                 .collect::<Vec<_>>();
             info.set_item("categories", names)?;
-        }
-        CompactRule::Extension(_) => {
-            return Err(pyo3::exceptions::PyRuntimeError::new_err(
-                "custom compact rule inspection requires its registered runtime extension",
-            ));
         }
     }
     Ok(info)

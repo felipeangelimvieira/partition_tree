@@ -94,7 +94,7 @@ mod tests {
 
     use crate::dataset_view::NativeDataset;
     use crate::dtype_plugin::DTypeRegistry;
-    use crate::loss::ConditionalLogLoss;
+    use crate::loss::SplitObjective;
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
     use crate::split_result::SplitKind;
@@ -379,7 +379,7 @@ mod tests {
         config.restrictions.max_depth = 3;
         let tree = TreeBuilder::new(
             config,
-            Box::new(ConditionalLogLoss),
+            Box::new(SplitObjective::Nll),
             Arc::new(DTypeRegistry::default()),
         )
         .unwrap()

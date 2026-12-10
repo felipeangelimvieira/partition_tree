@@ -1,11 +1,10 @@
-use super::super::extension::ExtensionComponentV0;
 use crate::artifact::{
-    ArtifactMetadata, ArtifactOptions, Compression, EnvelopeHeader, ExtensionKey, ExtensionKind,
-    HEADER_LEN, LoadError, LoadOptions, ModelKind,
+    ArtifactMetadata, ArtifactOptions, Compression, EnvelopeHeader, HEADER_LEN, LoadError,
+    LoadOptions, ModelKind,
     codec::{
         decode_envelope, decode_enveloped, decode_value_v0, encode_enveloped, encode_value_v0,
     },
-    wire::{WireBytes, WireString, WireVec},
+    wire::{WireString, WireVec},
 };
 use bincode::Options as _;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
@@ -16,27 +15,13 @@ use std::{
     sync::{Barrier, OnceLock},
 };
 
+type Bytes = WireVec<u8>;
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Fixture {
     count: u32,
     score: f64,
     labels: WireVec<String>,
-}
-
-#[test]
-fn sibling_artifact_module_round_trips_and_converts_extension_components() {
-    let key = ExtensionKey::new("org.example.loss", ExtensionKind::Loss, 7).unwrap();
-    let component = ExtensionComponentV0::from_key_and_payload(key.clone(), vec![1, 2, 3]);
-    assert_eq!(component.key().unwrap(), key);
-    assert_eq!(component.payload(), [1, 2, 3]);
-
-    let encoded = encode_value_v0(&component).unwrap();
-    let decoded =
-        decode_value_v0::<ExtensionComponentV0>(&encoded, &LoadOptions::default()).unwrap();
-    let (decoded_key, payload) = decoded.into_key_and_payload().unwrap();
-
-    assert_eq!(decoded_key, key);
-    assert_eq!(payload, vec![1, 2, 3]);
 }
 
 #[test]
@@ -125,7 +110,7 @@ fn owned_decompression_and_wire_values_share_the_allocation_budget() {
 
 #[test]
 fn compression_is_kept_only_when_strictly_smaller() {
-    let value = WireBytes::from(vec![0x5a]);
+    let value = Bytes::from(vec![0x5a]);
 
     let bytes = encode_enveloped(
         ModelKind::PartitionTree,
@@ -139,7 +124,7 @@ fn compression_is_kept_only_when_strictly_smaller() {
     assert_eq!(metadata.compression, Compression::None);
     assert_eq!(metadata.encoded_len, metadata.decoded_len);
     let restored =
-        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default())
+        decode_enveloped::<Bytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default())
             .unwrap();
     assert_eq!(restored, value);
 }
@@ -148,7 +133,7 @@ fn compression_is_kept_only_when_strictly_smaller() {
 fn exactly_equal_compressed_size_keeps_the_canonical_uncompressed_payload() {
     // With the pinned zstd stack, the fixed-int encoding of twelve repeated
     // bytes is 20 bytes and its level-3 compressed form is also 20 bytes.
-    let value = WireBytes::from(vec![0x5a; 12]);
+    let value = Bytes::from(vec![0x5a; 12]);
     let raw = encode_value_v0(&value).unwrap();
     let compressed = zstd::bulk::compress(&raw, 3).unwrap();
     assert_eq!(raw.len(), 20);
@@ -171,7 +156,7 @@ fn exactly_equal_compressed_size_keeps_the_canonical_uncompressed_payload() {
 
 #[test]
 fn disabled_compression_keeps_the_raw_payload() {
-    let value = WireBytes::from(vec![0x5a; 8192]);
+    let value = Bytes::from(vec![0x5a; 8192]);
     let options = ArtifactOptions {
         profile: ArtifactOptions::production().profile,
         compress: false,
@@ -183,14 +168,14 @@ fn disabled_compression_keeps_the_raw_payload() {
     assert_eq!(metadata.compression, Compression::None);
     assert_eq!(metadata.encoded_len, metadata.decoded_len);
     let restored =
-        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default())
+        decode_enveloped::<Bytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default())
             .unwrap();
     assert_eq!(restored, value);
 }
 
 #[test]
 fn uncompressed_decode_borrows_the_checksum_validated_payload() {
-    let value = WireBytes::from(vec![0x5a; 128]);
+    let value = Bytes::from(vec![0x5a; 128]);
     let options = ArtifactOptions {
         profile: ArtifactOptions::production().profile,
         compress: false,
@@ -210,7 +195,7 @@ fn uncompressed_decode_borrows_the_checksum_validated_payload() {
 
 #[test]
 fn hostile_uncompressed_length_with_permissive_limits_does_not_unwind() {
-    let value = WireBytes::from(vec![0x5a; 128]);
+    let value = Bytes::from(vec![0x5a; 128]);
     let options = ArtifactOptions {
         profile: ArtifactOptions::production().profile,
         compress: false,
@@ -239,7 +224,7 @@ fn hostile_uncompressed_length_with_permissive_limits_does_not_unwind() {
 
 #[test]
 fn stored_payload_corruption_is_rejected_before_decompression() {
-    let value = WireBytes::from(vec![1_u8; 8192]);
+    let value = Bytes::from(vec![1_u8; 8192]);
     let mut bytes = encode_enveloped(
         ModelKind::PartitionForest,
         0,
@@ -250,7 +235,7 @@ fn stored_payload_corruption_is_rejected_before_decompression() {
     *bytes.last_mut().unwrap() ^= 1;
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(
+        decode_enveloped::<Bytes>(
             &bytes,
             ModelKind::PartitionForest,
             0,
@@ -265,7 +250,7 @@ fn declared_encoded_size_limit_is_rejected() {
     let mut bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![3_u8; 8192]),
+        &Bytes::from(vec![3_u8; 8192]),
         ArtifactOptions::production(),
     )
     .unwrap();
@@ -278,7 +263,7 @@ fn declared_encoded_size_limit_is_rejected() {
     };
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionTree, 0, &options),
+        decode_enveloped::<Bytes>(&bytes, ModelKind::PartitionTree, 0, &options),
         Err(LoadError::SizeLimitExceeded { limit: actual_limit, actual })
             if actual_limit == limit && actual == metadata.encoded_len
     ));
@@ -289,7 +274,7 @@ fn declared_decoded_size_limit_is_rejected() {
     let mut bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![4_u8; 8192]),
+        &Bytes::from(vec![4_u8; 8192]),
         ArtifactOptions::production(),
     )
     .unwrap();
@@ -302,7 +287,7 @@ fn declared_decoded_size_limit_is_rejected() {
     };
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionTree, 0, &options),
+        decode_enveloped::<Bytes>(&bytes, ModelKind::PartitionTree, 0, &options),
         Err(LoadError::SizeLimitExceeded { limit: actual_limit, actual })
             if actual_limit == limit && actual == metadata.decoded_len
     ));
@@ -317,7 +302,7 @@ fn exact_total_length_rejects_truncation_and_trailing_bytes() {
     let bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![5_u8; 32]),
+        &Bytes::from(vec![5_u8; 32]),
         options,
     )
     .unwrap();
@@ -338,7 +323,7 @@ fn declared_total_length_overflow_is_rejected_without_panicking() {
     let mut bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![6_u8; 32]),
+        &Bytes::from(vec![6_u8; 32]),
         ArtifactOptions::production(),
     )
     .unwrap();
@@ -361,7 +346,7 @@ fn decompressed_length_must_match_the_declared_length() {
     let mut bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![7_u8; 8192]),
+        &Bytes::from(vec![7_u8; 8192]),
         ArtifactOptions::production(),
     )
     .unwrap();
@@ -371,7 +356,7 @@ fn decompressed_length_must_match_the_declared_length() {
     bytes[..HEADER_LEN].copy_from_slice(&header.encode());
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default(),),
+        decode_enveloped::<Bytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default(),),
         Err(LoadError::Decompression)
     ));
 }
@@ -381,7 +366,7 @@ fn non_allocatable_declared_decoded_length_is_rejected_without_unwinding() {
     let mut bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![12_u8; 8192]),
+        &Bytes::from(vec![12_u8; 8192]),
         ArtifactOptions::production(),
     )
     .unwrap();
@@ -409,13 +394,13 @@ fn typed_decode_rejects_the_wrong_model_kind() {
     let bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![8_u8; 32]),
+        &Bytes::from(vec![8_u8; 32]),
         ArtifactOptions::production(),
     )
     .unwrap();
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(
+        decode_enveloped::<Bytes>(
             &bytes,
             ModelKind::PartitionForest,
             0,
@@ -433,13 +418,13 @@ fn typed_decode_rejects_the_wrong_model_schema_version() {
     let bytes = encode_enveloped(
         ModelKind::PartitionTree,
         7,
-        &WireBytes::from(vec![9_u8; 32]),
+        &Bytes::from(vec![9_u8; 32]),
         ArtifactOptions::production(),
     )
     .unwrap();
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default(),),
+        decode_enveloped::<Bytes>(&bytes, ModelKind::PartitionTree, 0, &LoadOptions::default(),),
         Err(LoadError::UnsupportedModelVersion {
             kind: ModelKind::PartitionTree,
             version: 7,
@@ -452,7 +437,7 @@ fn framing_propagates_unknown_compression_as_an_invalid_header() {
     let mut bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![10_u8; 32]),
+        &Bytes::from(vec![10_u8; 32]),
         ArtifactOptions::production(),
     )
     .unwrap();
@@ -469,7 +454,7 @@ fn framed_decode_applies_wire_collection_limits() {
     let bytes = encode_enveloped(
         ModelKind::PartitionTree,
         0,
-        &WireBytes::from(vec![11_u8; 17]),
+        &Bytes::from(vec![11_u8; 17]),
         ArtifactOptions::production(),
     )
     .unwrap();
@@ -479,7 +464,7 @@ fn framed_decode_applies_wire_collection_limits() {
     };
 
     assert!(matches!(
-        decode_enveloped::<WireBytes>(&bytes, ModelKind::PartitionTree, 0, &options),
+        decode_enveloped::<Bytes>(&bytes, ModelKind::PartitionTree, 0, &options),
         Err(LoadError::SizeLimitExceeded {
             limit: 16,
             actual: 17,
@@ -542,16 +527,13 @@ fn hostile_sequence_length_is_rejected_before_allocation() {
 #[test]
 fn wire_text_and_bytes_preserve_bincode_length_plus_content_encoding() {
     let ordinary = encode_value_v0(&(String::from("hello"), vec![0_u8, 1, 255])).unwrap();
-    let bounded = encode_value_v0(&(
-        WireString::from("hello"),
-        WireBytes::from(vec![0_u8, 1, 255]),
-    ))
-    .unwrap();
+    let bounded =
+        encode_value_v0(&(WireString::from("hello"), Bytes::from(vec![0_u8, 1, 255]))).unwrap();
 
     assert_eq!(bounded, ordinary);
 
     let options = LoadOptions::default();
-    let decoded = decode_value_v0::<(WireString, WireBytes)>(&bounded, &options).unwrap();
+    let decoded = decode_value_v0::<(WireString, Bytes)>(&bounded, &options).unwrap();
     assert_eq!(decoded.0.as_str(), "hello");
     assert_eq!(decoded.1.as_slice(), &[0, 1, 255]);
 }
@@ -567,7 +549,7 @@ fn hostile_text_and_byte_lengths_report_the_exact_collection_limit() {
 
     for result in [
         decode_value_v0::<WireString>(&forged, &options).map(|_| ()),
-        decode_value_v0::<WireBytes>(&forged, &options).map(|_| ()),
+        decode_value_v0::<Bytes>(&forged, &options).map(|_| ()),
     ] {
         assert!(matches!(
             result,
@@ -648,7 +630,7 @@ fn permissive_limits_reject_impossible_byte_reservation_without_unwinding() {
     };
 
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        decode_value_v0::<WireBytes>(&forged, &options)
+        decode_value_v0::<Bytes>(&forged, &options)
     }));
     assert!(matches!(
         outcome,
@@ -671,7 +653,7 @@ fn permissive_limits_reject_nested_budget_addition_overflow_without_unwinding() 
     };
 
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        decode_value_v0::<WireVec<WireBytes>>(&forged, &options)
+        decode_value_v0::<WireVec<Bytes>>(&forged, &options)
     }));
     assert!(matches!(
         outcome,
@@ -685,11 +667,11 @@ fn permissive_limits_reject_nested_budget_addition_overflow_without_unwinding() 
 #[test]
 fn nested_wire_values_charge_one_cumulative_allocation_budget() {
     let value = WireVec::from(vec![
-        WireBytes::from(vec![1, 2, 3, 4]),
-        WireBytes::from(vec![5, 6, 7, 8]),
+        Bytes::from(vec![1, 2, 3, 4]),
+        Bytes::from(vec![5, 6, 7, 8]),
     ]);
     let encoded = encode_value_v0(&value).unwrap();
-    let outer_charge = (2 * size_of::<WireBytes>().max(1)) as u64;
+    let outer_charge = (2 * size_of::<Bytes>().max(1)) as u64;
     let options = LoadOptions {
         max_collection_items: 100,
         max_allocated_bytes: outer_charge + 7,
@@ -697,14 +679,14 @@ fn nested_wire_values_charge_one_cumulative_allocation_budget() {
     };
 
     assert!(matches!(
-        decode_value_v0::<WireVec<WireBytes>>(&encoded, &options),
+        decode_value_v0::<WireVec<Bytes>>(&encoded, &options),
         Err(LoadError::SizeLimitExceeded { limit, actual })
             if limit == outer_charge + 7 && actual == outer_charge + 8
     ));
 }
 
 #[derive(Debug)]
-struct NestedDecodeThenBytes(WireBytes);
+struct NestedDecodeThenBytes(Bytes);
 
 impl<'de> Deserialize<'de> for NestedDecodeThenBytes {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -716,15 +698,15 @@ impl<'de> Deserialize<'de> for NestedDecodeThenBytes {
             max_allocated_bytes: 2,
             ..LoadOptions::default()
         };
-        decode_value_v0::<WireBytes>(&inner, &inner_options)
+        decode_value_v0::<Bytes>(&inner, &inner_options)
             .map_err(|error| D::Error::custom(error.to_string()))?;
-        WireBytes::deserialize(deserializer).map(Self)
+        Bytes::deserialize(deserializer).map(Self)
     }
 }
 
 #[test]
 fn successful_nested_decode_restores_the_outer_budget_scope() {
-    let encoded = encode_value_v0(&WireBytes::from(vec![1, 2, 3, 4])).unwrap();
+    let encoded = encode_value_v0(&Bytes::from(vec![1, 2, 3, 4])).unwrap();
     let options = LoadOptions {
         max_allocated_bytes: 4,
         ..LoadOptions::default()
@@ -735,7 +717,7 @@ fn successful_nested_decode_restores_the_outer_budget_scope() {
 }
 
 #[derive(Debug)]
-struct FailingNestedDecodeThenBytes(WireBytes);
+struct FailingNestedDecodeThenBytes(Bytes);
 
 impl<'de> Deserialize<'de> for FailingNestedDecodeThenBytes {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -747,7 +729,7 @@ impl<'de> Deserialize<'de> for FailingNestedDecodeThenBytes {
             max_collection_items: 1,
             ..LoadOptions::default()
         };
-        let inner_result = decode_value_v0::<WireBytes>(&forged, &inner_options);
+        let inner_result = decode_value_v0::<Bytes>(&forged, &inner_options);
         if !matches!(
             inner_result,
             Err(LoadError::SizeLimitExceeded {
@@ -757,13 +739,13 @@ impl<'de> Deserialize<'de> for FailingNestedDecodeThenBytes {
         ) {
             return Err(D::Error::custom("nested decode returned the wrong error"));
         }
-        WireBytes::deserialize(deserializer).map(Self)
+        Bytes::deserialize(deserializer).map(Self)
     }
 }
 
 #[test]
 fn failed_nested_decode_restores_the_outer_budget_scope() {
-    let encoded = encode_value_v0(&WireBytes::from(vec![1, 2, 3, 4])).unwrap();
+    let encoded = encode_value_v0(&Bytes::from(vec![1, 2, 3, 4])).unwrap();
     let options = LoadOptions {
         max_allocated_bytes: 4,
         ..LoadOptions::default()
@@ -778,7 +760,7 @@ fn direct_wire_bytes_decode_fails_without_a_scoped_budget(encoded: &[u8]) -> boo
         .with_fixint_encoding()
         .with_little_endian()
         .reject_trailing_bytes()
-        .deserialize::<WireBytes>(encoded)
+        .deserialize::<Bytes>(encoded)
         .is_err()
 }
 
@@ -790,7 +772,7 @@ fn ordinary_decode_error_removes_the_budget_scope() {
         Err(LoadError::Decode)
     ));
 
-    let valid = encode_value_v0(&WireBytes::from(vec![1])).unwrap();
+    let valid = encode_value_v0(&Bytes::from(vec![1])).unwrap();
     assert!(direct_wire_bytes_decode_fails_without_a_scoped_budget(
         &valid
     ));
@@ -803,7 +785,7 @@ impl<'de> Deserialize<'de> for SwallowWireVisitorError {
     where
         D: Deserializer<'de>,
     {
-        let _ = WireBytes::deserialize(deserializer);
+        let _ = Bytes::deserialize(deserializer);
         Ok(Self)
     }
 }
@@ -843,7 +825,7 @@ fn unwinding_removes_the_budget_scope() {
     }));
     assert!(result.is_err());
 
-    let valid = encode_value_v0(&WireBytes::from(vec![1])).unwrap();
+    let valid = encode_value_v0(&Bytes::from(vec![1])).unwrap();
     assert!(direct_wire_bytes_decode_fails_without_a_scoped_budget(
         &valid
     ));
@@ -851,7 +833,7 @@ fn unwinding_removes_the_budget_scope() {
 
 static THREAD_BARRIERS: OnceLock<(Barrier, Barrier)> = OnceLock::new();
 
-struct WaitForOtherThreadThenDecodeBytes(WireBytes);
+struct WaitForOtherThreadThenDecodeBytes(Bytes);
 
 impl<'de> Deserialize<'de> for WaitForOtherThreadThenDecodeBytes {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -861,7 +843,7 @@ impl<'de> Deserialize<'de> for WaitForOtherThreadThenDecodeBytes {
         let (other_scope_installed, own_decode_finished) =
             THREAD_BARRIERS.get().expect("test barriers initialized");
         other_scope_installed.wait();
-        let result = WireBytes::deserialize(deserializer).map(Self);
+        let result = Bytes::deserialize(deserializer).map(Self);
         own_decode_finished.wait();
         result
     }
@@ -885,7 +867,7 @@ impl<'de> Deserialize<'de> for HoldOtherThreadScope {
 #[test]
 fn concurrent_decodes_have_thread_isolated_budget_scopes() {
     THREAD_BARRIERS.get_or_init(|| (Barrier::new(2), Barrier::new(2)));
-    let encoded = encode_value_v0(&WireBytes::from(vec![1, 2, 3, 4])).unwrap();
+    let encoded = encode_value_v0(&Bytes::from(vec![1, 2, 3, 4])).unwrap();
 
     let bytes_thread = std::thread::spawn(move || {
         let options = LoadOptions {
