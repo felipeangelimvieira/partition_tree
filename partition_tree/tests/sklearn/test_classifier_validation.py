@@ -20,6 +20,36 @@ def classifier(request):
     return estimator(max_leaves=1, **kwargs)
 
 
+def test_failed_refit_preserves_fitted_classifier(classifier):
+    X = pd.DataFrame({"feature": pd.Categorical(["low", "high"] * 6)})
+    y = pd.Series(["a", "b"] * 6, name="original")
+    classifier.fit(X, y)
+    predictions = classifier.predict(X)
+    probabilities = classifier.predict_proba(X)
+    metadata = (
+        classifier._y_columns,
+        classifier._categorical_metadata,
+        classifier._category_labels,
+    )
+
+    with pytest.raises(ValueError, match="sample weights have length"):
+        classifier.fit(
+            pd.DataFrame({"feature": pd.Categorical(["left", "right"] * 6)}),
+            pd.Series(["x", "y"] * 6, name="replacement"),
+            sample_weight=np.ones(11),
+        )
+
+    np.testing.assert_array_equal(classifier.classes_, ["a", "b"])
+    np.testing.assert_array_equal(classifier.label_encoder_.classes_, ["a", "b"])
+    assert (
+        classifier._y_columns,
+        classifier._categorical_metadata,
+        classifier._category_labels,
+    ) == metadata
+    np.testing.assert_array_equal(classifier.predict(X), predictions)
+    np.testing.assert_array_equal(classifier.predict_proba(X), probabilities)
+
+
 @pytest.mark.filterwarnings("ignore:A column-vector y was passed")
 def test_classifier_fits_integer_named_target_column(classifier):
     X = pd.DataFrame({"x": np.arange(8, dtype=float)})

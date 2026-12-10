@@ -55,7 +55,7 @@ fn raw_ratio(m: f64, q: f64) -> f64 {
 
 fn effective_ratio(mode: FlowSplitGainMode, m: f64, q: f64, lambda: f64, eta: f64) -> f64 {
     let base = if mode.includes_smoothing() && lambda > 0.0 {
-        regularized_ratio(m, q, lambda, 0.0, 0.0)
+        regularized_ratio(m, q, lambda)
     } else {
         raw_ratio(m, q)
     };

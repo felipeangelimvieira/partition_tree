@@ -5,8 +5,7 @@
 //! - Creating default (root) rules for a column of that type.
 //! - Providing the appropriate [`ColumnSplitSearcher`].
 //!
-//! The [`DTypeRegistry`] maps [`LogicalDTypeKind`] → [`DTypePlugin`], replacing
-//! the monolithic `match` blocks in v1's `DtypeAdapter`.
+//! The [`DTypeRegistry`] maps [`LogicalDTypeKind`] → [`DTypePlugin`].
 //!
 //! ## Built-in Plugins
 //!

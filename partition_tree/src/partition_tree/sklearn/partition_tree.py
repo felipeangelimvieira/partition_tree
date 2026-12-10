@@ -475,19 +475,17 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         if isinstance(y, PTFrame):
             y = _coerce_target_dataframe(y)
         check_classification_targets(y)
-        self.label_encoder_ = LabelEncoder()
-        self.label_encoder_.fit(y)
-
+        label_encoder = LabelEncoder().fit(y)
         (
             features,
             targets,
-            self._y_columns,
-            self._categorical_metadata,
-            self._category_labels,
+            y_columns,
+            categorical_metadata,
+            category_labels,
         ) = _prepare_classification_training_data(X, y)
         dtype_overrides = _resolve_dtype_overrides(
             self.dtype_overrides, features, targets,
-            _target_override_names(y, self._y_columns), categorical_target=True,
+            _target_override_names(y, y_columns), categorical_target=True,
         )
         if not isinstance(X, PTFrame):
             dtype_overrides = _feature_domains(features, dtype_overrides)
@@ -522,18 +520,18 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
             dtype_overrides=dtype_overrides,
         )
 
-        self.classes_ = self.label_encoder_.classes_
-
         _call_with_pyo3_panic_translation(
             backend.fit, features, targets, sample_weights
         )
         _warn_if_minority_class_below_min_samples_y(targets, sample_weights, min_samples_y)
+        leaf_class_probs = _build_leaf_class_probs(backend, features, y, sample_weights)
+        self.label_encoder_ = label_encoder
+        self.classes_ = label_encoder.classes_
+        self._y_columns = y_columns
+        self._categorical_metadata = categorical_metadata
+        self._category_labels = category_labels
         self.partition_tree_ = backend
-
-        # Build per-leaf class frequency table for refining within-group probs
-        self._leaf_class_probs = _build_leaf_class_probs(
-            self.partition_tree_, features, y, sample_weights
-        )
+        self._leaf_class_probs = leaf_class_probs
 
         return self
 
@@ -738,19 +736,17 @@ class PartitionForestClassifier(_OrdinaryClassifier):
         if isinstance(y, PTFrame):
             y = _coerce_target_dataframe(y)
         check_classification_targets(y)
-        self.label_encoder_ = LabelEncoder()
-        self.label_encoder_.fit(y)
-
+        label_encoder = LabelEncoder().fit(y)
         (
             features,
             targets,
-            self._y_columns,
-            self._categorical_metadata,
-            self._category_labels,
+            y_columns,
+            categorical_metadata,
+            category_labels,
         ) = _prepare_classification_training_data(X, y)
         dtype_overrides = _resolve_dtype_overrides(
             self.dtype_overrides, features, targets,
-            _target_override_names(y, self._y_columns), categorical_target=True,
+            _target_override_names(y, y_columns), categorical_target=True,
         )
         if not isinstance(X, PTFrame):
             dtype_overrides = _feature_domains(features, dtype_overrides)
@@ -786,15 +782,16 @@ class PartitionForestClassifier(_OrdinaryClassifier):
             dtype_overrides=dtype_overrides,
         )
 
-        self.classes_ = self.label_encoder_.classes_
-
         _call_with_pyo3_panic_translation(
             backend.fit, features, targets, sample_weights
         )
         _warn_if_minority_class_below_min_samples_y(targets, sample_weights, min_samples_y)
+        self.label_encoder_ = label_encoder
+        self.classes_ = label_encoder.classes_
+        self._y_columns = y_columns
+        self._categorical_metadata = categorical_metadata
+        self._category_labels = category_labels
         self.partition_forest_ = backend
-
-        # Leaf-frequency refinement is tree-only — see predict_proba below.
         self._leaf_class_probs = None
 
         return self

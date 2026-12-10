@@ -604,7 +604,7 @@ impl Tree {
                     0.0
                 }
             } else {
-                regularized_ratio(node.w_xy, reference_mass, lambda, 0.0, 0.0)
+                regularized_ratio(node.w_xy, reference_mass, lambda)
             };
             leaf_segments[leaf_idx] = Some((density, low, high));
         }

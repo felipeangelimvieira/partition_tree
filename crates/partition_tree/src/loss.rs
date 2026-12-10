@@ -406,33 +406,8 @@ impl SplitObjective {
 /// bounded log-corrections). `λ` pseudo-counts pull the correction toward 1
 /// and guarantee `λ/(N+λ) ≤ c ≤ (N+λ)/λ` for count masses in `[0, N]`.
 /// `q` is clamped at 0 against float error.
-pub(crate) fn regularized_ratio(m: f64, q: f64, lambda: f64, tau: f64, q_eps: f64) -> f64 {
-    if lambda > 0.0 {
-        let q_pos = q.max(0.0);
-        return (m.max(0.0) + lambda + tau * q_pos) / (q_pos + lambda + tau * q_pos);
-    }
-    if !q.is_finite() || q <= q_eps {
-        return 1.0;
-    }
-    if tau > 0.0 {
-        return (m.max(0.0) + tau * q) / (q + tau * q);
-    }
-    safe_ratio(m, q, q_eps)
-}
-
-fn safe_ratio(m: f64, q: f64, q_eps: f64) -> f64 {
-    if q <= q_eps {
-        return 1.0;
-    }
-    if m <= 0.0 {
-        return 0.0;
-    }
-    let ratio = m / q;
-    if ratio.is_finite() && ratio > 0.0 {
-        ratio
-    } else {
-        1.0
-    }
+pub(crate) fn regularized_ratio(m: f64, q: f64, lambda: f64) -> f64 {
+    (m.max(0.0) + lambda) / (q.max(0.0) + lambda)
 }
 
 /// Score a cell at a supplied realized correction, including the realized
@@ -948,13 +923,8 @@ mod tests {
 
     #[test]
     fn regularized_ratio_flow_specialization_is_bayesian_pseudocount() {
-        let ratio = regularized_ratio(3.0, 12.0, 2.0, 0.0, 0.0);
+        let ratio = regularized_ratio(3.0, 12.0, 2.0);
         assert!((ratio - 5.0 / 14.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn unsmoothed_empty_cell_has_zero_correction_when_model_mass_is_supported() {
-        assert_eq!(regularized_ratio(0.0, 4.0, 0.0, 0.0, 1e-12), 0.0);
     }
 
     #[test]

@@ -70,6 +70,11 @@ marginal mass of the atom to obtain the conditional probability.
 The sklearn Tree and Forest classifiers accept discrete class labels, including
 integer-valued floats. Fitting on continuous targets raises a `ValueError`.
 Predictions and `classes_` retain the original label values.
+If a classifier refit fails, its previously fitted predictions, class labels,
+and feature metadata remain available.
+
+Native estimators provide `save(path)` and `load(path)` for model artifacts.
+A failed checkpoint replacement preserves the existing file.
 
 Treatment-density adapters encode Boolean treatment columns as categorical
 labels internally. Public piecewise laws retain the original treatment names

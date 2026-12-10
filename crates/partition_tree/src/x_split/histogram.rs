@@ -62,20 +62,6 @@ impl HistogramXSplitStrategy {
         })
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn fit_for_rows(
-        dataset: &dyn DatasetView,
-        max_bins: usize,
-        row_ids: &[u32],
-    ) -> Result<Self, String> {
-        let columns = Self::binning_columns(dataset);
-        let bins = BinnedColumns::fit(dataset, &columns, max_bins, Some(row_ids))?;
-        Ok(Self {
-            bins: Arc::new(bins),
-            x_histograms: None,
-        })
-    }
-
     pub(crate) fn fit_and_take_rows(
         dataset: &dyn DatasetView,
         max_bins: usize,
@@ -1519,33 +1505,5 @@ mod tests {
         let exact = exact_x_candidate(&dataset, &node);
         let histogram = histogram_x_candidate(&strategy, &dataset, &node);
         assert_candidates_equivalent(&node, &dataset, &histogram, &exact);
-    }
-
-    #[test]
-    fn fit_for_rows_excludes_ineligible_values_from_boundaries() {
-        let df = PTFrame::from_columns([
-            (
-                "x".to_owned(),
-                Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 1000.0])) as ArrayRef,
-            ),
-            (
-                target_name("y"),
-                Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 3.0])) as ArrayRef,
-            ),
-        ])
-        .unwrap();
-        let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
-
-        let strategy = HistogramXSplitStrategy::fit_for_rows(&dataset, 2, &[0, 1, 2]).unwrap();
-
-        for boundary in strategy.bins.column("x").unwrap().boundaries() {
-            let BinBoundary::Numeric { v_lo, v_hi } = boundary else {
-                panic!("continuous feature must have numeric bin boundaries");
-            };
-            assert!(
-                *v_lo < 1000.0 && *v_hi < 1000.0,
-                "ineligible extreme leaked into boundary {boundary:?}"
-            );
-        }
     }
 }
