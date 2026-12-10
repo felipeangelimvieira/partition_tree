@@ -794,6 +794,7 @@ impl PartitionForest {
             .into_par_iter()
             .map(|idx| {
                 let config = TreeBuilderConfig {
+                    split_selection: Default::default(),
                     reference: config_template.reference,
                     max_leaves: config_template.max_leaves,
                     max_x_splits: config_template.max_x_splits,
@@ -844,6 +845,7 @@ impl PartitionForest {
     /// Build a `TreeBuilderConfig` from our fields.
     fn build_config(&self) -> TreeBuilderConfig {
         TreeBuilderConfig {
+            split_selection: Default::default(),
             reference: self.params.reference_measure,
             max_leaves: self.params.max_leaves,
             max_x_splits: self.params.max_x_splits,

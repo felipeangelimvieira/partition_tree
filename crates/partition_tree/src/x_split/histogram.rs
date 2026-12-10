@@ -1,14 +1,11 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::binning::{BinBoundary, BinnedColumns, BinningColumn, MISSING_BIN};
-use crate::cell::Cell;
 use crate::column_split::clip_candidate_positions;
-use crate::dataset_view::{ColumnView, DatasetView, LogicalDType, LogicalDTypeKind};
-use crate::loss::{CellStats, LossFunc};
-use crate::node::Node;
+use crate::dataset_view::{DatasetView, LogicalDType, LogicalDTypeKind};
+use crate::loss::CellStats;
 use crate::split_result::{
     ContinuousSplitOp, IntegerSplitOp, QuantizedContinuousSplitOp, SplitKind, SplitOp, SplitPoint,
-    SplitRestrictions,
 };
 use crate::split_searcher::XSplitStrategy;
 
@@ -131,18 +128,52 @@ impl XSplitStrategy for HistogramXSplitStrategy {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn search(
+    fn select(
         &self,
-        node: &Node,
-        cell: &Cell,
-        col: &dyn ColumnView,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        max_candidate_split_points: Option<usize>,
-        context: crate::loss::ScoreContext,
+        ctx: &crate::column_split::ColumnScanContext<'_>,
+        request: crate::selection::SelectionRequest,
+    ) -> crate::selection::SelectionSummary {
+        let floor = ctx.restrictions.min_gain;
+        match request.policy {
+            crate::selection::SplitSelection::MaxGain => {
+                self.reduce(ctx, crate::selection::max_gain(floor))
+            }
+            crate::selection::SplitSelection::Uniform => {
+                self.reduce(ctx, crate::selection::uniform(request, floor))
+            }
+        }
+    }
+}
+
+impl HistogramXSplitStrategy {
+    fn reduce<R: crate::selection::Reducer>(
+        &self,
+        ctx: &crate::column_split::ColumnScanContext<'_>,
+        mut reducer: R,
+    ) -> crate::selection::SelectionSummary {
+        let split = self.scan(ctx, &mut reducer);
+        crate::selection::SelectionSummary {
+            split,
+            count: reducer.count(),
+        }
+    }
+
+    fn scan<R: crate::selection::Reducer>(
+        &self,
+        ctx: &crate::column_split::ColumnScanContext<'_>,
+        reducer: &mut R,
     ) -> Option<SplitPoint> {
+        let crate::column_split::ColumnScanContext {
+            node,
+            cell,
+            col,
+            dataset,
+            loss,
+            restrictions,
+            context,
+            max_candidate_split_points,
+            ..
+        } = *ctx;
         let col_name = col.name();
         let (feature_index, feature) = self.bins.column_with_index(col_name)?;
         let sx = node.sorted.sorted_x.get(col_name)?;
@@ -177,10 +208,12 @@ impl XSplitStrategy for HistogramXSplitStrategy {
             (x.bins, x.missing_mass)
         };
 
+        let mut has_xy_missing = false;
         let mut w_xy_missing = 0.0;
         for &row in sxy {
             let bin = feature.bin_for_row(row);
             if bin == MISSING_BIN {
+                has_xy_missing = true;
                 w_xy_missing += weights_xy[row as usize];
                 continue;
             }
@@ -235,8 +268,8 @@ impl XSplitStrategy for HistogramXSplitStrategy {
         let continuous_volumes = cell.target_continuous_volume().map(|v| (v, v));
         let n_x_non_missing = *occurrence_prefix.last().unwrap_or(&0);
         let tie_break_start = (n_x_non_missing - 1) / 2;
-        let mut best: Option<(HistogramCandidate, bool, CellStats, CellStats)> = None;
-        let mut best_gain = f64::NEG_INFINITY;
+        let mut best = None;
+        let has_nulls = has_xy_missing || sx.len() != n_x_non_missing;
 
         for &none_to_left in &[true, false] {
             for &candidate_position in &candidate_positions {
@@ -264,32 +297,32 @@ impl XSplitStrategy for HistogramXSplitStrategy {
                 }
 
                 let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
-                if gain < restrictions.min_gain {
-                    continue;
-                }
-
-                if gain > best_gain
-                    || ((gain - best_gain).abs() < f64::EPSILON
-                        && candidate.candidate_index < tie_break_start)
+                let prefer_tie = candidate.candidate_index < tie_break_start;
+                if gain.is_finite()
+                    && (R::BOTH_ROUTES || has_nulls || none_to_left != prefer_tie)
+                    && reducer.retain(gain, prefer_tie)
                 {
-                    best_gain = gain;
-                    best = Some((candidate, none_to_left, left_stats, right_stats));
+                    best = Some((candidate, none_to_left, gain, left_stats, right_stats));
                 }
             }
         }
 
         best.map(
-            |(candidate, none_to_left, left_stats, right_stats)| SplitPoint {
+            |(candidate, none_to_left, gain, left_stats, right_stats)| SplitPoint {
                 col_name: col_name.to_string(),
                 split_kind: SplitKind::XSplit,
                 none_to_left,
-                gain: best_gain,
+                gain,
                 left_stats,
                 right_stats,
                 op: split_op(
                     feature.boundaries[candidate.left_bin],
                     feature.boundaries[candidate.right_bin],
                     candidate.candidate_index,
+                    sxy.partition_point(|&row| {
+                        let bin = feature.bin_for_row(row);
+                        bin != MISSING_BIN && bin as usize <= candidate.left_bin
+                    }),
                 ),
             },
         )
@@ -312,20 +345,21 @@ pub(crate) fn split_op(
     left: BinBoundary,
     right: BinBoundary,
     candidate_index: usize,
+    p_xy: usize,
 ) -> Box<dyn SplitOp> {
     match (left, right) {
         (BinBoundary::Numeric { v_hi, .. }, BinBoundary::Numeric { v_lo, .. }) => {
             Box::new(ContinuousSplitOp {
                 threshold: 0.5 * (v_hi + v_lo),
                 k_candidate: candidate_index,
-                p_xy: 0,
+                p_xy,
             })
         }
         (BinBoundary::Integer { v_hi, .. }, BinBoundary::Integer { v_lo, .. }) => {
             Box::new(IntegerSplitOp {
                 threshold: crate::column_split::integer::integer_midpoint_cut(v_hi, v_lo),
                 k_candidate: candidate_index,
-                p_xy: 0,
+                p_xy,
             })
         }
         (BinBoundary::Quantized { resolution, .. }, BinBoundary::Quantized { idx_lo, .. }) => {
@@ -333,7 +367,7 @@ pub(crate) fn split_op(
                 threshold_idx: idx_lo,
                 resolution,
                 k_candidate: candidate_index,
-                p_xy: 0,
+                p_xy,
             })
         }
         _ => unreachable!("histogram numeric boundary kind mismatch"),
@@ -520,6 +554,52 @@ mod tests {
         cell
     }
 
+    #[test]
+    fn clipped_numeric_populations_agree_for_exact_and_histogram_search() {
+        let request = crate::selection::SelectionRequest {
+            policy: crate::selection::SplitSelection::Uniform,
+            seed: 259,
+        };
+        for case in [
+            NumericCase::Continuous,
+            NumericCase::Integer,
+            NumericCase::Quantized,
+        ] {
+            for missing in [false, true] {
+                let dataset = numeric_dataset(case, missing);
+                let node = Node::root(&dataset, root_cell(&dataset));
+                let registry = DTypeRegistry::default();
+                let col = dataset.column("x").unwrap();
+                let ctx = crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::XSplit,
+                    dataset: &dataset,
+                    loss: &ZeroGainLoss,
+                    restrictions: &SplitRestrictions::default(),
+                    max_candidate_split_points: Some(3),
+                    context: crate::ReferenceMeasure::Geometric.context(node.w_xy),
+                    first_occurrence: false,
+                };
+                let exact = registry
+                    .get_or_panic(col.logical_dtype())
+                    .split_searcher()
+                    .select(&ctx, request);
+                let histogram = HistogramXSplitStrategy::fit(&dataset, 32)
+                    .unwrap()
+                    .select(&ctx, request);
+                assert_eq!(exact.count, if missing { 6 } else { 3 });
+                assert_eq!(histogram.count, exact.count);
+                let (exact, histogram) = (exact.split.unwrap(), histogram.split.unwrap());
+                assert_eq!(
+                    (exact.op.to_string(), exact.none_to_left),
+                    (histogram.op.to_string(), histogram.none_to_left)
+                );
+            }
+        }
+    }
+
     fn exact_x_candidate(dataset: &dyn DatasetView, node: &Node) -> SplitPoint {
         let col = dataset.column("x").unwrap();
         let registry = DTypeRegistry::default();
@@ -527,17 +607,22 @@ mod tests {
         registry
             .get_or_panic(col.logical_dtype())
             .split_searcher()
-            .search(
-                node,
-                &node.cell,
-                col,
-                SplitKind::XSplit,
-                dataset,
-                &loss,
-                &SplitRestrictions::default(),
-                None,
-                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::XSplit,
+                    dataset,
+                    loss: &loss,
+                    restrictions: &SplitRestrictions::default(),
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+                    first_occurrence: false,
+                },
+                Default::default(),
             )
+            .split
             .expect("exact numeric X search should find a candidate")
     }
 
@@ -566,16 +651,23 @@ mod tests {
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
     ) -> Option<SplitPoint> {
-        strategy.search(
-            node,
-            &node.cell,
-            dataset.column("x").unwrap(),
-            dataset,
-            loss,
-            restrictions,
-            max_candidate_split_points,
-            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
-        )
+        strategy
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node,
+                    cell: &node.cell,
+                    col: dataset.column("x").unwrap(),
+                    split_kind: crate::split_result::SplitKind::XSplit,
+                    dataset,
+                    loss,
+                    restrictions,
+                    max_candidate_split_points,
+                    context: crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+                    first_occurrence: false,
+                },
+                Default::default(),
+            )
+            .split
     }
 
     fn assert_close(actual: f64, expected: f64, context: &str) {
@@ -997,33 +1089,45 @@ mod tests {
         let loss = ConditionalLogLoss;
         let restrictions = SplitRestrictions::default();
         let noise = strategy
-            .search(
-                &node,
-                &node.cell,
-                dataset.column("x_noise").unwrap(),
-                &dataset,
-                &loss,
-                &restrictions,
-                None,
-                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col: dataset.column("x_noise").unwrap(),
+                    split_kind: crate::split_result::SplitKind::XSplit,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+                    first_occurrence: false,
+                },
+                Default::default(),
             )
+            .split
             .unwrap();
         let mut winner_signature = None;
 
         for seed in 0..16 {
             let mut rng = StdRng::seed_from_u64(seed);
             let winner = searcher
-                .find_best_split_with_x_strategy(
-                    &node,
-                    &dataset,
-                    &loss,
-                    &restrictions,
-                    None,
-                    None,
+                .select(
+                    crate::split_searcher::NodeSearchContext {
+                        node: &node,
+                        dataset: &dataset,
+                        loss: &loss,
+                        restrictions: &restrictions,
+                        col_subsample_per_node: None,
+                        max_candidate_split_points: None,
+                        context: crate::ReferenceMeasure::Geometric
+                            .context(dataset.n_rows() as f64),
+                        x_strategy: Some(&strategy),
+                        split_kinds: crate::split_searcher::SplitKinds::ALL,
+                        selection: Default::default(),
+                    },
                     &mut rng,
-                    crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
-                    Some(&strategy),
                 )
+                .split
                 .unwrap();
             let signature = (
                 winner.col_name.clone(),
@@ -1132,27 +1236,39 @@ mod tests {
         let exact = registry
             .get_or_panic(col.logical_dtype())
             .split_searcher()
-            .search(
-                &node,
-                &node.cell,
-                col,
-                SplitKind::XSplit,
-                &dataset,
-                &loss,
-                &restrictions,
-                None,
-                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
-            );
-        let histogram = strategy.search(
-            &node,
-            &node.cell,
-            col,
-            &dataset,
-            &loss,
-            &restrictions,
-            None,
-            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
-        );
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::XSplit,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+                    first_occurrence: false,
+                },
+                Default::default(),
+            )
+            .split;
+        let histogram = strategy
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: crate::split_result::SplitKind::XSplit,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+                    first_occurrence: false,
+                },
+                Default::default(),
+            )
+            .split;
 
         assert!(
             exact.is_none(),
@@ -1215,16 +1331,24 @@ mod tests {
                 &SplitRestrictions::default(),
                 None,
             );
-            let actual = reset.search(
-                &child,
-                &child.cell,
-                dataset.column("x").unwrap(),
-                &dataset,
-                &ConditionalLogLoss,
-                &SplitRestrictions::default(),
-                None,
-                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
-            );
+            let actual = reset
+                .select(
+                    &crate::column_split::ColumnScanContext {
+                        node: &child,
+                        cell: &child.cell,
+                        col: dataset.column("x").unwrap(),
+                        split_kind: crate::split_result::SplitKind::XSplit,
+                        dataset: &dataset,
+                        loss: &ConditionalLogLoss,
+                        restrictions: &SplitRestrictions::default(),
+                        max_candidate_split_points: None,
+                        context: crate::ReferenceMeasure::Geometric
+                            .context(dataset.n_rows() as f64),
+                        first_occurrence: false,
+                    },
+                    Default::default(),
+                )
+                .split;
             assert_eq!(
                 actual
                     .as_ref()

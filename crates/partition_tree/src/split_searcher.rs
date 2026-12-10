@@ -8,40 +8,30 @@
 //! 2. Looks up the appropriate [`DTypePlugin`](super::dtype_plugin::DTypePlugin) in
 //!    the [`DTypeRegistry`].
 //! 3. Dispatches column-level searches **in parallel** via `rayon`.
-//! 4. Returns the split with the highest gain across all columns.
+//! 4. Merges local summaries in column order using the requested policy.
 use std::sync::Arc;
 
+use rand::SeedableRng;
 use rand::prelude::SliceRandom;
 use rand::rngs::StdRng;
 use rayon::prelude::*;
 
-use crate::cell::Cell;
-use crate::column_split::categorical::{CategoricalColumnSplitSearcher, CategoricalTieKey};
-use crate::dataset_view::{ColumnView, DatasetView, LogicalDTypeKind};
+use crate::column_split::ColumnScanContext;
+use crate::dataset_view::{DatasetView, LogicalDTypeKind};
 use crate::dtype_plugin::DTypeRegistry;
 use crate::loss::LossFunc;
 use crate::node::Node;
+use crate::selection::{SelectionRequest, SelectionSummary, SplitSelection};
 use crate::split_result::{SplitKind, SplitPoint, SplitRestrictions};
 
-pub(crate) trait XSplitStrategy: Send + Sync {
+pub trait XSplitStrategy: Send + Sync {
     fn for_children(&self, _kind: SplitKind) -> Option<Arc<dyn XSplitStrategy>> {
         None
     }
 
     fn supports(&self, kind: LogicalDTypeKind) -> bool;
 
-    #[allow(clippy::too_many_arguments)]
-    fn search(
-        &self,
-        node: &Node,
-        cell: &Cell,
-        col: &dyn ColumnView,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        max_candidate_split_points: Option<usize>,
-        context: crate::loss::ScoreContext,
-    ) -> Option<SplitPoint>;
+    fn select(&self, ctx: &ColumnScanContext<'_>, request: SelectionRequest) -> SelectionSummary;
 }
 
 /// Orchestrates split search across all columns of a dataset.
@@ -55,21 +45,28 @@ pub struct SplitSearcher {
     feature_pool: Option<std::collections::HashSet<String>>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum SplitTiePolicy {
-    #[default]
-    Ordinary,
-    Balancing,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SplitKinds {
+pub struct SplitKinds {
     pub allow_x: bool,
     pub allow_y: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct NodeSearchContext<'a> {
+    pub node: &'a Node,
+    pub dataset: &'a dyn DatasetView,
+    pub loss: &'a dyn LossFunc,
+    pub restrictions: &'a SplitRestrictions,
+    pub col_subsample_per_node: Option<usize>,
+    pub max_candidate_split_points: Option<usize>,
+    pub context: crate::loss::ScoreContext,
+    pub x_strategy: Option<&'a dyn XSplitStrategy>,
+    pub split_kinds: SplitKinds,
+    pub selection: SelectionRequest,
+}
+
 impl SplitKinds {
-    pub(crate) const ALL: Self = Self {
+    pub const ALL: Self = Self {
         allow_x: true,
         allow_y: true,
     };
@@ -134,139 +131,32 @@ impl SplitSearcher {
             .is_none_or(|pool| pool.contains(name))
     }
 
-    /// Find the best split across **all** columns for the given node.
-    ///
-    /// When `col_subsample_per_node` is `Some(k)`, only `k` randomly chosen feature
-    /// columns are considered (target columns are always included).
-    ///
-    /// Every candidate uses the supplied reference and joint normalization.
-    ///
-    /// Returns `None` when no column produces a valid split that satisfies
-    /// the [`SplitRestrictions`].
-    pub fn find_best_split(
-        &self,
-        node: &Node,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        col_subsample_per_node: Option<usize>,
-        max_candidate_split_points: Option<usize>,
-        rng: &mut StdRng,
-        context: crate::loss::ScoreContext,
-    ) -> Option<SplitPoint> {
-        self.find_best_split_with_tie_policy(
+    /// Sample or maximize across admitted candidates in the eligible columns.
+    /// Uniform requests replay for the same seed, node, eligible kinds and input order.
+    /// Maximum gain uses the caller's RNG only for established feature subsampling.
+    pub fn select(&self, ctx: NodeSearchContext<'_>, rng: &mut StdRng) -> SelectionSummary {
+        let NodeSearchContext {
             node,
             dataset,
             loss,
             restrictions,
             col_subsample_per_node,
             max_candidate_split_points,
-            rng,
-            context,
-            SplitTiePolicy::default(),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn find_best_split_with_tie_policy(
-        &self,
-        node: &Node,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        col_subsample_per_node: Option<usize>,
-        max_candidate_split_points: Option<usize>,
-        rng: &mut StdRng,
-        context: crate::loss::ScoreContext,
-        tie_policy: SplitTiePolicy,
-    ) -> Option<SplitPoint> {
-        self.find_best_split_with_x_strategy_and_tie_policy(
-            node,
-            dataset,
-            loss,
-            restrictions,
-            col_subsample_per_node,
-            max_candidate_split_points,
-            rng,
-            context,
-            None,
-            tie_policy,
-            SplitKinds::ALL,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[allow(dead_code)]
-    pub(crate) fn find_best_split_with_x_strategy(
-        &self,
-        node: &Node,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        col_subsample_per_node: Option<usize>,
-        max_candidate_split_points: Option<usize>,
-        rng: &mut StdRng,
-        context: crate::loss::ScoreContext,
-        x_strategy: Option<&dyn XSplitStrategy>,
-    ) -> Option<SplitPoint> {
-        self.find_best_split_with_x_strategy_and_kinds(
-            node,
-            dataset,
-            loss,
-            restrictions,
-            col_subsample_per_node,
-            max_candidate_split_points,
-            rng,
             context,
             x_strategy,
-            SplitKinds::ALL,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn find_best_split_with_x_strategy_and_kinds(
-        &self,
-        node: &Node,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        col_subsample_per_node: Option<usize>,
-        max_candidate_split_points: Option<usize>,
-        rng: &mut StdRng,
-        context: crate::loss::ScoreContext,
-        x_strategy: Option<&dyn XSplitStrategy>,
-        split_kinds: SplitKinds,
-    ) -> Option<SplitPoint> {
-        self.find_best_split_with_x_strategy_and_tie_policy(
-            node,
-            dataset,
-            loss,
-            restrictions,
-            col_subsample_per_node,
-            max_candidate_split_points,
-            rng,
-            context,
-            x_strategy,
-            SplitTiePolicy::default(),
             split_kinds,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn find_best_split_with_x_strategy_and_tie_policy(
-        &self,
-        node: &Node,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        col_subsample_per_node: Option<usize>,
-        max_candidate_split_points: Option<usize>,
-        rng: &mut StdRng,
-        context: crate::loss::ScoreContext,
-        x_strategy: Option<&dyn XSplitStrategy>,
-        tie_policy: SplitTiePolicy,
-        split_kinds: SplitKinds,
-    ) -> Option<SplitPoint> {
+            selection,
+        } = ctx;
+        let selection = selection
+            .for_index(u64::from(split_kinds.allow_x) | (u64::from(split_kinds.allow_y) << 1));
+        let mut local_rng;
+        let rng = if selection.policy == SplitSelection::Uniform && col_subsample_per_node.is_some()
+        {
+            local_rng = StdRng::seed_from_u64(selection.for_index(u64::MAX - 1).seed);
+            &mut local_rng
+        } else {
+            rng
+        };
         // Collect all (column, split_kind) pairs to search
         let mut columns = dataset.columns();
         columns.retain(|c| c.is_target() || self.includes_feature(c.name()));
@@ -309,166 +199,37 @@ impl SplitSearcher {
                     .collect()
             };
 
-        let candidates = self.search_tasks(
-            &search_tasks,
-            node,
-            dataset,
-            loss,
-            restrictions,
-            max_candidate_split_points,
-            context,
-            x_strategy,
-            tie_policy,
-        );
-
-        // Return the split with the highest gain.
-        if tie_policy == SplitTiePolicy::Balancing {
-            Self::choose_balancing_candidate(candidates, node, dataset)
-        } else {
-            Self::choose_candidate(candidates)
-        }
-    }
-
-    /// Return the per-column winners for feature columns only.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn x_split_candidates_with_strategy(
-        &self,
-        node: &Node,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        col_subsample_per_node: Option<usize>,
-        max_candidate_split_points: Option<usize>,
-        rng: &mut StdRng,
-        context: crate::loss::ScoreContext,
-        x_strategy: Option<&dyn XSplitStrategy>,
-    ) -> Vec<SplitPoint> {
-        let mut features: Vec<(&dyn ColumnView, SplitKind)> = dataset
-            .feature_columns()
-            .into_iter()
-            .filter(|column| self.includes_feature(column.name()))
-            .map(|column| (column, SplitKind::XSplit))
-            .collect();
-        if let Some(col_subsample_per_node) = col_subsample_per_node {
-            features.shuffle(rng);
-            features.truncate(col_subsample_per_node);
-        }
-        self.search_tasks(
-            &features,
-            node,
-            dataset,
-            loss,
-            restrictions,
-            max_candidate_split_points,
-            context,
-            x_strategy,
-            SplitTiePolicy::default(),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn search_tasks(
-        &self,
-        tasks: &[(&dyn ColumnView, SplitKind)],
-        node: &Node,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        max_candidate_split_points: Option<usize>,
-        context: crate::loss::ScoreContext,
-        x_strategy: Option<&dyn XSplitStrategy>,
-        tie_policy: SplitTiePolicy,
-    ) -> Vec<SplitPoint> {
-        tasks
+        let summaries: Vec<_> = search_tasks
             .par_iter()
-            .filter_map(|(col, split_kind)| {
-                if *split_kind == SplitKind::XSplit {
-                    if let Some(strategy) =
-                        x_strategy.filter(|strategy| strategy.supports(col.logical_dtype().kind()))
-                    {
-                        return strategy.search(
-                            node,
-                            &node.cell,
-                            *col,
-                            dataset,
-                            loss,
-                            restrictions,
-                            max_candidate_split_points,
-                            context,
-                        );
-                    }
-                }
-                if tie_policy == SplitTiePolicy::Balancing
-                    && col.logical_dtype().kind() == LogicalDTypeKind::Categorical
-                {
-                    return CategoricalColumnSplitSearcher.search_with_tie_key(
-                        node,
-                        &node.cell,
-                        *col,
-                        *split_kind,
-                        dataset,
-                        loss,
-                        restrictions,
-                        max_candidate_split_points,
-                        context,
-                        CategoricalTieKey::FirstOccurrence,
-                    );
-                }
-                let plugin = self.registry.get(col.logical_dtype())?;
-                plugin.split_searcher().search(
+            .enumerate()
+            .filter_map(|(index, &(col, split_kind))| {
+                let provider = self.registry.get(col.logical_dtype())?.split_searcher();
+                let ctx = ColumnScanContext {
                     node,
-                    &node.cell,
-                    *col,
-                    *split_kind,
+                    cell: &node.cell,
+                    col,
+                    split_kind,
                     dataset,
                     loss,
                     restrictions,
                     max_candidate_split_points,
                     context,
-                )
-            })
-            .collect()
-    }
-
-    fn choose_balancing_candidate(
-        candidates: Vec<SplitPoint>,
-        node: &Node,
-        dataset: &dyn DatasetView,
-    ) -> Option<SplitPoint> {
-        let coordinate_order = crate::balancing::CoordinateOrder::interleaved(dataset);
-        let column_positions: std::collections::HashMap<&str, usize> = coordinate_order
-            .columns
-            .into_iter()
-            .enumerate()
-            .map(|(position, name)| {
-                let name = dataset.column(&name).unwrap().name();
-                (name, position)
+                    first_occurrence: false,
+                };
+                let request = selection.for_index(index as u64);
+                let summary = if split_kind == SplitKind::XSplit
+                    && provider.supports_histogram()
+                    && let Some(strategy) =
+                        x_strategy.filter(|strategy| strategy.supports(col.logical_dtype().kind()))
+                {
+                    strategy.select(&ctx, request)
+                } else {
+                    provider.select(&ctx, request)
+                };
+                Some(summary)
             })
             .collect();
-        let canonical = |split: &SplitPoint| {
-            let column = dataset.column(&split.col_name).unwrap();
-            let (mut left, mut right): (Vec<u32>, Vec<u32>) = node.sorted.sorted_xy
-                [&split.col_name]
-                .iter()
-                .copied()
-                .partition(|&row| split.op.go_left(column, row as usize, split.none_to_left));
-            left.sort_unstable();
-            right.sort_unstable();
-            if (right.as_slice(), left.as_slice()) < (left.as_slice(), right.as_slice()) {
-                (right, left)
-            } else {
-                (left, right)
-            }
-        };
-        candidates.into_iter().max_by(|left, right| {
-            left.gain
-                .total_cmp(&right.gain)
-                .then_with(|| {
-                    column_positions[&right.col_name.as_str()]
-                        .cmp(&column_positions[&left.col_name.as_str()])
-                })
-                .then_with(|| canonical(right).cmp(&canonical(left)))
-        })
+        selection.merge(summaries)
     }
 
     pub(crate) fn choose_candidate(candidates: Vec<SplitPoint>) -> Option<SplitPoint> {
@@ -491,7 +252,7 @@ mod tests {
     use crate::cell::Cell;
     use crate::column_split::{ColumnSplitSearcher, ContinuousColumnSplitSearcher};
     use crate::conf::target_name;
-    use crate::dataset_view::{ColumnView, LogicalDTypeKind, NativeDataset};
+    use crate::dataset_view::{LogicalDTypeKind, NativeDataset};
     use crate::loss::ConditionalLogLoss;
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
@@ -513,29 +274,13 @@ mod tests {
             )
         }
 
-        fn search(
+        fn select(
             &self,
-            node: &Node,
-            cell: &Cell,
-            col: &dyn ColumnView,
-            dataset: &dyn DatasetView,
-            loss: &dyn LossFunc,
-            restrictions: &SplitRestrictions,
-            max_candidate_split_points: Option<usize>,
-            context: crate::loss::ScoreContext,
-        ) -> Option<SplitPoint> {
+            ctx: &ColumnScanContext<'_>,
+            request: SelectionRequest,
+        ) -> SelectionSummary {
             self.calls.fetch_add(1, Ordering::Relaxed);
-            ContinuousColumnSplitSearcher::new().search(
-                node,
-                cell,
-                col,
-                SplitKind::XSplit,
-                dataset,
-                loss,
-                restrictions,
-                max_candidate_split_points,
-                context,
-            )
+            ContinuousColumnSplitSearcher::new().select(ctx, request)
         }
     }
 
@@ -623,17 +368,23 @@ mod tests {
         let restrictions = SplitRestrictions::default();
         let mut rng = StdRng::seed_from_u64(42);
 
-        searcher.find_best_split_with_x_strategy(
-            &node,
-            &dataset,
-            &loss,
-            &restrictions,
-            None,
-            None,
-            &mut rng,
-            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
-            Some(&strategy),
-        );
+        searcher
+            .select(
+                crate::split_searcher::NodeSearchContext {
+                    node: &node,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    col_subsample_per_node: None,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+                    x_strategy: Some(&strategy),
+                    split_kinds: crate::split_searcher::SplitKinds::ALL,
+                    selection: Default::default(),
+                },
+                &mut rng,
+            )
+            .split;
 
         let supported_numeric_x_tasks = dataset
             .feature_columns()
@@ -658,16 +409,23 @@ mod tests {
         let restrictions = SplitRestrictions::default();
         let mut rng = StdRng::seed_from_u64(42);
 
-        let result = searcher.find_best_split(
-            &node,
-            &dataset,
-            &loss,
-            &restrictions,
-            None,
-            None,
-            &mut rng,
-            crate::ReferenceMeasure::Geometric.context(5.0),
-        );
+        let result = searcher
+            .select(
+                crate::split_searcher::NodeSearchContext {
+                    node: &node,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    col_subsample_per_node: None,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(5.0),
+                    x_strategy: None,
+                    split_kinds: crate::split_searcher::SplitKinds::ALL,
+                    selection: Default::default(),
+                },
+                &mut rng,
+            )
+            .split;
 
         assert!(result.is_some(), "should find a valid split");
         let split = result.unwrap();
@@ -686,16 +444,23 @@ mod tests {
         let restrictions = SplitRestrictions::default();
         let mut rng = StdRng::seed_from_u64(42);
 
-        let result = searcher.find_best_split(
-            &node,
-            &dataset,
-            &loss,
-            &restrictions,
-            Some(1),
-            None,
-            &mut rng,
-            crate::ReferenceMeasure::Geometric.context(5.0),
-        );
+        let result = searcher
+            .select(
+                crate::split_searcher::NodeSearchContext {
+                    node: &node,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    col_subsample_per_node: Some(1),
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(5.0),
+                    x_strategy: None,
+                    split_kinds: crate::split_searcher::SplitKinds::ALL,
+                    selection: Default::default(),
+                },
+                &mut rng,
+            )
+            .split;
 
         assert!(
             result.is_some(),
@@ -708,22 +473,29 @@ mod tests {
     fn x_only_search_never_dispatches_target_columns() {
         let (dataset, node, searcher) = make_test_setup();
         let mut rng = StdRng::seed_from_u64(42);
-        let candidates = searcher.x_split_candidates_with_strategy(
-            &node,
-            &dataset,
-            &ConditionalLogLoss,
-            &SplitRestrictions::default(),
-            None,
-            None,
-            &mut rng,
-            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
-            None,
-        );
-        assert!(!candidates.is_empty());
-        assert!(candidates.iter().all(|split| {
-            split.split_kind == SplitKind::XSplit
-                && !split.col_name.starts_with(crate::conf::TARGET_PREFIX)
-        }));
+        let split = searcher
+            .select(
+                NodeSearchContext {
+                    node: &node,
+                    dataset: &dataset,
+                    loss: &ConditionalLogLoss,
+                    restrictions: &SplitRestrictions::default(),
+                    col_subsample_per_node: None,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+                    x_strategy: None,
+                    split_kinds: SplitKinds {
+                        allow_x: true,
+                        allow_y: false,
+                    },
+                    selection: Default::default(),
+                },
+                &mut rng,
+            )
+            .split
+            .unwrap();
+        assert_eq!(split.split_kind, SplitKind::XSplit);
+        assert!(!split.col_name.starts_with(crate::conf::TARGET_PREFIX));
     }
 
     #[test]
@@ -797,16 +569,24 @@ mod tests {
         let mut saw_ysplit = false;
         for seed in 0..50 {
             let mut rng = StdRng::seed_from_u64(seed);
-            if let Some(split) = searcher.find_best_split(
-                &node,
-                &dataset,
-                &loss,
-                &restrictions,
-                Some(1),
-                None,
-                &mut rng,
-                crate::ReferenceMeasure::Geometric.context(5.0),
-            ) {
+            if let Some(split) = searcher
+                .select(
+                    crate::split_searcher::NodeSearchContext {
+                        node: &node,
+                        dataset: &dataset,
+                        loss: &loss,
+                        restrictions: &restrictions,
+                        col_subsample_per_node: Some(1),
+                        max_candidate_split_points: None,
+                        context: crate::ReferenceMeasure::Geometric.context(5.0),
+                        x_strategy: None,
+                        split_kinds: crate::split_searcher::SplitKinds::ALL,
+                        selection: Default::default(),
+                    },
+                    &mut rng,
+                )
+                .split
+            {
                 if split.split_kind == SplitKind::YSplit {
                     saw_ysplit = true;
                     break;

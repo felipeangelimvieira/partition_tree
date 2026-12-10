@@ -1,0 +1,257 @@
+use arrow_array::{ArrayRef, Float64Array, StringArray};
+use partition_tree::column_split::ColumnScanContext;
+use partition_tree::selection::{CandidateView, SelectionRequest, SplitSelection};
+use partition_tree::split_searcher::{NodeSearchContext, SplitKinds};
+use partition_tree::{
+    CategoricalColumnSplitSearcher, Cell, CellStats, ColumnSplitSearcher, ColumnView,
+    ContinuousColumnSplitSearcher, ContinuousPlugin, DTypePlugin, DTypeRegistry, DatasetView,
+    DynRule, LogicalDTypeKind, LossFunc, NativeDataset, Node, PTFrame, ReferenceMeasure,
+    ScoreContext, SplitKind, SplitPoint, SplitRestrictions, SplitSearcher, TreeBuilder,
+    TreeBuilderConfig,
+};
+use rand::{SeedableRng, rngs::StdRng};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+fn root(dataset: &NativeDataset, registry: &DTypeRegistry) -> Node {
+    let mut cell = Cell::new();
+    for col in dataset.columns() {
+        cell.set_rule(
+            col.name(),
+            registry
+                .get_or_panic(col.logical_dtype())
+                .default_rule(col, 0.1),
+        );
+    }
+    Node::root(dataset, cell)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LeftMass;
+#[typetag::serde]
+impl LossFunc for LeftMass {
+    fn cell_loss(&self, _: &CellStats, _: ScoreContext) -> f64 {
+        0.0
+    }
+    fn gain(&self, _: &CellStats, left: &CellStats, _: &CellStats, _: ScoreContext) -> f64 {
+        left.w_x
+    }
+    fn clone_box(&self) -> Box<dyn LossFunc> {
+        Box::new(Self)
+    }
+}
+
+#[test]
+fn unequal_columns_and_distinct_null_routes_sample_the_combined_population() {
+    let frame = PTFrame::from_columns([
+        (
+            "a",
+            Arc::new(Float64Array::from(vec![0., 0., 1., 1., 1.])) as ArrayRef,
+        ),
+        (
+            "b",
+            Arc::new(Float64Array::from(vec![
+                Some(0.),
+                Some(1.),
+                Some(2.),
+                None,
+                None,
+            ])) as ArrayRef,
+        ),
+    ])
+    .unwrap();
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
+    let registry = Arc::new(DTypeRegistry::default());
+    let node = root(&dataset, &registry);
+    let searcher = SplitSearcher::new(registry);
+    let restrictions = SplitRestrictions::default();
+    let mut rng = StdRng::seed_from_u64(42);
+    let context = NodeSearchContext {
+        node: &node,
+        dataset: &dataset,
+        loss: &LeftMass,
+        restrictions: &restrictions,
+        col_subsample_per_node: None,
+        max_candidate_split_points: None,
+        context: ReferenceMeasure::Geometric.context(node.w_xy),
+        x_strategy: None,
+        split_kinds: SplitKinds::ALL,
+        selection: Default::default(),
+    };
+    let best = searcher.select(context, &mut rng).split.unwrap();
+    assert_eq!(best.gain, 4.0);
+    let mut hits = BTreeMap::new();
+    let search = |seed, rng: &mut StdRng| {
+        let summary = searcher.select(
+            NodeSearchContext {
+                selection: SelectionRequest {
+                    policy: SplitSelection::Uniform,
+                    seed,
+                },
+                ..context
+            },
+            rng,
+        );
+        assert_eq!(summary.count, 5);
+        let split = summary.split.unwrap();
+        (split.col_name, split.op.to_string(), split.none_to_left)
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        for seed in 0..8000 {
+            *hits.entry(search(seed, &mut rng)).or_insert(0) += 1;
+        }
+    });
+    let second_pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    for seed in 0..25 {
+        assert_eq!(
+            pool.install(|| search(seed, &mut rng)),
+            second_pool.install(|| search(seed, &mut rng))
+        );
+    }
+    assert_eq!(hits.len(), 5);
+    for &count in hits.values() {
+        assert!((1400..1800).contains(&count), "{hits:?}");
+    }
+}
+
+struct FirstBoundary;
+impl ColumnSplitSearcher for FirstBoundary {
+    fn visit(&self, ctx: &ColumnScanContext<'_>, emit: &mut dyn FnMut(CandidateView<'_>)) {
+        ContinuousColumnSplitSearcher::new().visit(ctx, &mut |v| {
+            if v.left_stats.w_x == 1.0 {
+                emit(v);
+            }
+        });
+    }
+}
+impl DTypePlugin for FirstBoundary {
+    fn logical_dtype_kind(&self) -> LogicalDTypeKind {
+        LogicalDTypeKind::Continuous
+    }
+    fn split_searcher(&self) -> &dyn ColumnSplitSearcher {
+        self
+    }
+    fn default_rule(&self, col: &dyn ColumnView, expansion: f64) -> Box<dyn DynRule> {
+        ContinuousPlugin::new().default_rule(col, expansion)
+    }
+}
+
+#[test]
+fn registered_provider_controls_the_histogram_estimators_search_space() {
+    let frame = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(vec![0., 1., 2., 3.])) as ArrayRef,
+    )])
+    .unwrap();
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
+    let mut registry = DTypeRegistry::default();
+    registry.register(Box::new(FirstBoundary));
+    let tree = TreeBuilder::new(
+        TreeBuilderConfig {
+            max_leaves: 2,
+            ..Default::default()
+        },
+        Box::new(LeftMass),
+        Arc::new(registry),
+    )
+    .unwrap()
+    .build(&dataset);
+    assert_eq!(tree.split_history.len(), 1);
+    assert_eq!(tree.nodes[1].w_x, 1.0);
+}
+
+#[test]
+fn weighted_categorical_routes_match_joint_and_marginal_rows() {
+    let frame = PTFrame::from_columns([
+        (
+            "x".to_owned(),
+            Arc::new(StringArray::from(vec![
+                Some("a"),
+                Some("b"),
+                None,
+                Some("c"),
+                None,
+            ])) as ArrayRef,
+        ),
+        (
+            partition_tree::conf::target_name("y"),
+            Arc::new(StringArray::from(vec![
+                Some("a"),
+                None,
+                Some("b"),
+                Some("c"),
+                None,
+            ])) as ArrayRef,
+        ),
+    ])
+    .unwrap();
+    let dataset = NativeDataset::presorted(&frame, &Default::default())
+        .unwrap()
+        .with_measure_weights([
+            Some(vec![1., 2., 3., 4., 5.]),
+            Some(vec![2., 4., 6., 0., 10.]),
+            Some(vec![3., 6., 9., 12., 15.]),
+        ])
+        .unwrap();
+    let registry = DTypeRegistry::default();
+    let node = root(&dataset, &registry);
+    for col in dataset.columns() {
+        let split_kind = if col.is_target() {
+            SplitKind::YSplit
+        } else {
+            SplitKind::XSplit
+        };
+        let ctx = ColumnScanContext {
+            node: &node,
+            cell: &node.cell,
+            col,
+            dataset: &dataset,
+            loss: &LeftMass,
+            restrictions: &SplitRestrictions::default(),
+            context: ReferenceMeasure::Geometric.context(node.w_xy),
+            max_candidate_split_points: None,
+            split_kind,
+            first_occurrence: false,
+        };
+        let mut count = 0;
+        CategoricalColumnSplitSearcher.visit(&ctx, &mut |v| {
+            count += 1;
+            let split = SplitPoint {
+                col_name: col.name().into(),
+                split_kind,
+                gain: v.gain,
+                op: v.op.clone_box(),
+                none_to_left: v.none_to_left,
+                left_stats: v.left_stats,
+                right_stats: v.right_stats,
+            };
+            let (lc, rc) = node.cell.apply_split(col.name(), v.op, v.none_to_left);
+            let (l, r) = node.propagate_children(&split, &dataset, lc, rc);
+            for (child, stats) in [(l, v.left_stats), (r, v.right_stats)] {
+                let sum =
+                    |rows: &[u32], w: &[f64]| rows.iter().map(|&i| w[i as usize]).sum::<f64>();
+                assert_eq!(
+                    stats.w_xy,
+                    sum(&child.sorted.sorted_xy[col.name()], dataset.weights_xy())
+                );
+                assert_eq!(
+                    stats.w_x,
+                    sum(&child.sorted.sorted_x[col.name()], dataset.weights_x())
+                );
+                assert_eq!(
+                    stats.w_y,
+                    sum(&child.sorted.sorted_y[col.name()], dataset.weights_y())
+                );
+                assert_eq!(stats.volume, child.cell.target_volume());
+            }
+        });
+        assert_eq!(count, if col.is_target() { 4 } else { 2 });
+    }
+}

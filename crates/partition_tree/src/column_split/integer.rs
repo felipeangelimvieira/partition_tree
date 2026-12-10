@@ -2,12 +2,9 @@
 //!
 //! Handles integer columns using a presorted scan
 //! analogous to the continuous searcher but with integer thresholds.
-use super::{ColumnSplitSearcher, clip_candidate_positions, cumsum, split_nulls};
-use crate::cell::Cell;
-use crate::dataset_view::{ColumnView, DatasetView};
-use crate::loss::{CellStats, LossFunc};
-use crate::node::Node;
-use crate::split_result::{IntegerSplitOp, SplitKind, SplitPoint, SplitRestrictions};
+use super::{clip_candidate_positions, cumsum, split_nulls};
+use crate::loss::CellStats;
+use crate::split_result::{IntegerSplitOp, SplitKind, SplitPoint};
 
 /// First integer at or above the midpoint of two distinct ordered values.
 pub(crate) fn integer_midpoint_cut(left: i64, right: i64) -> i64 {
@@ -38,19 +35,25 @@ pub(crate) fn integer_midpoint_cut(left: i64, right: i64) -> i64 {
 #[derive(Debug, Clone)]
 pub struct IntegerColumnSplitSearcher;
 
-impl ColumnSplitSearcher for IntegerColumnSplitSearcher {
-    fn search(
+impl super::BuiltInScanner for IntegerColumnSplitSearcher {
+    fn scan<const BOTH_ROUTES: bool>(
         &self,
-        node: &Node,
-        cell: &Cell,
-        col: &dyn ColumnView,
-        split_kind: SplitKind,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        max_candidate_split_points: Option<usize>,
-        context: crate::loss::ScoreContext,
+        ctx: &super::ColumnScanContext<'_>,
+        mut offer: impl FnMut(crate::selection::CandidateView<'_>, bool) -> bool,
     ) -> Option<SplitPoint> {
+        let super::ColumnScanContext {
+            node,
+            cell,
+            col,
+            split_kind,
+            dataset,
+            loss,
+            restrictions,
+            max_candidate_split_points,
+            context,
+            ..
+        } = *ctx;
+
         let col_name = col.name();
         let weights_xy = dataset.weights_xy();
         let weights_x = dataset.weights_x();
@@ -118,8 +121,12 @@ impl ColumnSplitSearcher for IntegerColumnSplitSearcher {
             .split_keeps_target_cell(col_name)
             .then(|| cell.target_continuous_volume().map(|v| (v, v)));
 
-        let mut best: Option<SplitPoint> = None;
-        let mut best_gain = f64::NEG_INFINITY;
+        let mut best = None;
+        let has_nulls = sxy_some.len() != sxy.len()
+            || match split_kind {
+                SplitKind::XSplit => sx_some.len() != sx.len(),
+                SplitKind::YSplit => sy_some.len() != sy.len(),
+            };
         let tie_break_start = (candidates.len() - 1) / 2;
 
         // Try both none_to_left options
@@ -199,28 +206,36 @@ impl ColumnSplitSearcher for IntegerColumnSplitSearcher {
 
                 // Compute gain
                 let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
-                if gain < restrictions.min_gain {
-                    continue;
-                }
-
-                if gain > best_gain
-                    || ((gain - best_gain).abs() < f64::EPSILON && k < tie_break_start)
+                let prefer_tie = k < tie_break_start;
+                if gain.is_finite()
+                    && (BOTH_ROUTES || has_nulls || none_to_left != prefer_tie)
+                    && offer(
+                        crate::selection::CandidateView {
+                            op: &int_op,
+                            none_to_left,
+                            gain,
+                            left_stats,
+                            right_stats,
+                        },
+                        prefer_tie,
+                    )
                 {
-                    best_gain = gain;
-                    best = Some(SplitPoint {
-                        col_name: col_name.to_string(),
-                        split_kind,
-                        none_to_left,
-                        gain,
-                        left_stats,
-                        right_stats,
-                        op: Box::new(int_op),
-                    });
+                    best = Some((int_op, none_to_left, gain, left_stats, right_stats));
                 }
             }
         }
 
-        best
+        best.map(
+            |(op, none_to_left, gain, left_stats, right_stats)| SplitPoint {
+                col_name: col_name.to_owned(),
+                split_kind,
+                none_to_left,
+                gain,
+                left_stats,
+                right_stats,
+                op: Box::new(op),
+            },
+        )
     }
 }
 

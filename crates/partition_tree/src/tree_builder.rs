@@ -46,6 +46,7 @@ use crate::x_split::{XHistogramConfig, XSplitBackend};
 /// | `boundaries_expansion_factor` | `0.1`          |
 /// | `restrictions`                | see [`SplitRestrictions::default`] |
 pub struct TreeBuilderConfig {
+    pub split_selection: crate::selection::SplitSelection,
     pub reference: crate::ReferenceMeasure,
     /// Maximum number of leaf nodes.
     pub max_leaves: usize,
@@ -99,6 +100,7 @@ pub(crate) fn validate_sampling_fraction(name: &str, value: Option<f64>) -> Resu
 impl Default for TreeBuilderConfig {
     fn default() -> Self {
         Self {
+            split_selection: Default::default(),
             reference: crate::ReferenceMeasure::Geometric,
             max_leaves: usize::MAX,
             max_x_splits: None,
@@ -193,6 +195,14 @@ impl TreeBuilder {
             None => StdRng::from_os_rng(),
         };
 
+        let selection = crate::selection::SelectionRequest {
+            policy: self.config.split_selection,
+            seed: match self.config.split_selection {
+                crate::selection::SplitSelection::MaxGain => 0,
+                crate::selection::SplitSelection::Uniform => rand::Rng::random(&mut rng.clone()),
+            },
+        };
+
         // 1. Create root cell from DTypeRegistry defaults
         let root_cell = self.create_root_cell(dataset);
 
@@ -258,18 +268,24 @@ impl TreeBuilder {
                 .restrictions
                 .can_split(nodes[0].w_xy, nodes[0].depth)
         {
-            if let Some(split) = split_searcher.find_best_split_with_x_strategy_and_kinds(
-                build_nodes[0].as_ref().unwrap(),
-                dataset,
-                self.loss.as_ref(),
-                &self.config.restrictions,
-                node_feature_count,
-                self.config.max_candidate_split_points,
-                &mut rng,
-                context,
-                node_strategies[0].as_deref().or(strategy),
-                split_kinds,
-            ) {
+            if let Some(split) = split_searcher
+                .select(
+                    crate::split_searcher::NodeSearchContext {
+                        node: build_nodes[0].as_ref().unwrap(),
+                        dataset,
+                        loss: self.loss.as_ref(),
+                        restrictions: &self.config.restrictions,
+                        col_subsample_per_node: node_feature_count,
+                        max_candidate_split_points: self.config.max_candidate_split_points,
+                        context,
+                        x_strategy: node_strategies[0].as_deref().or(strategy),
+                        split_kinds,
+                        selection: selection.for_index(0 as u64),
+                    },
+                    &mut rng,
+                )
+                .split
+            {
                 heap.push(CandidateSplit {
                     node_index: 0,
                     split,
@@ -401,18 +417,24 @@ impl TreeBuilder {
                         .restrictions
                         .can_split(nodes[leaf_idx].w_xy, nodes[leaf_idx].depth)
                         && let Some(leaf_split) = split_searcher
-                            .find_best_split_with_x_strategy_and_kinds(
-                                leaf_node,
-                                dataset,
-                                self.loss.as_ref(),
-                                &self.config.restrictions,
-                                node_feature_count,
-                                self.config.max_candidate_split_points,
+                            .select(
+                                crate::split_searcher::NodeSearchContext {
+                                    node: leaf_node,
+                                    dataset,
+                                    loss: self.loss.as_ref(),
+                                    restrictions: &self.config.restrictions,
+                                    col_subsample_per_node: node_feature_count,
+                                    max_candidate_split_points: self
+                                        .config
+                                        .max_candidate_split_points,
+                                    context,
+                                    x_strategy: node_strategies[leaf_idx].as_deref().or(strategy),
+                                    split_kinds,
+                                    selection: selection.for_index(leaf_idx as u64),
+                                },
                                 &mut rng,
-                                context,
-                                node_strategies[leaf_idx].as_deref().or(strategy),
-                                split_kinds,
                             )
+                            .split
                     {
                         heap.push(CandidateSplit {
                             node_index: leaf_idx,
@@ -432,18 +454,22 @@ impl TreeBuilder {
                     .can_split(nodes[child_idx].w_xy, nodes[child_idx].depth)
                 {
                     if let Some(child_split) = split_searcher
-                        .find_best_split_with_x_strategy_and_kinds(
-                            child_node,
-                            dataset,
-                            self.loss.as_ref(),
-                            &self.config.restrictions,
-                            node_feature_count,
-                            self.config.max_candidate_split_points,
+                        .select(
+                            crate::split_searcher::NodeSearchContext {
+                                node: child_node,
+                                dataset,
+                                loss: self.loss.as_ref(),
+                                restrictions: &self.config.restrictions,
+                                col_subsample_per_node: node_feature_count,
+                                max_candidate_split_points: self.config.max_candidate_split_points,
+                                context,
+                                x_strategy: node_strategies[child_idx].as_deref().or(strategy),
+                                split_kinds,
+                                selection: selection.for_index(child_idx as u64),
+                            },
                             &mut rng,
-                            context,
-                            node_strategies[child_idx].as_deref().or(strategy),
-                            split_kinds,
                         )
+                        .split
                     {
                         heap.push(CandidateSplit {
                             node_index: child_idx,

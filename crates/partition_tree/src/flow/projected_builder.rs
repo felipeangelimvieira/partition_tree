@@ -251,17 +251,28 @@ fn candidate_for_node(
     }
     let mut candidates = if split_kinds.allow_x {
         let weights = dataset.node_weights(node)?;
-        searcher.x_split_candidates_with_strategy(
-            node,
-            &weights,
-            loss,
-            &config.restrictions,
-            col_subsample_per_node,
-            config.max_candidate_split_points,
-            rng,
-            context,
-            x_strategy,
-        )
+        searcher
+            .select(
+                crate::split_searcher::NodeSearchContext {
+                    node,
+                    dataset: &weights,
+                    loss,
+                    restrictions: &config.restrictions,
+                    col_subsample_per_node,
+                    max_candidate_split_points: config.max_candidate_split_points,
+                    context,
+                    x_strategy,
+                    split_kinds: SplitKinds {
+                        allow_x: true,
+                        allow_y: false,
+                    },
+                    selection: Default::default(),
+                },
+                rng,
+            )
+            .split
+            .into_iter()
+            .collect()
     } else {
         Vec::new()
     };

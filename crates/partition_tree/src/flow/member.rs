@@ -560,12 +560,8 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use crate::cell::Cell;
-    use crate::dataset_view::{ColumnView, LogicalDTypeKind};
+    use crate::dataset_view::LogicalDTypeKind;
     use crate::flow::flow_tree::FlowPartitionTree;
-    use crate::loss::LossFunc;
-    use crate::node::Node;
-    use crate::split_result::{SplitPoint, SplitRestrictions};
 
     use super::*;
 
@@ -578,19 +574,16 @@ mod tests {
             kind == LogicalDTypeKind::Continuous
         }
 
-        fn search(
+        fn select(
             &self,
-            _node: &Node,
-            _cell: &Cell,
-            _col: &dyn ColumnView,
-            _dataset: &dyn DatasetView,
-            _loss: &dyn LossFunc,
-            _restrictions: &SplitRestrictions,
-            _max_candidate_split_points: Option<usize>,
-            _context: crate::loss::ScoreContext,
-        ) -> Option<SplitPoint> {
+            _: &crate::column_split::ColumnScanContext<'_>,
+            _: crate::selection::SelectionRequest,
+        ) -> crate::selection::SelectionSummary {
             self.calls.fetch_add(1, Ordering::Relaxed);
-            None
+            crate::selection::SelectionSummary {
+                split: None,
+                count: 0,
+            }
         }
     }
 

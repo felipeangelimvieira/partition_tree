@@ -175,31 +175,43 @@ fn feature_search_evaluates_invariant_volumes_once() {
             }
             let search = |cell: &Cell| {
                 if binned {
-                    histogram.search(
-                        &node,
-                        cell,
-                        column,
-                        &dataset,
-                        &ConditionalLogLoss,
-                        &restrictions,
-                        None,
-                        crate::ReferenceMeasure::Geometric.context(n as f64),
-                    )
+                    histogram
+                        .select(
+                            &crate::column_split::ColumnScanContext {
+                                node: &node,
+                                cell,
+                                col: column,
+                                split_kind: crate::split_result::SplitKind::XSplit,
+                                dataset: &dataset,
+                                loss: &ConditionalLogLoss,
+                                restrictions: &restrictions,
+                                max_candidate_split_points: None,
+                                context: crate::ReferenceMeasure::Geometric.context(n as f64),
+                                first_occurrence: false,
+                            },
+                            Default::default(),
+                        )
+                        .split
                 } else {
                     registry
                         .get_or_panic(column.logical_dtype())
                         .split_searcher()
-                        .search(
-                            &node,
-                            cell,
-                            column,
-                            SplitKind::XSplit,
-                            &dataset,
-                            &ConditionalLogLoss,
-                            &restrictions,
-                            None,
-                            crate::ReferenceMeasure::Geometric.context(n as f64),
+                        .select(
+                            &crate::column_split::ColumnScanContext {
+                                node: &node,
+                                cell,
+                                col: column,
+                                split_kind: SplitKind::XSplit,
+                                dataset: &dataset,
+                                loss: &ConditionalLogLoss,
+                                restrictions: &restrictions,
+                                max_candidate_split_points: None,
+                                context: crate::ReferenceMeasure::Geometric.context(n as f64),
+                                first_occurrence: false,
+                            },
+                            Default::default(),
                         )
+                        .split
                 }
                 .expect("fixture must admit a split")
             };

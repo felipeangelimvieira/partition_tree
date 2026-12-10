@@ -1,13 +1,14 @@
 //! Per-column split search algorithms.
 //!
-//! The [`ColumnSplitSearcher`] trait defines the contract for finding the best
-//! split point on a single column. Three built-in implementations are provided:
+//! The [`ColumnSplitSearcher`] trait visits feasible partitions on one column.
+//! Built-in providers specialize their selection loops:
 //!
 //! | Searcher                           | Algorithm                              |
 //! |------------------------------------|----------------------------------------|
 //! | [`ContinuousColumnSplitSearcher`]  | Presorted scan with moving XY pointer  |
 //! | [`CategoricalColumnSplitSearcher`] | Sort-by-score prefix scan              |
 //! | [`IntegerColumnSplitSearcher`]     | Presorted scan (integer thresholds)    |
+//! | [`QuantizedContinuousColumnSplitSearcher`] | Presorted quantized boundaries |
 //!
 //! ## Extension
 //!
@@ -36,40 +37,105 @@ use crate::split_result::{SplitKind, SplitPoint, SplitRestrictions};
 // ColumnSplitSearcher trait
 // ---------------------------------------------------------------------------
 
-/// Contract for finding the best split point on a single column.
-///
-/// Implementations receive:
-///
-/// - The current [`Node`] (with presorted indices and weights).
-/// - The node's [`Cell`] (for volume computation).
-/// - The [`ColumnView`] to split on.
-/// - A [`SplitKind`] indicating feature vs target split.
-/// - The full [`DatasetView`] (for weight arrays).
-/// - A [`LossFunc`] to evaluate gain.
-/// - [`SplitRestrictions`] to prune invalid candidates.
-///
-/// # Thread Safety
-///
-/// Must be `Send + Sync` because the [`SplitSearcher`](super::split_searcher::SplitSearcher)
-/// dispatches column searches in parallel via `rayon`.
+use crate::selection::{
+    CandidateView, Reducer, SelectionRequest, SelectionSummary, SplitSelection, max_gain, uniform,
+};
+
+#[derive(Clone, Copy)]
+pub struct ColumnScanContext<'a> {
+    pub node: &'a Node,
+    pub cell: &'a Cell,
+    pub col: &'a dyn ColumnView,
+    pub split_kind: SplitKind,
+    pub dataset: &'a dyn DatasetView,
+    pub loss: &'a dyn LossFunc,
+    pub restrictions: &'a SplitRestrictions,
+    pub max_candidate_split_points: Option<usize>,
+    pub context: crate::loss::ScoreContext,
+    pub first_occurrence: bool,
+}
+
+/// A dtype provider streams feasible finite candidates. Each borrowed operation is
+/// valid until the callback returns. Equivalent missing routes are visited once.
 pub trait ColumnSplitSearcher: Send + Sync {
-    /// Search for the best split point on `col` given the current `node`.
-    ///
-    /// Category ordering and objective scoring share this reference and normalization.
-    ///
-    /// Returns `None` if no valid split satisfying the restrictions is found.
-    fn search(
+    /// Whether numeric feature search may use fitted histogram boundaries.
+    fn supports_histogram(&self) -> bool {
+        false
+    }
+    fn visit(&self, ctx: &ColumnScanContext<'_>, emit: &mut dyn FnMut(CandidateView<'_>));
+
+    fn select(&self, ctx: &ColumnScanContext<'_>, request: SelectionRequest) -> SelectionSummary {
+        fn select_plugin(
+            provider: &(impl ColumnSplitSearcher + ?Sized),
+            ctx: &ColumnScanContext<'_>,
+            mut reducer: impl Reducer,
+        ) -> SelectionSummary {
+            let mut split = None;
+            provider.visit(ctx, &mut |v| {
+                if v.gain.is_finite() && reducer.retain(v.gain, false) {
+                    split = Some(SplitPoint {
+                        col_name: ctx.col.name().to_owned(),
+                        split_kind: ctx.split_kind,
+                        none_to_left: v.none_to_left,
+                        gain: v.gain,
+                        left_stats: v.left_stats,
+                        right_stats: v.right_stats,
+                        op: v.op.clone_box(),
+                    });
+                }
+            });
+            SelectionSummary {
+                split,
+                count: reducer.count(),
+            }
+        }
+        let floor = ctx.restrictions.min_gain;
+        match request.policy {
+            SplitSelection::MaxGain => select_plugin(self, ctx, max_gain(floor)),
+            SplitSelection::Uniform => select_plugin(self, ctx, uniform(request, floor)),
+        }
+    }
+}
+
+pub(crate) trait BuiltInScanner: Send + Sync {
+    fn scan<const BOTH_ROUTES: bool>(
         &self,
-        node: &Node,
-        cell: &Cell,
-        col: &dyn ColumnView,
-        split_kind: SplitKind,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        max_candidate_split_points: Option<usize>,
-        context: crate::loss::ScoreContext,
+        ctx: &ColumnScanContext<'_>,
+        offer: impl FnMut(CandidateView<'_>, bool) -> bool,
     ) -> Option<SplitPoint>;
+}
+
+impl<S: BuiltInScanner> ColumnSplitSearcher for S {
+    fn supports_histogram(&self) -> bool {
+        true
+    }
+    fn visit(&self, ctx: &ColumnScanContext<'_>, emit: &mut dyn FnMut(CandidateView<'_>)) {
+        self.scan::<false>(ctx, |v, _| {
+            emit(v);
+            false
+        });
+    }
+    fn select(&self, ctx: &ColumnScanContext<'_>, request: SelectionRequest) -> SelectionSummary {
+        let floor = ctx.restrictions.min_gain;
+        match request.policy {
+            SplitSelection::MaxGain => {
+                let mut reducer = max_gain(floor);
+                let split = self.scan::<true>(ctx, |v, tie| reducer.retain(v.gain, tie));
+                SelectionSummary {
+                    split,
+                    count: reducer.count(),
+                }
+            }
+            SplitSelection::Uniform => {
+                let mut reducer = uniform(request, floor);
+                let split = self.scan::<false>(ctx, |v, _| reducer.retain(v.gain, false));
+                SelectionSummary {
+                    split,
+                    count: reducer.count(),
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

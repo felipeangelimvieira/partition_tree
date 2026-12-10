@@ -230,6 +230,18 @@ impl SplitOp for CategoricalSplitOp {
         (Box::new(left), Box::new(right))
     }
 
+    fn child_volumes(&self, parent_rule: &dyn DynRule, _: bool) -> (f64, f64) {
+        let parent = parent_rule
+            .as_any()
+            .downcast_ref::<crate::rules::BelongsTo>()
+            .expect("categorical split requires a BelongsTo rule");
+        let intersection = self.subset_left.intersection(&parent.values).count();
+        (
+            self.subset_left.len() as f64,
+            (parent.values.len() - intersection) as f64,
+        )
+    }
+
     fn clone_box(&self) -> Box<dyn SplitOp> {
         Box::new(self.clone())
     }

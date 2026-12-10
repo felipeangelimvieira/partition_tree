@@ -4,12 +4,10 @@
 //! using a presorted scan with a moving XY pointer.
 use std::sync::Arc;
 
-use super::{ColumnSplitSearcher, clip_candidate_positions, cumsum, split_nulls};
-use crate::cell::Cell;
-use crate::dataset_view::{ColumnView, DatasetView};
-use crate::loss::{CellStats, LossFunc};
-use crate::node::Node;
-use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions};
+use super::{clip_candidate_positions, cumsum, split_nulls};
+use crate::dataset_view::ColumnView;
+use crate::loss::CellStats;
+use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ContinuousCandidate {
@@ -124,19 +122,25 @@ impl Default for ContinuousColumnSplitSearcher {
     }
 }
 
-impl ColumnSplitSearcher for ContinuousColumnSplitSearcher {
-    fn search(
+impl super::BuiltInScanner for ContinuousColumnSplitSearcher {
+    fn scan<const BOTH_ROUTES: bool>(
         &self,
-        node: &Node,
-        cell: &Cell,
-        col: &dyn ColumnView,
-        split_kind: SplitKind,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        max_candidate_split_points: Option<usize>,
-        context: crate::loss::ScoreContext,
+        ctx: &super::ColumnScanContext<'_>,
+        mut offer: impl FnMut(crate::selection::CandidateView<'_>, bool) -> bool,
     ) -> Option<SplitPoint> {
+        let super::ColumnScanContext {
+            node,
+            cell,
+            col,
+            split_kind,
+            dataset,
+            loss,
+            restrictions,
+            max_candidate_split_points,
+            context,
+            ..
+        } = *ctx;
+
         let col_name = col.name();
         let weights_xy = dataset.weights_xy();
         let weights_x = dataset.weights_x();
@@ -258,8 +262,12 @@ impl ColumnSplitSearcher for ContinuousColumnSplitSearcher {
             .split_keeps_target_cell(col_name)
             .then(|| cell.target_continuous_volume().map(|v| (v, v)));
 
-        let mut best: Option<SplitPoint> = None;
-        let mut best_gain = f64::NEG_INFINITY;
+        let mut best = None;
+        let has_nulls = sxy_some.len() != sxy.len()
+            || match split_kind {
+                SplitKind::XSplit => sx_some.len() != sx.len(),
+                SplitKind::YSplit => sy_some.len() != sy.len(),
+            };
         let tie_break_start = (candidates.len() - 1) / 2;
 
         // Try both none_to_left options
@@ -325,28 +333,36 @@ impl ColumnSplitSearcher for ContinuousColumnSplitSearcher {
 
                 // Compute gain
                 let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
-                if gain < restrictions.min_gain {
-                    continue;
-                }
-
-                if gain > best_gain
-                    || ((gain - best_gain).abs() < f64::EPSILON && k < tie_break_start)
+                let prefer_tie = k < tie_break_start;
+                if gain.is_finite()
+                    && (BOTH_ROUTES || has_nulls || none_to_left != prefer_tie)
+                    && offer(
+                        crate::selection::CandidateView {
+                            op: &cont_op,
+                            none_to_left,
+                            gain,
+                            left_stats,
+                            right_stats,
+                        },
+                        prefer_tie,
+                    )
                 {
-                    best_gain = gain;
-                    best = Some(SplitPoint {
-                        col_name: col_name.to_string(),
-                        split_kind,
-                        none_to_left,
-                        gain,
-                        left_stats,
-                        right_stats,
-                        op: Box::new(cont_op),
-                    });
+                    best = Some((cont_op, none_to_left, gain, left_stats, right_stats));
                 }
             }
         }
 
-        best
+        best.map(
+            |(op, none_to_left, gain, left_stats, right_stats)| SplitPoint {
+                col_name: col_name.to_owned(),
+                split_kind,
+                none_to_left,
+                gain,
+                left_stats,
+                right_stats,
+                op: Box::new(op),
+            },
+        )
     }
 }
 
@@ -363,6 +379,7 @@ mod tests {
     use crate::loss::{CellStats, ConditionalLogLoss, LossFunc};
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
+    use crate::{Cell, ColumnSplitSearcher, DatasetView, Node, SplitRestrictions};
     use arrow_array::{ArrayRef, Float64Array};
     use std::sync::Arc;
 
@@ -472,17 +489,22 @@ mod tests {
         let searcher = ContinuousColumnSplitSearcher::with_target_candidate_generator(generator);
 
         let split = searcher
-            .search(
-                &node,
-                &node.cell,
-                col,
-                SplitKind::YSplit,
-                &dataset,
-                &ConditionalLogLoss,
-                &SplitRestrictions::default(),
-                None,
-                crate::ReferenceMeasure::Geometric.context(5.0),
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::YSplit,
+                    dataset: &dataset,
+                    loss: &ConditionalLogLoss,
+                    restrictions: &SplitRestrictions::default(),
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(5.0),
+                    first_occurrence: false,
+                },
+                Default::default(),
             )
+            .split
             .expect("the injected target candidate should produce a split");
 
         assert!(format!("{:?}", split.op).contains("k_candidate: 1"));
@@ -520,17 +542,22 @@ mod tests {
                 Arc::new(Candidates(candidates)),
             );
             let split = searcher
-                .search(
-                    &node,
-                    &node.cell,
-                    col,
-                    SplitKind::YSplit,
-                    &dataset,
-                    &ConditionalLogLoss,
-                    &SplitRestrictions::default(),
-                    None,
-                    crate::ReferenceMeasure::Geometric.context(5.0),
+                .select(
+                    &crate::column_split::ColumnScanContext {
+                        node: &node,
+                        cell: &node.cell,
+                        col,
+                        split_kind: SplitKind::YSplit,
+                        dataset: &dataset,
+                        loss: &ConditionalLogLoss,
+                        restrictions: &SplitRestrictions::default(),
+                        max_candidate_split_points: None,
+                        context: crate::ReferenceMeasure::Geometric.context(5.0),
+                        first_occurrence: false,
+                    },
+                    Default::default(),
                 )
+                .split
                 .unwrap();
             assert_eq!(split.left_stats.w_y, 2.0);
             assert_eq!(split.right_stats.w_y, 3.0);
@@ -567,17 +594,22 @@ mod tests {
         ));
         assert!(
             searcher
-                .search(
-                    &node,
-                    &node.cell,
-                    col,
-                    SplitKind::YSplit,
-                    &dataset,
-                    &ConditionalLogLoss,
-                    &SplitRestrictions::default(),
-                    None,
-                    crate::ReferenceMeasure::Geometric.context(5.0)
+                .select(
+                    &crate::column_split::ColumnScanContext {
+                        node: &node,
+                        cell: &node.cell,
+                        col,
+                        split_kind: SplitKind::YSplit,
+                        dataset: &dataset,
+                        loss: &ConditionalLogLoss,
+                        restrictions: &SplitRestrictions::default(),
+                        max_candidate_split_points: None,
+                        context: crate::ReferenceMeasure::Geometric.context(5.0),
+                        first_occurrence: false
+                    },
+                    Default::default()
                 )
+                .split
                 .is_none()
         );
     }
@@ -615,17 +647,22 @@ mod tests {
         ));
 
         let split = searcher
-            .search(
-                &node,
-                &node.cell,
-                col,
-                SplitKind::YSplit,
-                &dataset,
-                &ConditionalLogLoss,
-                &SplitRestrictions::default(),
-                None,
-                crate::ReferenceMeasure::Geometric.context(2.0),
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::YSplit,
+                    dataset: &dataset,
+                    loss: &ConditionalLogLoss,
+                    restrictions: &SplitRestrictions::default(),
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(2.0),
+                    first_occurrence: false,
+                },
+                Default::default(),
             )
+            .split
             .expect("the representable interior threshold should produce a legal split");
 
         assert_eq!(split.left_stats.w_y, 1.0);
@@ -647,17 +684,22 @@ mod tests {
         let searcher = ContinuousColumnSplitSearcher::with_target_candidate_generator(generator);
 
         let split = searcher
-            .search(
-                &node,
-                &node.cell,
-                col,
-                SplitKind::XSplit,
-                &dataset,
-                &ConditionalLogLoss,
-                &SplitRestrictions::default(),
-                None,
-                crate::ReferenceMeasure::Geometric.context(5.0),
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::XSplit,
+                    dataset: &dataset,
+                    loss: &ConditionalLogLoss,
+                    restrictions: &SplitRestrictions::default(),
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(5.0),
+                    first_occurrence: false,
+                },
+                Default::default(),
             )
+            .split
             .expect("feature split should still use ordinary candidates");
 
         assert!(format!("{}", split.op).contains("threshold=2.500000"));
@@ -674,17 +716,23 @@ mod tests {
         let restrictions = SplitRestrictions::default();
 
         let searcher = ContinuousColumnSplitSearcher::new();
-        let result = searcher.search(
-            &node,
-            &node.cell,
-            col,
-            SplitKind::YSplit,
-            &dataset,
-            &loss,
-            &restrictions,
-            None,
-            crate::ReferenceMeasure::Geometric.context(5.0),
-        );
+        let result = searcher
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::YSplit,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(5.0),
+                    first_occurrence: false,
+                },
+                Default::default(),
+            )
+            .split;
 
         assert!(result.is_some(), "should find a valid split");
         let split = result.unwrap();
@@ -708,17 +756,22 @@ mod tests {
 
         assert!(
             ContinuousColumnSplitSearcher::new()
-                .search(
-                    &node,
-                    &node.cell,
-                    col,
-                    SplitKind::YSplit,
-                    &dataset,
-                    &ZeroGainLoss,
-                    &restrictions,
-                    None,
-                    crate::ReferenceMeasure::Geometric.context(5.0),
+                .select(
+                    &crate::column_split::ColumnScanContext {
+                        node: &node,
+                        cell: &node.cell,
+                        col,
+                        split_kind: SplitKind::YSplit,
+                        dataset: &dataset,
+                        loss: &ZeroGainLoss,
+                        restrictions: &restrictions,
+                        max_candidate_split_points: None,
+                        context: crate::ReferenceMeasure::Geometric.context(5.0),
+                        first_occurrence: false
+                    },
+                    Default::default()
                 )
+                .split
                 .is_none()
         );
     }
@@ -732,17 +785,23 @@ mod tests {
         let restrictions = SplitRestrictions::default();
 
         let searcher = ContinuousColumnSplitSearcher::new();
-        let result = searcher.search(
-            &node,
-            &node.cell,
-            col,
-            SplitKind::YSplit,
-            &dataset,
-            &loss,
-            &restrictions,
-            None,
-            crate::ReferenceMeasure::Geometric.context(5.0),
-        );
+        let result = searcher
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::YSplit,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(5.0),
+                    first_occurrence: false,
+                },
+                Default::default(),
+            )
+            .split;
 
         assert!(result.is_some(), "should find a valid target split");
         let split = result.unwrap();

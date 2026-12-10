@@ -608,6 +608,7 @@ impl PartitionTree {
 
     fn build_config(&self) -> TreeBuilderConfig {
         TreeBuilderConfig {
+            split_selection: Default::default(),
             reference: self.params.reference_measure,
             max_leaves: self.params.max_leaves,
             max_x_splits: self.params.max_x_splits,

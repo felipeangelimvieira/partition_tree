@@ -79,6 +79,7 @@ pub mod parallelism;
 pub mod predict;
 pub mod rule;
 pub mod rules;
+pub mod selection;
 pub mod serde;
 pub mod split_result;
 pub mod split_searcher;
