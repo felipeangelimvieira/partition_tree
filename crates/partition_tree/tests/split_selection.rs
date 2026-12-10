@@ -307,3 +307,178 @@ fn excluded_categorical_levels_retain_routed_joint_mass() {
         assert_eq!(split.right_stats.w_xy, right);
     }
 }
+
+#[test]
+fn numeric_children_use_the_mass_of_the_routed_rows() {
+    use partition_tree::{LogicalDType, QuantizedContinuousSpec, XSplitBackend};
+    for dtype in [
+        LogicalDType::Integer,
+        LogicalDType::Continuous,
+        LogicalDType::QuantizedContinuous(QuantizedContinuousSpec::new(1.).unwrap()),
+    ] {
+        let values: ArrayRef = match dtype {
+            LogicalDType::Integer => {
+                Arc::new(arrow_array::Int64Array::from(vec![Some(0), Some(2), None]))
+            }
+            _ => Arc::new(Float64Array::from(vec![Some(0.), Some(2.), None])),
+        };
+        let target = partition_tree::conf::target_name("y");
+        for (coordinate, other) in [("x", target.as_str()), (target.as_str(), "x")] {
+            let is_x = coordinate == "x";
+            let frame = PTFrame::from_columns([
+                (coordinate, values.clone()),
+                (other, Arc::new(Float64Array::from(vec![1.; 3])) as ArrayRef),
+            ])
+            .unwrap();
+            for (joint, marginal, missing, min, feasible) in [
+                (1., 3., 0., 1., true),
+                (3., 3., 0., 4., false),
+                (3., 1., 0., 1., true),
+                (1., 3., 5., 4., true),
+                (5001., 5001., 0., 5001., true),
+                (4999., 4999., 0., 5000., false),
+            ] {
+                let dataset = NativeDataset::presorted(
+                    &frame,
+                    &[(coordinate.into(), dtype.clone())].into_iter().collect(),
+                )
+                .unwrap()
+                .with_measure_weights([
+                    Some(vec![2_f64.powi(54), joint, missing]),
+                    is_x.then(|| vec![2_f64.powi(54), marginal, missing]),
+                    (!is_x).then(|| vec![2_f64.powi(54), marginal, missing]),
+                ])
+                .unwrap();
+                for x_split_backend in [XSplitBackend::Exact, XSplitBackend::Histogram] {
+                    for split_selection in [SplitSelection::MaxGain, SplitSelection::Uniform] {
+                        let restrictions = SplitRestrictions {
+                            min_samples_xy: min,
+                            min_samples_x: if is_x { min } else { 1. },
+                            min_samples_y: if is_x { 1. } else { min },
+                            ..Default::default()
+                        };
+                        let standard = TreeBuilder::new(
+                            TreeBuilderConfig {
+                                max_leaves: 2,
+                                split_selection,
+                                x_split_backend,
+                                restrictions: restrictions.clone(),
+                                max_y_splits: Some(usize::from(!is_x)),
+                                max_x_splits: Some(usize::from(is_x)),
+                                ..Default::default()
+                            },
+                            Box::new(LeftMass),
+                            Arc::new(DTypeRegistry::default()),
+                        )
+                        .unwrap()
+                        .build(&dataset);
+                        let bins = (x_split_backend == XSplitBackend::Histogram).then_some(16);
+                        let balancing = partition_tree::BalancingTreeBuilder {
+                            config: partition_tree::BalancingTreeBuilderConfig {
+                                max_leaves: Some(2),
+                                max_y_splits: Some(usize::from(!is_x)),
+                                max_x_splits: Some(usize::from(is_x)),
+                                split_selection,
+                                x_max_bins: bins,
+                                y_max_bins: bins,
+                                restrictions,
+                                ..Default::default()
+                            },
+                            loss: Box::new(LeftMass),
+                            registry: Arc::new(DTypeRegistry::default()),
+                        }
+                        .build(&dataset)
+                        .unwrap()
+                        .tree;
+                        for tree in [standard, balancing] {
+                            assert_eq!(
+                                !tree.split_history.is_empty(),
+                                feasible,
+                                "{coordinate} {dtype:?} {x_split_backend:?} {split_selection:?}"
+                            );
+                            if feasible {
+                                let right = &tree.nodes[2];
+                                let missing_right =
+                                    right.cell.get_rule(coordinate).unwrap().contains(None);
+                                let routed = |weights: &[f64]| {
+                                    weights[1] + if missing_right { weights[2] } else { 0.0 }
+                                };
+                                let (mass, weights) = if is_x {
+                                    (right.w_x, dataset.weights_x())
+                                } else {
+                                    (right.w_y, dataset.weights_y())
+                                };
+                                assert_eq!(right.w_xy, routed(dataset.weights_xy()));
+                                assert_eq!(mass, routed(weights));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn continuous_candidate_cap_counts_representable_gaps() {
+    let frame = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(vec![0., 2., 2_f64.next_up(), 4.])) as ArrayRef,
+    )])
+    .unwrap();
+    let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
+    for split_selection in [SplitSelection::MaxGain, SplitSelection::Uniform] {
+        let tree = TreeBuilder::new(
+            TreeBuilderConfig {
+                max_leaves: 2,
+                split_selection,
+                x_split_backend: partition_tree::XSplitBackend::Exact,
+                max_candidate_split_points: Some(1),
+                ..Default::default()
+            },
+            Box::new(LeftMass),
+            Arc::new(DTypeRegistry::default()),
+        )
+        .unwrap()
+        .build(&dataset);
+        assert_eq!(tree.split_history.len(), 1);
+    }
+}
+
+#[test]
+fn positive_feature_mass_can_route_zero_joint_mass() {
+    let frame = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(vec![0., 1., 1., 1., 2.])) as ArrayRef,
+    )])
+    .unwrap();
+    let tiny = 2_f64.powi(-54);
+    let dataset = NativeDataset::presorted(&frame, &Default::default())
+        .unwrap()
+        .with_measure_weights([Some(vec![1., tiny, tiny, tiny, 0.]), None, None])
+        .unwrap();
+    for split_selection in [SplitSelection::MaxGain, SplitSelection::Uniform] {
+        let tree = TreeBuilder::new(
+            TreeBuilderConfig {
+                max_leaves: 2,
+                split_selection,
+                x_split_backend: partition_tree::XSplitBackend::Histogram,
+                max_candidate_split_points: Some(1),
+                restrictions: SplitRestrictions {
+                    min_samples_split: 0.,
+                    min_samples_xy: 0.,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            Box::new(LeftMass),
+            Arc::new(DTypeRegistry::default()),
+        )
+        .unwrap()
+        .build(&dataset);
+        assert_eq!(tree.split_history.len(), 1);
+        let right = &tree.nodes[2];
+        assert_eq!(right.w_x, 1.);
+        assert_eq!(right.w_xy, dataset.weights_xy()[4]);
+    }
+}

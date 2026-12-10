@@ -104,6 +104,13 @@ impl super::BuiltInScanner for QuantizedContinuousColumnSplitSearcher {
         let prefix_candidate = cumsum(candidates.iter().map(|&i| candidate_weights[i as usize]));
         let prefix_wxy = cumsum(sxy_some.iter().map(|&i| weights_xy[i as usize]));
 
+        let (candidate_total, candidate_rows, candidate_null, minimum) = match split_kind {
+            SplitKind::XSplit => (w_x_parent, sx.len(), wx_null, restrictions.min_samples_x),
+            SplitKind::YSplit => (w_y_parent, sy.len(), wy_null, restrictions.min_samples_y),
+        };
+        let mut candidate_right = super::RightMass::new(candidate_total, candidate_rows, minimum);
+        let mut joint_right =
+            super::RightMass::new(w_xy_parent, sxy.len(), restrictions.min_samples_xy);
         let domain_volume = cell.target_continuous_domain_volume();
         let fixed_target_volumes = cell
             .split_keeps_target_cell(col_name)
@@ -143,17 +150,16 @@ impl super::BuiltInScanner for QuantizedContinuousColumnSplitSearcher {
                 let threshold_idx = v1;
                 let w_candidate_left = prefix_candidate[k];
 
+                let left = w_candidate_left + if none_to_left { candidate_null } else { 0.0 };
+                let right = candidate_right.get(
+                    candidate_total - left,
+                    k + 1,
+                    if none_to_left { 0.0 } else { candidate_null },
+                    candidates.iter().map(|&i| candidate_weights[i as usize]),
+                );
                 let (w_x_left, w_x_right, w_y_left, w_y_right) = match split_kind {
-                    SplitKind::XSplit => {
-                        let wxl = w_candidate_left + if none_to_left { wx_null } else { 0.0 };
-                        let wxr = w_x_parent - wxl;
-                        (wxl, wxr, w_y_parent, w_y_parent)
-                    }
-                    SplitKind::YSplit => {
-                        let wyl = w_candidate_left + if none_to_left { wy_null } else { 0.0 };
-                        let wyr = w_y_parent - wyl;
-                        (w_x_parent, w_x_parent, wyl, wyr)
-                    }
+                    SplitKind::XSplit => (left, right, w_y_parent, w_y_parent),
+                    SplitKind::YSplit => (w_x_parent, w_x_parent, left, right),
                 };
 
                 while p_xy < sxy_some.len() {
@@ -164,7 +170,12 @@ impl super::BuiltInScanner for QuantizedContinuousColumnSplitSearcher {
                 }
                 let w_xy_left_some = if p_xy > 0 { prefix_wxy[p_xy - 1] } else { 0.0 };
                 let w_xy_left = w_xy_left_some + if none_to_left { wxy_null } else { 0.0 };
-                let w_xy_right = w_xy_parent - w_xy_left;
+                let w_xy_right = joint_right.get(
+                    w_xy_parent - w_xy_left,
+                    p_xy,
+                    if none_to_left { 0.0 } else { wxy_null },
+                    sxy_some.iter().map(|&i| weights_xy[i as usize]),
+                );
 
                 let quantized_op = QuantizedContinuousSplitOp {
                     threshold_idx,

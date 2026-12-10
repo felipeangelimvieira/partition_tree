@@ -6,10 +6,9 @@
 //! tail -- so prefix sums answer every candidate in constant time instead of
 //! rescanning the node.
 //!
-//! Empirical `CellStats` obtain right-hand masses by subtracting from the
-//! parent total.
+//! Small right-hand masses come from independent suffix sums.
 
-use crate::column_split::{cumsum, split_nulls};
+use crate::column_split::{RightMass, cumsum, split_nulls};
 use crate::dataset_view::{ColumnView, DatasetView};
 use crate::loss::CellStats;
 use crate::node::Node;
@@ -36,6 +35,7 @@ pub(crate) struct RoutedMasses {
     pub w_candidate_left: f64,
     /// Count of non-null joint rows going left.
     pub n_joint_left: usize,
+    pub candidate_end: usize,
 }
 
 /// Prefix sums over one node/column/split-kind triple.
@@ -43,9 +43,14 @@ pub(crate) struct RoutedMasses {
 /// Built once per (node, column, split-kind); then [`advance_to`](Self::advance_to)
 /// is called once per candidate, in ascending threshold order, to answer that
 /// candidate's routed masses in amortized O(1).
-pub(crate) struct CoordinateScan {
+pub(crate) struct CoordinateScan<'a> {
     /// Non-null joint rows, ascending by column value.
-    joint_rows: Vec<u32>,
+    joint_rows: &'a [u32],
+    candidate_rows: &'a [u32],
+    candidate_weights: &'a [f64],
+    joint_weights: &'a [f64],
+    joint_right: RightMass,
+    candidate_right: RightMass,
     /// Inclusive prefix sums of `joint_rows`' XY weights.
     prefix_joint: Vec<f64>,
     /// Inclusive prefix sums of the candidate family's weights, over its own
@@ -67,16 +72,17 @@ pub(crate) struct CoordinateScan {
     last_boundary: Option<usize>,
 }
 
-impl CoordinateScan {
+impl<'a> CoordinateScan<'a> {
     pub(super) fn has_joint_null(&self) -> bool {
         self.n_joint_null != 0
     }
 
     pub(crate) fn build(
-        node: &Node,
-        dataset: &dyn DatasetView,
+        node: &'a Node,
+        dataset: &'a dyn DatasetView,
         column: &dyn ColumnView,
         kind: SplitKind,
+        restrictions: &crate::SplitRestrictions,
     ) -> Option<Self> {
         let name = column.name();
         let joint = node.sorted.sorted_xy.get(name)?;
@@ -101,20 +107,33 @@ impl CoordinateScan {
             split_nulls(candidate_rows, column, candidate_weights);
 
         let prefix_joint = cumsum(
-            &joint_rows
+            joint_rows
                 .iter()
-                .map(|&row| dataset.weights_xy()[row as usize])
-                .collect::<Vec<_>>(),
+                .map(|&row| dataset.weights_xy()[row as usize]),
         );
         let prefix_candidate = cumsum(
-            &candidate_some
+            candidate_some
                 .iter()
-                .map(|&row| candidate_weights[row as usize])
-                .collect::<Vec<_>>(),
+                .map(|&row| candidate_weights[row as usize]),
         );
 
         Some(Self {
-            joint_rows: joint_rows.to_vec(),
+            joint_rows,
+            candidate_rows: candidate_some,
+            joint_weights: dataset.weights_xy(),
+            candidate_weights,
+            joint_right: RightMass::new(node.w_xy, joint.len(), restrictions.min_samples_xy),
+            candidate_right: RightMass::new(
+                match kind {
+                    SplitKind::XSplit => node.w_x,
+                    SplitKind::YSplit => node.w_y,
+                },
+                candidate_rows.len(),
+                match kind {
+                    SplitKind::XSplit => restrictions.min_samples_x,
+                    SplitKind::YSplit => restrictions.min_samples_y,
+                },
+            ),
             prefix_joint,
             prefix_candidate,
             w_joint_null,
@@ -162,6 +181,7 @@ impl CoordinateScan {
             w_joint_left,
             w_candidate_left: 0.0, // filled in by `with_boundary`
             n_joint_left: self.cursor,
+            candidate_end: 0,
         }
     }
 
@@ -187,6 +207,7 @@ impl CoordinateScan {
             self.last_boundary
         );
         self.last_boundary = Some(k);
+        masses.candidate_end = k + 1;
         masses.w_candidate_left = self.prefix_candidate[k];
         masses
     }
@@ -205,7 +226,7 @@ impl CoordinateScan {
     /// Child `CellStats`, nulls folded in according to `none_to_left`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn child_stats(
-        &self,
+        &mut self,
         node: &Node,
         masses: &RoutedMasses,
         kind: SplitKind,
@@ -214,26 +235,39 @@ impl CoordinateScan {
         volume_right: f64,
     ) -> (CellStats, CellStats) {
         let w_xy_left = masses.w_joint_left + if none_to_left { self.w_joint_null } else { 0.0 };
-        let w_xy_right = node.w_xy - w_xy_left;
+        let w_xy_right = self.joint_right.get(
+            node.w_xy - w_xy_left,
+            masses.n_joint_left,
+            if none_to_left { 0.0 } else { self.w_joint_null },
+            self.joint_rows
+                .iter()
+                .map(|&r| self.joint_weights[r as usize]),
+        );
         let w_candidate_left = masses.w_candidate_left
             + if none_to_left {
                 self.w_candidate_null
             } else {
                 0.0
             };
+        let parent = match kind {
+            SplitKind::XSplit => node.w_x,
+            SplitKind::YSplit => node.w_y,
+        };
+        let right = self.candidate_right.get(
+            parent - w_candidate_left,
+            masses.candidate_end,
+            if none_to_left {
+                0.0
+            } else {
+                self.w_candidate_null
+            },
+            self.candidate_rows
+                .iter()
+                .map(|&r| self.candidate_weights[r as usize]),
+        );
         let (w_x_left, w_x_right, w_y_left, w_y_right) = match kind {
-            SplitKind::XSplit => (
-                w_candidate_left,
-                node.w_x - w_candidate_left,
-                node.w_y,
-                node.w_y,
-            ),
-            SplitKind::YSplit => (
-                node.w_x,
-                node.w_x,
-                w_candidate_left,
-                node.w_y - w_candidate_left,
-            ),
+            SplitKind::XSplit => (w_candidate_left, right, node.w_y, node.w_y),
+            SplitKind::YSplit => (node.w_x, node.w_x, w_candidate_left, right),
         };
         (
             CellStats::new(w_xy_left, w_x_left, w_y_left, volume_left),
@@ -452,7 +486,9 @@ mod tests {
             let sorted_values = sorted_non_null(values);
 
             for none_to_left in [true, false] {
-                let mut scan = CoordinateScan::build(&node, &dataset, column, kind).unwrap();
+                let mut scan =
+                    CoordinateScan::build(&node, &dataset, column, kind, &Default::default())
+                        .unwrap();
                 assert_eq!(scan.n_boundaries(), sorted_values.len());
                 for k in 0..scan.n_boundaries() - 1 {
                     let op = ContinuousSplitOp {
@@ -571,8 +607,14 @@ mod tests {
         sorted_values.sort_unstable();
 
         for none_to_left in [true, false] {
-            let mut scan =
-                CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
+            let mut scan = CoordinateScan::build(
+                &node,
+                &dataset,
+                column,
+                SplitKind::XSplit,
+                &Default::default(),
+            )
+            .unwrap();
             assert_eq!(scan.n_boundaries(), sorted_values.len());
             for k in 0..scan.n_boundaries() - 1 {
                 // `value < threshold`, distinct integer values sorted ascending:
@@ -707,8 +749,14 @@ mod tests {
         );
 
         for none_to_left in [true, false] {
-            let mut scan =
-                CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
+            let mut scan = CoordinateScan::build(
+                &node,
+                &dataset,
+                column,
+                SplitKind::XSplit,
+                &Default::default(),
+            )
+            .unwrap();
             for op in &ops {
                 let base = scan.advance_to(column, op.as_op());
                 let masses = scan.with_boundary(base, op.boundary());
@@ -832,7 +880,14 @@ mod tests {
         let dataset = tiny_monotonic_fixture();
         let node = root(&dataset);
         let column = dataset.column("x").unwrap();
-        let mut scan = CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
+        let mut scan = CoordinateScan::build(
+            &node,
+            &dataset,
+            column,
+            SplitKind::XSplit,
+            &Default::default(),
+        )
+        .unwrap();
 
         // k=0, then k=0 again (repeat), then k=2: all non-decreasing, must
         // not panic even under debug_assert.
@@ -867,7 +922,14 @@ mod tests {
         let dataset = tiny_monotonic_fixture();
         let node = root(&dataset);
         let column = dataset.column("x").unwrap();
-        let mut scan = CoordinateScan::build(&node, &dataset, column, SplitKind::XSplit).unwrap();
+        let mut scan = CoordinateScan::build(
+            &node,
+            &dataset,
+            column,
+            SplitKind::XSplit,
+            &Default::default(),
+        )
+        .unwrap();
 
         let op2 = ContinuousSplitOp {
             threshold: 3.5,

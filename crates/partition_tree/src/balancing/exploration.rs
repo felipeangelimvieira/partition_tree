@@ -857,7 +857,7 @@ pub(super) fn scan_numeric_candidates(
     loss: &dyn LossFunc,
     mut visit: impl FnMut(Boundary<'_>, bool, CellStats, CellStats, f64, usize),
 ) {
-    let Some(mut scan) = CoordinateScan::build(node, dataset, column, kind) else {
+    let Some(mut scan) = CoordinateScan::build(node, dataset, column, kind, restrictions) else {
         return;
     };
     let parent_stats = CellStats::new(node.w_xy, node.w_x, node.w_y, node.cell.target_volume());
@@ -1515,7 +1515,14 @@ mod tests {
         // Condition 1 + 2: the joint family is null-free while the candidate
         // family still carries the two null rows. This is the state a
         // `YSplit` creates and the root cannot.
-        let scan = CoordinateScan::build(&left, &dataset, column, SplitKind::XSplit).unwrap();
+        let scan = CoordinateScan::build(
+            &left,
+            &dataset,
+            column,
+            SplitKind::XSplit,
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(
             scan.null_joint_mass(),
             0.0,

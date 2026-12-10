@@ -12,8 +12,8 @@
 //! Each histogram bin holds the family mass and row count of the bin, plus one
 //! slot for null values, so a threshold scan walks bins instead of rows.
 //!
-//! A split builds the histograms of a refined family only for the child with
-//! fewer rows and derives the other child as parent minus that child. The
+//! A split histograms the smaller child and subtracts it from the parent, rebuilding
+//! retained coordinates when cancellation could affect their split masses. The
 //! family the split does not refine is identical in both children and is
 //! shared by reference. Row lists are ascending by row id with bootstrap
 //! duplicates kept, which is the order the canonical-bipartition tie-break
@@ -71,20 +71,24 @@ impl<'a> FamilyLayout<'a> {
         Self { columns, stride }
     }
 
+    fn fill_chunk(chunk: &mut [Bin], column: &BinnedColumn, rows: &[u32], weights: &[f64]) {
+        let null_slot = column.n_bins();
+        for &row in rows {
+            let bin = column.bin_for_row(row);
+            let slot = if bin == MISSING_BIN {
+                null_slot
+            } else {
+                bin as usize
+            };
+            chunk[slot].mass += weights[row as usize];
+            chunk[slot].rows += 1;
+        }
+    }
+
     fn histogram(&self, rows: &[u32], weights: &[f64]) -> Vec<Bin> {
         let mut bins = vec![Bin::default(); self.stride * self.columns.len()];
         let fill = |(chunk, column): (&mut [Bin], &&BinnedColumn)| {
-            let null_slot = column.n_bins();
-            for &row in rows {
-                let bin = column.bin_for_row(row);
-                let slot = if bin == MISSING_BIN {
-                    null_slot
-                } else {
-                    bin as usize
-                };
-                chunk[slot].mass += weights[row as usize];
-                chunk[slot].rows += 1;
-            }
+            Self::fill_chunk(chunk, column, rows, weights);
         };
         if rows.len() * self.columns.len() >= PARALLEL_MIN_VISITS {
             bins.par_chunks_mut(self.stride)
@@ -151,10 +155,52 @@ impl<'a> HistogramLayout<'a> {
     }
 }
 
+/// A retained coordinate is safe to score from inherited bins when every
+/// populated side of every boundary is distinguishable from its cutoffs.
+fn uncertain_child_minimum(
+    bins: &[Bin],
+    rows: usize,
+    total: f64,
+    minimum: f64,
+    error: f64,
+) -> bool {
+    let (missing, observed) = bins.split_last().unwrap();
+    let mut left = Bin::default();
+    let near = |mass: f64| mass <= error || (mass - minimum).abs() <= error;
+    if missing.rows != 0
+        && missing.rows < rows
+        && (near(missing.mass) || near(total - missing.mass))
+    {
+        return true;
+    }
+    for bin in observed {
+        if bin.rows == 0 {
+            continue;
+        }
+        left.mass += bin.mass;
+        left.rows += bin.rows;
+        for extra in [Bin::default(), *missing] {
+            let count = left.rows + extra.rows;
+            if count == 0 || count == rows {
+                continue;
+            }
+            let mass = left.mass + extra.mass;
+            if near(mass) || near(total - mass) {
+                return true;
+            }
+            if missing.rows == 0 {
+                break;
+            }
+        }
+    }
+    false
+}
+
 /// One measure family of a leaf. Cloning shares both the rows and the
 /// histograms.
 #[derive(Clone)]
 struct Family {
+    inheritance_error: f64,
     /// Ascending by row id, bootstrap duplicates kept.
     rows: Arc<Vec<u32>>,
     /// `None` once released; rebuilt from `rows` on demand.
@@ -163,8 +209,27 @@ struct Family {
 
 impl Family {
     fn new(rows: Vec<u32>, layout: &FamilyLayout, weights: &[f64]) -> Self {
+        let largest = rows
+            .iter()
+            .map(|&r| weights[r as usize])
+            .fold(0.0, f64::max);
+        let bound = largest * rows.len().next_power_of_two() as f64;
+        // Every subset sum is exact if every weight is on the floating-point grid at this upper bound.
+        let exact_bin_sums = rows.iter().all(|&row| {
+            let weight = weights[row as usize];
+            (bound + weight) - bound == weight
+        });
+        // Along one descent, removed row sets are disjoint and there are at most n subtractions.
+        let inheritance_error = if exact_bin_sums {
+            0.0
+        } else {
+            8.0 * f64::EPSILON
+                * (rows.len() as f64 + 2.0)
+                * rows.iter().map(|&r| weights[r as usize]).sum::<f64>()
+        };
         let bins = layout.histogram(&rows, weights);
         Self {
+            inheritance_error,
             rows: Arc::new(rows),
             bins: Some(Arc::new(bins)),
         }
@@ -183,12 +248,12 @@ impl Family {
     }
 
     /// Split the rows by `go_left`, returning both children and their masses.
-    /// The smaller child's histograms are built from its rows; the larger
-    /// child's are the parent's minus the smaller's.
+    /// Rebuild a retained coordinate when subtraction could change a child minimum.
     fn partition(
         self,
         layout: &FamilyLayout,
         weights: &[f64],
+        minimum: f64,
         go_left: impl Fn(u32) -> bool,
     ) -> (Family, Family, f64, f64) {
         let mut left = Vec::with_capacity(self.rows.len());
@@ -214,19 +279,48 @@ impl Family {
         let large = match self.bins {
             Some(parent) => {
                 let mut large = Arc::unwrap_or_clone(parent);
-                for (bin, removed) in large.iter_mut().zip(&small) {
-                    bin.rows -= removed.rows;
-                    // An emptied bin holds exactly zero mass, whatever
-                    // rounding the subtraction left behind.
-                    bin.mass = if bin.rows == 0 {
-                        0.0
-                    } else {
-                        bin.mass - removed.mass
-                    };
+                if self.inheritance_error == 0.0 {
+                    for (bin, removed) in large.iter_mut().zip(&small) {
+                        bin.rows -= removed.rows;
+                        bin.mass -= removed.mass;
+                    }
+                } else {
+                    let mass = if small_is_left { mass_right } else { mass_left };
+                    for ((bins, removed), column) in large
+                        .chunks_mut(layout.stride)
+                        .zip(small.chunks(layout.stride))
+                        .zip(&layout.columns)
+                    {
+                        let mut cancelled = false;
+                        for (bin, removed) in bins.iter_mut().zip(removed) {
+                            let parent = bin.mass;
+                            bin.rows -= removed.rows;
+                            bin.mass = if bin.rows == 0 {
+                                0.0
+                            } else {
+                                parent - removed.mass
+                            };
+                            cancelled |= bin.rows != 0
+                                && removed.mass > 0.0
+                                && bin.mass <= f64::EPSILON.sqrt() * parent;
+                        }
+                        if cancelled
+                            || uncertain_child_minimum(
+                                &bins[..=column.n_bins()],
+                                large_rows.len(),
+                                mass,
+                                minimum,
+                                self.inheritance_error,
+                            )
+                        {
+                            bins.fill(Bin::default());
+                            FamilyLayout::fill_chunk(bins, column, large_rows, weights);
+                        }
+                    }
                 }
                 large
             }
-            None => layout.histogram(large_rows, weights),
+            _ => layout.histogram(large_rows, weights),
         };
         let (left_bins, right_bins) = if small_is_left {
             (small, large)
@@ -234,6 +328,7 @@ impl Family {
             (large, small)
         };
         let family = |rows, bins| Family {
+            inheritance_error: self.inheritance_error,
             rows: Arc::new(rows),
             bins: Some(Arc::new(bins)),
         };
@@ -302,15 +397,21 @@ impl HistogramGrowth<'_> {
         let go_left = |row: u32| split.op.go_left(column, row as usize, split.none_to_left);
         // The family the split does not refine is shared by both children,
         // with histograms rebuilt once if the parent had released them.
-        let (joint_left, joint_right, w_xy_left, w_xy_right) =
-            leaf.joint
-                .partition(&self.layout.joint, dataset.weights_xy(), go_left);
+        let (joint_left, joint_right, w_xy_left, w_xy_right) = leaf.joint.partition(
+            &self.layout.joint,
+            dataset.weights_xy(),
+            self.restrictions.min_samples_xy,
+            go_left,
+        );
         let (x_left, x_right, w_x_left, w_x_right, y_left, y_right, w_y_left, w_y_right) =
             match split.split_kind {
                 SplitKind::XSplit => {
-                    let (x_left, x_right, w_x_left, w_x_right) =
-                        leaf.x
-                            .partition(&self.layout.x, dataset.weights_x(), go_left);
+                    let (x_left, x_right, w_x_left, w_x_right) = leaf.x.partition(
+                        &self.layout.x,
+                        dataset.weights_x(),
+                        self.restrictions.min_samples_x,
+                        go_left,
+                    );
                     let mut y = leaf.y;
                     y.ensure_bins(&self.layout.y, dataset.weights_y());
                     (
@@ -325,9 +426,12 @@ impl HistogramGrowth<'_> {
                     )
                 }
                 SplitKind::YSplit => {
-                    let (y_left, y_right, w_y_left, w_y_right) =
-                        leaf.y
-                            .partition(&self.layout.y, dataset.weights_y(), go_left);
+                    let (y_left, y_right, w_y_left, w_y_right) = leaf.y.partition(
+                        &self.layout.y,
+                        dataset.weights_y(),
+                        self.restrictions.min_samples_y,
+                        go_left,
+                    );
                     let mut x = leaf.x;
                     x.ensure_bins(&self.layout.x, dataset.weights_x());
                     (
@@ -505,6 +609,7 @@ impl HistogramGrowth<'_> {
             w_joint_left: 0.0,
             w_candidate_left: 0.0,
             n_joint_left: 0,
+            candidate_end: 0,
         };
         let mut n_candidate_below = 0_usize;
         let mut previous: Option<usize> = None;
@@ -520,6 +625,7 @@ impl HistogramGrowth<'_> {
                 )
             });
             let cut = op.map(|op| (op, below));
+            below.candidate_end = bin + 1;
             below.w_joint_left += joint[bin].mass;
             below.n_joint_left += joint[bin].rows;
             below.w_candidate_left += candidate[bin].mass;
@@ -545,6 +651,17 @@ impl HistogramGrowth<'_> {
         // volumes for every op.
         let fixed = cell.split_keeps_target_cell(name);
         let mut fixed_volumes = None;
+        let mut joint_right = crate::column_split::RightMass::new(
+            leaf.w_xy,
+            n_joint,
+            self.restrictions.min_samples_xy,
+        );
+        let (parent, minimum) = match kind {
+            SplitKind::XSplit => (leaf.w_x, self.restrictions.min_samples_x),
+            SplitKind::YSplit => (leaf.w_y, self.restrictions.min_samples_y),
+        };
+        let mut candidate_right =
+            crate::column_split::RightMass::new(parent, family.rows.len(), minimum);
         super::histogram::visit_clipped(
             cuts,
             self.max_candidate_split_points,
@@ -573,23 +690,32 @@ impl HistogramGrowth<'_> {
                         } else {
                             0.0
                         };
+                    let right = candidate_right.get(
+                        parent - w_candidate_left,
+                        below.candidate_end,
+                        if none_to_left {
+                            0.0
+                        } else {
+                            null_candidate_mass
+                        },
+                        candidate[..n_bins].iter().map(|b| b.mass),
+                    );
                     let (w_x_left, w_x_right, w_y_left, w_y_right) = match kind {
-                        SplitKind::XSplit => (
-                            w_candidate_left,
-                            leaf.w_x - w_candidate_left,
-                            leaf.w_y,
-                            leaf.w_y,
-                        ),
-                        SplitKind::YSplit => (
-                            leaf.w_x,
-                            leaf.w_x,
-                            w_candidate_left,
-                            leaf.w_y - w_candidate_left,
-                        ),
+                        SplitKind::XSplit => (w_candidate_left, right, leaf.w_y, leaf.w_y),
+                        SplitKind::YSplit => (leaf.w_x, leaf.w_x, w_candidate_left, right),
                     };
                     let left_stats = CellStats::new(w_xy_left, w_x_left, w_y_left, volume_left);
-                    let right_stats =
-                        CellStats::new(leaf.w_xy - w_xy_left, w_x_right, w_y_right, volume_right);
+                    let right_stats = CellStats::new(
+                        joint_right.get(
+                            leaf.w_xy - w_xy_left,
+                            below.candidate_end,
+                            if none_to_left { 0.0 } else { null_joint.mass },
+                            joint[..n_bins].iter().map(|b| b.mass),
+                        ),
+                        w_x_right,
+                        w_y_right,
+                        volume_right,
+                    );
                     if !self.restrictions.is_valid_children(
                         &left_stats,
                         &right_stats,
@@ -641,6 +767,31 @@ mod tests {
     use crate::balancing::exploration::scan_numeric_candidates;
     use crate::dtype_plugin::DTypeRegistry;
     use crate::loss::BalancedLogLoss;
+
+    #[test]
+    fn retained_child_bins_match_their_routed_rows() {
+        let frame =
+            PTFrame::from_columns([("z", Arc::new(Int64Array::from(vec![0, 0, 2])) as ArrayRef)])
+                .unwrap();
+        for (weights, minimum) in [
+            (vec![2_f64.powi(54), 4999., 5000.], 0.0),
+            (vec![1_000_000.1, 0.123456, 0.3], 0.123456),
+        ] {
+            let dataset = NativeDataset::presorted(&frame, &Default::default())
+                .unwrap()
+                .with_measure_weights([Some(weights), None, None])
+                .unwrap();
+            let cache = BalancingHistogramCache::fit(&dataset, Some(16), None).unwrap();
+            let layout = FamilyLayout::new(vec![cache.column(SplitKind::XSplit, "z").unwrap()]);
+            let weights = dataset.weights_xy();
+            let family = Family::new(vec![0, 1, 2], &layout, weights);
+            let (_, retained, _, _) = family.partition(&layout, weights, minimum, |row| row == 0);
+            let direct = layout.histogram(&retained.rows, weights);
+            for (inherited, routed) in retained.bins().iter().zip(direct) {
+                assert_eq!(inherited.mass, routed.mass);
+            }
+        }
+    }
 
     /// One visited split: op text, null routing, left and
     /// right `(w_xy, w_x, w_y, volume)`, gain, imbalance.

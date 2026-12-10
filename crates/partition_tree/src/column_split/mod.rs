@@ -159,6 +159,52 @@ pub(crate) fn split_nulls<'a>(
     )
 }
 
+/// Reconstruct small complements from the independently accumulated right tail.
+/// A parent and a prefix each carry summation error of order n*eps*total.
+/// Recover when their difference is uncertain relative to zero or the child minimum.
+pub(crate) struct RightMass {
+    tolerance: f64,
+    minimum: f64,
+    suffix: Option<Vec<f64>>,
+}
+
+impl RightMass {
+    pub(crate) fn new(total: f64, rows: usize, minimum: f64) -> Self {
+        Self {
+            tolerance: total * (((rows as f64) + 2.0) * (2.0 * f64::EPSILON)),
+            minimum,
+            suffix: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get<I: DoubleEndedIterator<Item = f64> + ExactSizeIterator>(
+        &mut self,
+        complement: f64,
+        first_right: usize,
+        missing_right: f64,
+        mut weights: I,
+    ) -> f64 {
+        if complement > self.tolerance && (complement - self.minimum).abs() > self.tolerance {
+            return complement;
+        }
+        match weights.len() - first_right {
+            0 => missing_right,
+            1 => weights.next_back().unwrap() + missing_right,
+            _ => {
+                let suffix = self.suffix.get_or_insert_with(|| {
+                    let mut sums = vec![0.0; weights.len() + 1];
+                    for (i, weight) in weights.enumerate().rev() {
+                        sums[i] = sums[i + 1] + weight;
+                    }
+                    sums
+                });
+                suffix[first_right] + missing_right
+            }
+        }
+    }
+}
+
 /// Cumulative sums in iterator order, with one output per input weight.
 pub(crate) fn cumsum<I>(values: I) -> Vec<f64>
 where
@@ -233,6 +279,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn small_right_children_share_one_suffix_scan() {
+        let weights = [vec![2_f64.powi(54)], vec![1.0; 128]].concat();
+        let visits = std::cell::Cell::new(0);
+        let mut right = super::RightMass::new(weights[0], weights.len(), 1.);
+        for start in 1..weights.len() - 1 {
+            let iter = weights
+                .iter()
+                .copied()
+                .inspect(|_| visits.set(visits.get() + 1));
+            assert_eq!(
+                right.get(0., start, 0., iter),
+                (weights.len() - start) as f64
+            );
+        }
+        assert_eq!(visits.get(), weights.len());
+    }
 
     #[test]
     fn cumsum_works() {

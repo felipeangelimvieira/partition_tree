@@ -268,6 +268,10 @@ impl HistogramXSplitStrategy {
         let continuous_volumes = cell.target_continuous_volume().map(|v| (v, v));
         let n_x_non_missing = *occurrence_prefix.last().unwrap_or(&0);
         let tie_break_start = (n_x_non_missing - 1) / 2;
+        let mut joint_right =
+            crate::column_split::RightMass::new(node.w_xy, sxy.len(), restrictions.min_samples_xy);
+        let mut candidate_right =
+            crate::column_split::RightMass::new(node.w_x, sx.len(), restrictions.min_samples_x);
         let mut best = None;
         let has_nulls = has_xy_missing || sx.len() != n_x_non_missing;
 
@@ -280,8 +284,18 @@ impl HistogramXSplitStrategy {
                     + if none_to_left { w_xy_missing } else { 0.0 };
                 let left_stats = CellStats::new(w_xy_left, w_x_left, node.w_y, target_volume);
                 let right_stats = CellStats::new(
-                    node.w_xy - w_xy_left,
-                    node.w_x - w_x_left,
+                    joint_right.get(
+                        node.w_xy - w_xy_left,
+                        candidate.left_bin + 1,
+                        if none_to_left { 0.0 } else { w_xy_missing },
+                        bins.iter().map(|b| b.w_xy),
+                    ),
+                    candidate_right.get(
+                        node.w_x - w_x_left,
+                        candidate.left_bin + 1,
+                        if none_to_left { 0.0 } else { w_x_missing },
+                        bins.iter().map(|b| b.w_x),
+                    ),
                     node.w_y,
                     target_volume,
                 );
