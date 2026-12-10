@@ -1,4 +1,4 @@
-use std::collections::{BinaryHeap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use rand::SeedableRng;
@@ -205,7 +205,7 @@ impl BalancingTreeBuilder {
         let mut kinds = remaining_kinds(x_splits, y_splits);
         let leaf_cap = self.config.max_leaves.unwrap_or(usize::MAX);
         let mut gain_queue = BinaryHeap::new();
-        let mut conditional = Vec::new();
+        let mut conditional = BTreeMap::new();
         let mut exploration_queue: VecDeque<PendingExploration> = VecDeque::new();
         self.enqueue_leaf_candidates(
             0,
@@ -311,11 +311,14 @@ impl BalancingTreeBuilder {
                 SplitKind::XSplit => x_splits += 1,
                 SplitKind::YSplit => y_splits += 1,
             }
+            conditional.remove(&candidate.node_index);
             let remaining = remaining_kinds(x_splits, y_splits);
             if remaining != kinds {
-                gain_queue.extend(conditional.drain(..).filter(|c: &GainCandidate| {
-                    remaining.allows(c.split.split_kind) && nodes[c.node_index].is_leaf
-                }));
+                gain_queue.extend(
+                    std::mem::take(&mut conditional)
+                        .into_values()
+                        .filter(|c| remaining.allows(c.split.split_kind)),
+                );
             }
             kinds = remaining;
             let child_cursor = order.next_opposite_cursor(candidate.coordinate_position);
@@ -535,7 +538,7 @@ impl BalancingTreeBuilder {
         categorical_cache: &BalancingCategoricalCache,
         rng: &mut StdRng,
         gain_queue: &mut BinaryHeap<GainCandidate>,
-        conditional: &mut Vec<GainCandidate>,
+        conditional: &mut BTreeMap<usize, GainCandidate>,
         selection: crate::selection::SelectionRequest,
         kinds: SplitKinds,
         exploration_queue: &mut VecDeque<PendingExploration>,
@@ -605,7 +608,9 @@ impl BalancingTreeBuilder {
         };
         let (candidates, eligible_order, eligible_cursor) = candidates;
         gain_queue.extend(candidates.0);
-        conditional.extend(candidates.1);
+        if let Some(alternate) = candidates.1 {
+            conditional.insert(node_index, alternate);
+        }
         exploration_queue.push_back(PendingExploration {
             node_index,
             cursor: eligible_cursor,
