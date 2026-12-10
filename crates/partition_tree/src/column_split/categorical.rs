@@ -55,7 +55,7 @@ impl CategoricalColumnSplitSearcher {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
         tie_key: CategoricalTieKey,
     ) -> Option<SplitPoint> {
         let col_name = col.name();
@@ -76,13 +76,7 @@ impl CategoricalColumnSplitSearcher {
 
         let mut map_b: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
 
-        // Empirical Y-weight per category (Σ weights_y). This is *always* the
-        // sample-weight measure, independent of the loss's Y-measure, because
-        // `min_samples_y` is a sample-count restriction. Keeping it separate
-        // from `map_b` matters for losses whose Y-measure is geometric
-        // (`uses_empirical_y_measure() == false`), where `b_c` is the Lebesgue
-        // volume of a single category (1.0) rather than a sample weight.
-        // Only populated for `YSplit`; an `XSplit` leaves `w_y` untouched.
+        // Minimum sample restrictions use raw marginal weights for either reference.
         let mut map_wy: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
 
         match split_kind {
@@ -101,11 +95,9 @@ impl CategoricalColumnSplitSearcher {
                         *map_wy.entry(cat).or_insert(0.0) += weights_y[idx as usize];
                     }
                 }
-                if loss.uses_empirical_y_measure() {
-                    // BalancedLogLoss: b_c = empirical weight sum Σ w_y per category
+                if context.reference == crate::ReferenceMeasure::Empirical {
                     map_b.clone_from(&map_wy);
                 } else {
-                    // ConditionalLogLoss: b_c = 1.0 per category (Lebesgue volume)
                     for &idx in sy {
                         if let Some(cat) = col.get_cat(idx as usize) {
                             map_b.entry(cat).or_insert(1.0);
@@ -227,7 +219,7 @@ impl CategoricalColumnSplitSearcher {
                         // `b_left`/`b_right`: under a geometric Y-measure those
                         // are category counts, and feeding them to `w_y` turns
                         // `min_samples_y` into a minimum-categories-per-child
-                        // rule. Under `BalancedLogLoss` the two coincide.
+                        // rule. Under an empirical reference the two coincide.
                         let (vl, vr) = fixed_target_volumes.unwrap_or_else(|| {
                             cell.child_target_volumes(col_name, &cat_op, none_to_left)
                         });
@@ -252,7 +244,7 @@ impl CategoricalColumnSplitSearcher {
                     continue;
                 }
 
-                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, dataset_size);
+                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
                 if gain < restrictions.min_gain {
                     continue;
                 }
@@ -313,7 +305,7 @@ impl ColumnSplitSearcher for CategoricalColumnSplitSearcher {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
     ) -> Option<SplitPoint> {
         self.search_with_tie_key(
             node,
@@ -324,7 +316,7 @@ impl ColumnSplitSearcher for CategoricalColumnSplitSearcher {
             loss,
             restrictions,
             max_candidate_split_points,
-            dataset_size,
+            context,
             CategoricalTieKey::default(),
         )
     }
@@ -370,6 +362,40 @@ mod tests {
     }
 
     #[test]
+    fn target_prefix_order_uses_the_configured_reference() {
+        let (dataset, original) = tied_categorical_setup();
+        let dataset = dataset
+            .with_measure_weights([
+                Some(vec![1.0, 1.0, 1.0, 2.0, 2.0, 2.0]),
+                None,
+                Some(vec![1.0, 1.0, 1.0, 4.0, 4.0, 4.0]),
+            ])
+            .unwrap();
+        let node = Node::root(&dataset, original.cell);
+        let column = dataset.column(&target_name("y")).unwrap();
+        for (reference, left_row, left_y) in [
+            (crate::ReferenceMeasure::Geometric, 0, 3.0),
+            (crate::ReferenceMeasure::Empirical, 3, 12.0),
+        ] {
+            let split = CategoricalColumnSplitSearcher
+                .search(
+                    &node,
+                    &node.cell,
+                    column,
+                    SplitKind::YSplit,
+                    &dataset,
+                    &crate::SplitObjective::Nll,
+                    &SplitRestrictions::default(),
+                    None,
+                    reference.context(node.w_xy),
+                )
+                .unwrap();
+            assert!(split.op.go_left(column, left_row, split.none_to_left));
+            assert_eq!(split.left_stats.w_y, left_y);
+        }
+    }
+
+    #[test]
     fn default_tie_key_keeps_category_code_ordering() {
         let (dataset, node) = tied_categorical_setup();
         let column = dataset.column("x").unwrap();
@@ -383,7 +409,7 @@ mod tests {
                 &BalancedLogLoss,
                 &SplitRestrictions::default(),
                 Some(1),
-                6.0,
+                crate::ReferenceMeasure::Empirical.context(6.0),
             )
             .unwrap();
 
@@ -405,7 +431,7 @@ mod tests {
                 &BalancedLogLoss,
                 &SplitRestrictions::default(),
                 Some(1),
-                6.0,
+                crate::ReferenceMeasure::Empirical.context(6.0),
                 CategoricalTieKey::FirstOccurrence,
             )
             .unwrap();

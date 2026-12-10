@@ -49,7 +49,7 @@ impl ColumnSplitSearcher for IntegerColumnSplitSearcher {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
     ) -> Option<SplitPoint> {
         let col_name = col.name();
         let weights_xy = dataset.weights_xy();
@@ -198,7 +198,7 @@ impl ColumnSplitSearcher for IntegerColumnSplitSearcher {
                 }
 
                 // Compute gain
-                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, dataset_size);
+                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
                 if gain < restrictions.min_gain {
                     continue;
                 }

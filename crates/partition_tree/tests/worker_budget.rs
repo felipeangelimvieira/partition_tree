@@ -17,7 +17,7 @@ struct ObserveSplitPool {
 
 #[typetag::serde]
 impl LossFunc for ObserveSplitPool {
-    fn cell_loss(&self, cell: &CellStats, total: f64) -> f64 {
+    fn cell_loss(&self, cell: &CellStats, total: partition_tree::ScoreContext) -> f64 {
         assert_eq!(rayon::current_num_threads(), self.expected);
         self.calls.fetch_add(1, Ordering::Relaxed);
         ConditionalLogLoss.cell_loss(cell, total)

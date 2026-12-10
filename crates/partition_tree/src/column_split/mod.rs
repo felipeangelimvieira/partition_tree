@@ -55,8 +55,7 @@ use crate::split_result::{SplitKind, SplitPoint, SplitRestrictions};
 pub trait ColumnSplitSearcher: Send + Sync {
     /// Search for the best split point on `col` given the current `node`.
     ///
-    /// `dataset_size` is the normalizing constant $D$ forwarded to
-    /// [`LossFunc::gain`].
+    /// Category ordering and objective scoring share this reference and normalization.
     ///
     /// Returns `None` if no valid split satisfying the restrictions is found.
     fn search(
@@ -69,7 +68,7 @@ pub trait ColumnSplitSearcher: Send + Sync {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
     ) -> Option<SplitPoint>;
 }
 

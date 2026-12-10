@@ -474,7 +474,7 @@ pub(super) fn find_best_projected_y_split(
     restrictions: &SplitRestrictions,
     policy: ProjectedTargetCandidatePolicy,
     max_candidate_split_points: Option<usize>,
-    dataset_size: f64,
+    context: crate::loss::ScoreContext,
     #[cfg(feature = "flow-fit-telemetry")] counters: Arc<RoundCounters>,
 ) -> Result<Option<SplitPoint>, FitError> {
     let Some(rule) = node.cell.get_rule(flow_target_name()) else {
@@ -550,7 +550,7 @@ pub(super) fn find_best_projected_y_split(
         ) {
             continue;
         }
-        let gain = loss.gain(&parent_stats, &left_stats, &right_stats, dataset_size);
+        let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
         if gain >= restrictions.min_gain && gain > best_gain {
             best_gain = gain;
             best = Some(SplitPoint {

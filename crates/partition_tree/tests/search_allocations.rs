@@ -48,7 +48,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 struct FlatGain;
 #[typetag::serde(name = "SearchAllocationFlatGain")]
 impl LossFunc for FlatGain {
-    fn cell_loss(&self, _: &CellStats, _: f64) -> f64 {
+    fn cell_loss(&self, _: &CellStats, _: partition_tree::ScoreContext) -> f64 {
         0.0
     }
     fn clone_box(&self) -> Box<dyn LossFunc> {

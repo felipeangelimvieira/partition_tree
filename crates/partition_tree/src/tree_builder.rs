@@ -46,6 +46,7 @@ use crate::x_split::{XHistogramConfig, XSplitBackend};
 /// | `boundaries_expansion_factor` | `0.1`          |
 /// | `restrictions`                | see [`SplitRestrictions::default`] |
 pub struct TreeBuilderConfig {
+    pub reference: crate::ReferenceMeasure,
     /// Maximum number of leaf nodes.
     pub max_leaves: usize,
     /// Maximum committed feature-side splits in the whole tree.
@@ -98,6 +99,7 @@ pub(crate) fn validate_sampling_fraction(name: &str, value: Option<f64>) -> Resu
 impl Default for TreeBuilderConfig {
     fn default() -> Self {
         Self {
+            reference: crate::ReferenceMeasure::Geometric,
             max_leaves: usize::MAX,
             max_x_splits: None,
             max_y_splits: None,
@@ -176,7 +178,10 @@ impl TreeBuilder {
         let strategy = strategy.or(fitted_histogram.as_ref().map(|s| s as &dyn XSplitStrategy));
 
         let mut split_searcher = SplitSearcher::new(Arc::clone(&self.registry));
-        let dataset_size = dataset.weights_xy().iter().sum::<f64>();
+        let context = self
+            .config
+            .reference
+            .context(dataset.weights_xy().iter().sum());
 
         // Create RNG from seed (or OS entropy)
         let mut rng = match self.config.seed {
@@ -257,7 +262,7 @@ impl TreeBuilder {
                 node_feature_count,
                 self.config.max_candidate_split_points,
                 &mut rng,
-                dataset_size,
+                context,
                 node_strategies[0].as_deref().or(strategy),
                 split_kinds,
             ) {
@@ -400,7 +405,7 @@ impl TreeBuilder {
                                 node_feature_count,
                                 self.config.max_candidate_split_points,
                                 &mut rng,
-                                dataset_size,
+                                context,
                                 node_strategies[leaf_idx].as_deref().or(strategy),
                                 split_kinds,
                             )
@@ -431,7 +436,7 @@ impl TreeBuilder {
                             node_feature_count,
                             self.config.max_candidate_split_points,
                             &mut rng,
-                            dataset_size,
+                            context,
                             node_strategies[child_idx].as_deref().or(strategy),
                             split_kinds,
                         )

@@ -267,7 +267,7 @@ pub(crate) struct HistogramGrowth<'a> {
     pub(crate) order: &'a CoordinateOrder,
     pub(crate) restrictions: &'a SplitRestrictions,
     pub(crate) max_candidate_split_points: Option<usize>,
-    pub(crate) normalization_mass: f64,
+    pub(crate) score_context: crate::ScoreContext,
     pub(crate) loss: &'a dyn LossFunc,
 }
 
@@ -609,7 +609,7 @@ impl HistogramGrowth<'_> {
                     &parent_stats,
                     &left_stats,
                     &right_stats,
-                    self.normalization_mass,
+                    self.score_context,
                     self.loss,
                 );
                 if !gain.is_finite() {
@@ -745,7 +745,7 @@ mod tests {
                 growth.restrictions,
                 growth.max_candidate_split_points,
                 cache,
-                growth.normalization_mass,
+                growth.score_context,
                 growth.loss,
                 |op, none_to_left, left, right, gain, imbalance| {
                     ops.push((op.clone_box(), none_to_left, imbalance));
@@ -832,7 +832,7 @@ mod tests {
                 growth.restrictions,
                 growth.max_candidate_split_points,
                 cache,
-                growth.normalization_mass,
+                growth.score_context,
                 growth.loss,
                 |op, none_to_left, _, _, _, imbalance| {
                     ops.push((op.clone_box(), none_to_left, imbalance))
@@ -954,7 +954,7 @@ mod tests {
                     order: &order,
                     restrictions: &restrictions,
                     max_candidate_split_points: max_candidates,
-                    normalization_mass: node.w_xy,
+                    score_context: crate::ReferenceMeasure::Empirical.context(node.w_xy),
                     loss: &BalancedLogLoss,
                 };
                 let leaf = growth.root(node.clone());

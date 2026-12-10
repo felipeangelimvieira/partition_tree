@@ -1,15 +1,8 @@
 //! Loss functions for partition tree split evaluation.
 //!
 //! A [`LossFunc`] computes the loss contribution of a single cell and the
-//! information gain of a proposed split. Built-in implementations include:
-//!
-//! | Loss function            | Y-measure interpretation           |
-//! |--------------------------|---------------------------------   |
-//! | [`ConditionalLogLoss`]   | Geometric (Lebesgue volume)        |
-//! | [`BalancedLogLoss`]      | Counting / empirical (`w_y`)       |
-//! | [`MeanIntegratedSquaredError`] | Geometric (Lebesgue volume) |
-//! | [`DensityRatioSquaredError`] | Empirical product of marginals |
-//! | [`InverseWeightSquaredError`] | Empirical product of marginals |
+//! information gain of a proposed split. The score context supplies the
+//! target reference measure and the joint normalization mass.
 //!
 //! ## Gain formula
 //!
@@ -22,12 +15,12 @@
 //! # Implementing a custom loss
 //!
 //! ```rust,ignore
-//! use partition_tree::loss::{LossFunc, CellStats};
+//! use partition_tree::loss::{LossFunc, CellStats, ScoreContext};
 //!
 //! struct MyLoss;
 //!
 //! impl LossFunc for MyLoss {
-//!     fn cell_loss(&self, stats: &CellStats, dataset_size: f64) -> f64 { /* … */ }
+//!     fn cell_loss(&self, stats: &CellStats, context: ScoreContext) -> f64 { /* … */ }
 //!     // Optionally override `gain` for non-standard formulas.
 //! }
 //! ```
@@ -62,6 +55,41 @@ impl CellStats {
     }
 }
 
+/// Target measure relative to which a forward density is estimated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum ReferenceMeasure {
+    #[default]
+    Geometric,
+    Empirical,
+}
+
+/// Common measure and joint normalization for every candidate in one search.
+#[derive(Debug, Clone, Copy)]
+pub struct ScoreContext {
+    pub reference: ReferenceMeasure,
+    pub normalization_mass: f64,
+}
+
+impl ReferenceMeasure {
+    pub fn context(self, normalization_mass: f64) -> ScoreContext {
+        ScoreContext {
+            reference: self,
+            normalization_mass,
+        }
+    }
+}
+
+impl ScoreContext {
+    /// Count-scale reference mass for scoring a cell.
+    pub fn reference_count(self, stats: &CellStats) -> f64 {
+        stats.w_x
+            * match self.reference {
+                ReferenceMeasure::Geometric => stats.volume,
+                ReferenceMeasure::Empirical => stats.w_y / self.normalization_mass,
+            }
+    }
+}
+
 /// Contract for computing the loss of a cell and the information gain of a split.
 ///
 /// # Convention
@@ -80,38 +108,19 @@ impl CellStats {
 pub trait LossFunc: Any + Send + Sync {
     /// Loss contribution of a single cell.
     ///
-    /// `dataset_size` is the normalizing constant $D$ (typically
-    /// `dataset.n_rows() as f64`). Implementations that do not need
-    /// normalization may ignore it.
-    ///
     /// Each implementation defines its behavior for zero mass or volume.
-    fn cell_loss(&self, stats: &CellStats, dataset_size: f64) -> f64;
+    fn cell_loss(&self, stats: &CellStats, context: ScoreContext) -> f64;
 
-    /// Information gain from splitting `parent` into `left` and `right`.
-    ///
-    /// `dataset_size` is the normalizing constant $D$.
-    ///
-    /// The default implementation subtracts child losses from the parent
-    /// loss, using the supplied parent statistics for either split direction.
+    /// Parent loss minus the sum of child losses, unless overridden.
     fn gain(
         &self,
         parent: &CellStats,
         left: &CellStats,
         right: &CellStats,
-        dataset_size: f64,
+        context: ScoreContext,
     ) -> f64 {
-        self.cell_loss(parent, dataset_size)
-            - (self.cell_loss(left, dataset_size) + self.cell_loss(right, dataset_size))
-    }
-
-    /// Whether the Y-measure is empirical (`w_y`) rather than geometric (Lebesgue volume).
-    ///
-    /// When `true`, categorical Y-splits compute per-category `b_c` as the
-    /// sum of `weights_y` for samples in that category ([`BalancedLogLoss`]).
-    /// When `false` (default), `b_c = 1.0` per category, corresponding to
-    /// the Lebesgue/geometric volume ([`ConditionalLogLoss`]).
-    fn uses_empirical_y_measure(&self) -> bool {
-        false
+        self.cell_loss(parent, context)
+            - (self.cell_loss(left, context) + self.cell_loss(right, context))
     }
 
     /// Returns the built-in split objective represented by this loss, when
@@ -457,13 +466,27 @@ pub(crate) fn realized_cell_score(
 
 #[typetag::serde]
 impl LossFunc for SplitObjective {
-    fn cell_loss(&self, stats: &CellStats, dataset_size: f64) -> f64 {
+    fn cell_loss(&self, stats: &CellStats, context: ScoreContext) -> f64 {
         match *self {
-            Self::Nll => MassScore::Entropy.cell_loss(stats, dataset_size, CellRatio::Geometric),
-            Self::Mise => MassScore::Quadratic.cell_loss(stats, dataset_size, CellRatio::Geometric),
+            Self::Nll => MassScore::Entropy.cell_loss(
+                stats,
+                context.normalization_mass,
+                match context.reference {
+                    ReferenceMeasure::Geometric => CellRatio::Geometric,
+                    ReferenceMeasure::Empirical => CellRatio::Empirical,
+                },
+            ),
+            Self::Mise if context.reference == ReferenceMeasure::Empirical => {
+                empirical_quadratic_loss(stats)
+            }
+            Self::Mise => MassScore::Quadratic.cell_loss(
+                stats,
+                context.normalization_mass,
+                CellRatio::Geometric,
+            ),
             objective => {
-                let q = stats.w_x * stats.volume;
-                -objective.cell_score(stats.w_xy, q) / dataset_size
+                let q = context.reference_count(stats);
+                -objective.cell_score(stats.w_xy, q) / context.normalization_mass
             }
         }
     }
@@ -481,14 +504,7 @@ impl LossFunc for SplitObjective {
 // Conditional Log Loss
 // ---------------------------------------------------------------------------
 
-/// Conditional log-loss:
-/// $$\ell(\text{cell}) = -\frac{w_{xy}}{D}\,\ln\!\Bigl(\frac{w_{xy}}{w_x \cdot V}\Bigr)$$
-///
-/// where $D$ is the dataset size and $V$ is the cell's target volume.
-///
-/// This loss is appropriate when the Y-measure is the Lebesgue measure
-/// (continuous targets). The density being estimated is
-/// $f(y|x) = w_{xy} / (w_x \cdot V)$.
+/// Conditional negative log likelihood under the configured target reference.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ConditionalLogLoss;
 
@@ -498,8 +514,8 @@ impl LossFunc for ConditionalLogLoss {
         Box::new(self.clone())
     }
 
-    fn cell_loss(&self, stats: &CellStats, dataset_size: f64) -> f64 {
-        SplitObjective::Nll.cell_loss(stats, dataset_size)
+    fn cell_loss(&self, stats: &CellStats, context: ScoreContext) -> f64 {
+        SplitObjective::Nll.cell_loss(stats, context)
     }
 }
 
@@ -516,14 +532,12 @@ impl LossFunc for MeanIntegratedSquaredError {
         Box::new(self.clone())
     }
 
-    fn cell_loss(&self, stats: &CellStats, dataset_size: f64) -> f64 {
-        SplitObjective::Mise.cell_loss(stats, dataset_size)
+    fn cell_loss(&self, stats: &CellStats, context: ScoreContext) -> f64 {
+        SplitObjective::Mise.cell_loss(stats, context)
     }
 }
 
-/// Least-squares estimation of the forward ratio relative to the empirical
-/// product of marginals. The minimized cell risk is −p²/q, where
-/// p = w_xy/D and q = (w_x/D)(w_y/D).
+/// Squared-error density-ratio loss under the configured target reference.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct DensityRatioSquaredError;
 
@@ -533,28 +547,28 @@ impl LossFunc for DensityRatioSquaredError {
         Box::new(self.clone())
     }
 
-    fn uses_empirical_y_measure(&self) -> bool {
-        true
+    fn cell_loss(&self, stats: &CellStats, context: ScoreContext) -> f64 {
+        SplitObjective::Mise.cell_loss(stats, context)
     }
+}
 
-    fn cell_loss(&self, stats: &CellStats, _dataset_size: f64) -> f64 {
-        if stats.w_xy == 0.0 {
-            return 0.0;
-        }
-        // p²/q factors into the two conditional fractions even if q underflows.
-        let x = stats.w_xy / stats.w_x;
-        let y = stats.w_xy / stats.w_y;
-        if x.is_normal() && y.is_normal() {
-            -MassScore::Quadratic.weighted_score(x, y)
-        } else if stats.w_x == 0.0 || stats.w_y == 0.0 {
-            f64::NEG_INFINITY
-        } else {
-            -MassScore::Quadratic.score_from_logs(
-                x,
-                positive_log_ratio(stats.w_xy, stats.w_x),
-                positive_log_ratio(stats.w_xy, stats.w_y),
-            )
-        }
+fn empirical_quadratic_loss(stats: &CellStats) -> f64 {
+    if stats.w_xy == 0.0 {
+        return 0.0;
+    }
+    // p²/q factors into the two conditional fractions even if q underflows.
+    let x = stats.w_xy / stats.w_x;
+    let y = stats.w_xy / stats.w_y;
+    if x.is_normal() && y.is_normal() {
+        -MassScore::Quadratic.weighted_score(x, y)
+    } else if stats.w_x == 0.0 || stats.w_y == 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        -MassScore::Quadratic.score_from_logs(
+            x,
+            positive_log_ratio(stats.w_xy, stats.w_x),
+            positive_log_ratio(stats.w_xy, stats.w_y),
+        )
     }
 }
 
@@ -578,12 +592,12 @@ impl LossFunc for InverseWeightSquaredError {
         Box::new(self.clone())
     }
 
-    fn uses_empirical_y_measure(&self) -> bool {
-        true
-    }
-
-    fn cell_loss(&self, stats: &CellStats, dataset_size: f64) -> f64 {
-        MassScore::Quadratic.cell_loss(stats, dataset_size, CellRatio::InverseEmpirical)
+    fn cell_loss(&self, stats: &CellStats, context: ScoreContext) -> f64 {
+        MassScore::Quadratic.cell_loss(
+            stats,
+            context.normalization_mass,
+            CellRatio::InverseEmpirical,
+        )
     }
 }
 
@@ -591,12 +605,7 @@ impl LossFunc for InverseWeightSquaredError {
 // Balanced Log Loss
 // ---------------------------------------------------------------------------
 
-/// Balanced log-loss:
-/// $$\ell(\text{cell}) = -\frac{w_{xy}}{D}\,\ln\!\Bigl(\frac{D\,w_{xy}}{w_x \cdot w_y}\Bigr)$$
-///
-/// Replaces the geometric target volume with the empirical Y-weight
-/// $w_y$. This is suitable for categorical targets or situations where
-/// a counting measure on Y is preferred over the Lebesgue measure.
+/// Log-loss used with empirical reference by the balancing estimators.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct BalancedLogLoss;
 
@@ -606,12 +615,8 @@ impl LossFunc for BalancedLogLoss {
         Box::new(self.clone())
     }
 
-    fn uses_empirical_y_measure(&self) -> bool {
-        true
-    }
-
-    fn cell_loss(&self, stats: &CellStats, dataset_size: f64) -> f64 {
-        MassScore::Entropy.cell_loss(stats, dataset_size, CellRatio::Empirical)
+    fn cell_loss(&self, stats: &CellStats, context: ScoreContext) -> f64 {
+        SplitObjective::Nll.cell_loss(stats, context)
     }
 }
 
@@ -636,26 +641,38 @@ mod tests {
         let p = 2_f64.powi(-600);
         let cell = CellStats::new(p, p, p, 2_f64.powi(-800));
         for loss in [&ConditionalLogLoss as &dyn LossFunc, &SplitObjective::Nll] {
-            assert_close(-loss.cell_loss(&cell, 1.0) / p, 800.0 * 2_f64.ln(), 1e-12);
+            assert_close(
+                -loss.cell_loss(&cell, ReferenceMeasure::Geometric.context(1.0)) / p,
+                800.0 * 2_f64.ln(),
+                1e-12,
+            );
         }
         for loss in [
             &MeanIntegratedSquaredError as &dyn LossFunc,
             &SplitObjective::Mise,
         ] {
-            assert_close(-loss.cell_loss(&cell, 1.0) / 2_f64.powi(200), 1.0, 1e-12);
+            assert_close(
+                -loss.cell_loss(&cell, ReferenceMeasure::Geometric.context(1.0)) / 2_f64.powi(200),
+                1.0,
+                1e-12,
+            );
         }
         assert_close(
-            -BalancedLogLoss.cell_loss(&cell, 1.0) / p,
+            -BalancedLogLoss.cell_loss(&cell, ReferenceMeasure::Empirical.context(1.0)) / p,
             600.0 * 2_f64.ln(),
             1e-12,
         );
-        assert_eq!(DensityRatioSquaredError.cell_loss(&cell, 1.0), -1.0);
+        assert_eq!(
+            DensityRatioSquaredError.cell_loss(&cell, ReferenceMeasure::Empirical.context(1.0)),
+            -1.0
+        );
     }
 
     #[test]
     fn inverse_quadratic_risk_with_tiny_positive_joint_probability() {
         let cell = CellStats::new(2_f64.powi(-600), 2_f64.powi(100), 2_f64.powi(100), 1.0);
-        let loss = InverseWeightSquaredError.cell_loss(&cell, 2_f64.powi(600));
+        let loss = InverseWeightSquaredError
+            .cell_loss(&cell, ReferenceMeasure::Empirical.context(2_f64.powi(600)));
         assert_close(-loss / 2_f64.powi(-800), 1.0, 1e-12);
     }
 
@@ -663,7 +680,8 @@ mod tests {
     fn empirical_quadratic_score_retains_the_joint_fraction_in_both_marginals() {
         let mass = f64::MIN_POSITIVE;
         let cell = CellStats::new(3.0 * mass, 4.0 * mass, 4.0 * mass, 1.0);
-        let risk = DensityRatioSquaredError.cell_loss(&cell, 2_f64.powi(54));
+        let risk = DensityRatioSquaredError
+            .cell_loss(&cell, ReferenceMeasure::Empirical.context(2_f64.powi(54)));
         assert_close(risk, -9.0 / 16.0, 1e-12);
     }
 
@@ -672,7 +690,11 @@ mod tests {
         // With independent weights, neither conditional fraction is bounded by one.
         for (x, y) in [(1e-308, 1.6e308), (1.6e308, 1e-308)] {
             let cell = CellStats::new(2.0, x, y, 1.0);
-            assert_close(DensityRatioSquaredError.cell_loss(&cell, 2.0), -2.5, 1e-12);
+            assert_close(
+                DensityRatioSquaredError.cell_loss(&cell, ReferenceMeasure::Empirical.context(2.0)),
+                -2.5,
+                1e-12,
+            );
         }
     }
 
@@ -681,7 +703,7 @@ mod tests {
         let cell = CellStats::new(4.0, 3.0 * f64::from_bits(1), 2_f64.powi(1023), 1.0);
         // p = 1, q = (3 × 2^-1074) × 2^1023 / 16 = 3 × 2^-55.
         assert_close(
-            BalancedLogLoss.cell_loss(&cell, 4.0),
+            BalancedLogLoss.cell_loss(&cell, ReferenceMeasure::Empirical.context(4.0)),
             3_f64.ln() - 55.0 * 2_f64.ln(),
             1e-12,
         );
@@ -692,10 +714,14 @@ mod tests {
         for (x, y) in [(0.0, 1.0), (1.0, 0.0)] {
             let cell = CellStats::new(1.0, x, y, 1.0);
             assert_eq!(
-                DensityRatioSquaredError.cell_loss(&cell, 1.0),
+                DensityRatioSquaredError.cell_loss(&cell, ReferenceMeasure::Empirical.context(1.0)),
                 f64::NEG_INFINITY
             );
-            assert_eq!(InverseWeightSquaredError.cell_loss(&cell, 1.0), 0.0);
+            assert_eq!(
+                InverseWeightSquaredError
+                    .cell_loss(&cell, ReferenceMeasure::Empirical.context(1.0)),
+                0.0
+            );
         }
     }
 
@@ -748,7 +774,16 @@ mod tests {
             (&SplitObjective::Mise, 0.125),
             (&InverseWeightSquaredError, 1.0 / 6.0),
         ] {
-            assert_close(loss.gain(&parent, &left, &right, 8.0), expected, 1e-14);
+            assert_close(
+                loss.gain(
+                    &parent,
+                    &left,
+                    &right,
+                    ReferenceMeasure::Empirical.context(8.0),
+                ),
+                expected,
+                1e-14,
+            );
         }
     }
 
@@ -759,7 +794,15 @@ mod tests {
             &MeanIntegratedSquaredError as &dyn LossFunc,
             &SplitObjective::Mise,
         ] {
-            assert_eq!(loss.gain(&cell(5.0), &cell(1.0), &cell(4.0), 90.0), 0.0);
+            assert_eq!(
+                loss.gain(
+                    &cell(5.0),
+                    &cell(1.0),
+                    &cell(4.0),
+                    ReferenceMeasure::Geometric.context(90.0)
+                ),
+                0.0
+            );
         }
     }
 
@@ -798,16 +841,25 @@ mod tests {
                     &cell(8.0, 21.0),
                     &cell(xy, x),
                     &cell(8.0 - xy, 21.0 - x),
-                    21.0 * scale,
+                    ReferenceMeasure::Empirical.context(21.0 * scale),
                 )
             };
             let forward = DensityRatioSquaredError;
             let inverse = InverseWeightSquaredError;
             assert!(gain(&forward, 1.0, 6.0) < gain(&forward, 6.0, 12.0));
             assert!(gain(&inverse, 1.0, 6.0) > gain(&inverse, 6.0, 12.0));
-            assert_eq!(forward.cell_loss(&cell(0.0, 6.0), 21.0 * scale), 0.0);
+            assert_eq!(
+                forward.cell_loss(
+                    &cell(0.0, 6.0),
+                    ReferenceMeasure::Empirical.context(21.0 * scale)
+                ),
+                0.0
+            );
             assert_close(
-                forward.cell_loss(&cell(6.0, 12.0), 21.0 * scale),
+                forward.cell_loss(
+                    &cell(6.0, 12.0),
+                    ReferenceMeasure::Empirical.context(21.0 * scale),
+                ),
                 -0.375,
                 1e-14,
             );
@@ -832,17 +884,54 @@ mod tests {
                     cell(40.0, 50.0, 40.0),
                 ),
             ] {
-                assert_close(loss.cell_loss(&parent, n), -0.5, 1e-12);
-                assert_close(loss.cell_loss(&left, n), -0.9, 1e-12);
-                assert_close(loss.cell_loss(&right, n), -0.1, 1e-12);
-                assert_close(loss.gain(&parent, &left, &right, n), 0.5, 1e-12);
+                assert_close(
+                    loss.cell_loss(&parent, ReferenceMeasure::Empirical.context(n)),
+                    -0.5,
+                    1e-12,
+                );
+                assert_close(
+                    loss.cell_loss(&left, ReferenceMeasure::Empirical.context(n)),
+                    -0.9,
+                    1e-12,
+                );
+                assert_close(
+                    loss.cell_loss(&right, ReferenceMeasure::Empirical.context(n)),
+                    -0.1,
+                    1e-12,
+                );
+                assert_close(
+                    loss.gain(
+                        &parent,
+                        &left,
+                        &right,
+                        ReferenceMeasure::Empirical.context(n),
+                    ),
+                    0.5,
+                    1e-12,
+                );
             }
             let root = cell(100.0, 100.0, 100.0);
             let left = cell(40.0, 40.0, 100.0);
             let right = cell(60.0, 60.0, 100.0);
-            assert_close(loss.gain(&root, &left, &right, n), 0.0, 1e-12);
-            assert_eq!(loss.cell_loss(&cell(0.0, 0.0, 50.0), n), 0.0);
-            assert_eq!(loss.cell_loss(&cell(0.0, 50.0, 50.0), n), f64::INFINITY);
+            assert_close(
+                loss.gain(&root, &left, &right, ReferenceMeasure::Empirical.context(n)),
+                0.0,
+                1e-12,
+            );
+            assert_eq!(
+                loss.cell_loss(
+                    &cell(0.0, 0.0, 50.0),
+                    ReferenceMeasure::Empirical.context(n)
+                ),
+                0.0
+            );
+            assert_eq!(
+                loss.cell_loss(
+                    &cell(0.0, 50.0, 50.0),
+                    ReferenceMeasure::Empirical.context(n)
+                ),
+                f64::INFINITY
+            );
         }
     }
 
@@ -940,12 +1029,22 @@ mod tests {
         let n = 10.0;
 
         assert_eq!(
-            SplitObjective::Nll.cell_loss(&parent, n),
-            ConditionalLogLoss.cell_loss(&parent, n),
+            SplitObjective::Nll.cell_loss(&parent, ReferenceMeasure::Geometric.context(n)),
+            ConditionalLogLoss.cell_loss(&parent, ReferenceMeasure::Geometric.context(n)),
         );
         assert_close(
-            SplitObjective::Mise.gain(&parent, &left, &right, n),
-            MeanIntegratedSquaredError.gain(&parent, &left, &right, n),
+            SplitObjective::Mise.gain(
+                &parent,
+                &left,
+                &right,
+                ReferenceMeasure::Geometric.context(n),
+            ),
+            MeanIntegratedSquaredError.gain(
+                &parent,
+                &left,
+                &right,
+                ReferenceMeasure::Geometric.context(n),
+            ),
             1e-12,
         );
     }
@@ -954,7 +1053,10 @@ mod tests {
     fn conditional_log_loss_zero_weights() {
         let loss = ConditionalLogLoss;
         let stats = CellStats::new(0.0, 10.0, 5.0, 1.0);
-        assert_eq!(loss.cell_loss(&stats, 100.0), 0.0);
+        assert_eq!(
+            loss.cell_loss(&stats, ReferenceMeasure::Geometric.context(100.0)),
+            0.0
+        );
     }
 
     #[test]
@@ -963,7 +1065,7 @@ mod tests {
         // density = 50 / (100 * 2.0) = 0.25
         // cell_loss = -50 * ln(0.25) / 100 = -0.5 * ln(0.25)
         let stats = CellStats::new(50.0, 100.0, 50.0, 2.0);
-        let result = loss.cell_loss(&stats, 100.0);
+        let result = loss.cell_loss(&stats, ReferenceMeasure::Geometric.context(100.0));
         let expected = -50.0 * (0.25_f64).ln() / 100.0;
         assert!(
             approx_eq(result, expected, 1e-10),
@@ -978,7 +1080,7 @@ mod tests {
         // ratio = (w_xy/D) / ((w_x/D) * (w_y/D)) = (50/100) / ((100/100)*(50/100)) = 1.0
         // cell_loss = -w_xy * ln(ratio) / D = -50 * ln(1.0) / 100 = 0.0
         let stats = CellStats::new(50.0, 100.0, 50.0, 2.0);
-        let result = loss.cell_loss(&stats, 100.0);
+        let result = loss.cell_loss(&stats, ReferenceMeasure::Empirical.context(100.0));
         let expected = 0.0_f64;
         assert!(
             approx_eq(result, expected, 1e-10),
@@ -996,9 +1098,15 @@ mod tests {
         let left = CellStats::new(60.0, 100.0, 60.0, 2.0);
         let right = CellStats::new(40.0, 100.0, 40.0, 2.0);
 
-        let gain = loss.gain(&parent, &left, &right, d);
-        let expected =
-            loss.cell_loss(&parent, d) - (loss.cell_loss(&left, d) + loss.cell_loss(&right, d));
+        let gain = loss.gain(
+            &parent,
+            &left,
+            &right,
+            ReferenceMeasure::Geometric.context(d),
+        );
+        let expected = loss.cell_loss(&parent, ReferenceMeasure::Geometric.context(d))
+            - (loss.cell_loss(&left, ReferenceMeasure::Geometric.context(d))
+                + loss.cell_loss(&right, ReferenceMeasure::Geometric.context(d)));
         assert!(
             approx_eq(gain, expected, 1e-10),
             "got {gain}, expected {expected}"
@@ -1015,7 +1123,12 @@ mod tests {
         let left = CellStats::new(100.0, 200.0, 100.0, 1.0);
         let right = CellStats::new(100.0, 200.0, 100.0, 1.0);
 
-        let gain = loss.gain(&parent, &left, &right, 200.0);
+        let gain = loss.gain(
+            &parent,
+            &left,
+            &right,
+            ReferenceMeasure::Geometric.context(200.0),
+        );
         // For a target split both children have the same w_x as parent,
         // so cell_loss(parent) == cell_loss(left) + cell_loss(right) and gain is 0.
         let expected = 0.0;
@@ -1026,20 +1139,27 @@ mod tests {
     }
 
     #[test]
-    fn conditional_loss_uses_geometric_y_measure() {
-        let loss = ConditionalLogLoss;
-        assert!(
-            !loss.uses_empirical_y_measure(),
-            "ConditionalLogLoss should use geometric (Lebesgue) Y-measure"
-        );
-    }
-
-    #[test]
-    fn balanced_loss_uses_empirical_y_measure() {
-        let loss = BalancedLogLoss;
-        assert!(
-            loss.uses_empirical_y_measure(),
-            "BalancedLogLoss should use empirical Y-measure"
-        );
+    fn forward_objectives_use_the_configured_reference_and_normalization() {
+        let cell = CellStats::new(3.0, 4.0, 5.0, 0.25);
+        for (reference, q) in [
+            (ReferenceMeasure::Geometric, 1.0),
+            (ReferenceMeasure::Empirical, 2.0),
+        ] {
+            let context = ScoreContext {
+                reference,
+                normalization_mass: 10.0,
+            };
+            for objective in [SplitObjective::Nll, SplitObjective::Mise] {
+                assert_close(
+                    objective.cell_loss(&cell, context),
+                    -objective.cell_score(3.0, q) / 10.0,
+                    1e-14,
+                );
+                assert_eq!(
+                    objective.cell_loss(&CellStats { w_xy: 0.0, ..cell }, context),
+                    0.0
+                );
+            }
+        }
     }
 }

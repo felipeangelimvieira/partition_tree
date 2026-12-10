@@ -587,7 +587,7 @@ mod tests {
             _loss: &dyn LossFunc,
             _restrictions: &SplitRestrictions,
             _max_candidate_split_points: Option<usize>,
-            _dataset_size: f64,
+            _context: crate::loss::ScoreContext,
         ) -> Option<SplitPoint> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             None

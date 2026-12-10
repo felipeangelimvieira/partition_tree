@@ -37,6 +37,7 @@ pub(super) fn base_loss(loss: Option<&dyn LossFunc>) -> Option<&dyn LossFunc> {
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct FitOptions {
+    reference: crate::ReferenceMeasure,
     max_x_splits: Option<u64>,
     max_y_splits: Option<u64>,
     n_jobs: Option<i64>,
@@ -45,6 +46,7 @@ pub(super) struct FitOptions {
 
 impl FitOptions {
     pub(super) fn from_runtime(
+        reference: crate::ReferenceMeasure,
         x: Option<usize>,
         y: Option<usize>,
         jobs: &WorkerBudget,
@@ -57,6 +59,7 @@ impl FitOptions {
                 .map_err(SaveError::not_representable)
         };
         Ok(Self {
+            reference,
             max_x_splits: fixed(x)?,
             max_y_splits: fixed(y)?,
             n_jobs: jobs.requested(),
@@ -66,6 +69,7 @@ impl FitOptions {
 
     pub(super) fn restore(
         self,
+        reference: &mut crate::ReferenceMeasure,
         x: &mut Option<usize>,
         y: &mut Option<usize>,
         jobs: &mut WorkerBudget,
@@ -77,6 +81,7 @@ impl FitOptions {
                 .transpose()
                 .map_err(|error| invalid_artifact("params.split_limits", error.to_string()))
         };
+        *reference = self.reference;
         *x = local(self.max_x_splits)?;
         *y = local(self.max_y_splits)?;
         *jobs = WorkerBudget::new(self.n_jobs)
@@ -94,7 +99,7 @@ impl FitOptions {
     }
 }
 
-pub(super) const SCHEMA_VERSION: u32 = 1;
+pub(super) const SCHEMA_VERSION: u32 = 2;
 
 pub(super) fn encode<T: Serialize>(
     kind: ModelKind,

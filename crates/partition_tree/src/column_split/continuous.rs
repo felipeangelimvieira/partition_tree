@@ -135,7 +135,7 @@ impl ColumnSplitSearcher for ContinuousColumnSplitSearcher {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
     ) -> Option<SplitPoint> {
         let col_name = col.name();
         let weights_xy = dataset.weights_xy();
@@ -324,7 +324,7 @@ impl ColumnSplitSearcher for ContinuousColumnSplitSearcher {
                 }
 
                 // Compute gain
-                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, dataset_size);
+                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
                 if gain < restrictions.min_gain {
                     continue;
                 }
@@ -392,7 +392,7 @@ mod tests {
 
     #[typetag::serde(name = "ContinuousScannerZeroGainLoss")]
     impl LossFunc for ZeroGainLoss {
-        fn cell_loss(&self, _stats: &CellStats, _dataset_size: f64) -> f64 {
+        fn cell_loss(&self, _stats: &CellStats, _context: crate::loss::ScoreContext) -> f64 {
             0.0
         }
 
@@ -481,7 +481,7 @@ mod tests {
                 &ConditionalLogLoss,
                 &SplitRestrictions::default(),
                 None,
-                5.0,
+                crate::ReferenceMeasure::Geometric.context(5.0),
             )
             .expect("the injected target candidate should produce a split");
 
@@ -529,7 +529,7 @@ mod tests {
                     &ConditionalLogLoss,
                     &SplitRestrictions::default(),
                     None,
-                    5.0,
+                    crate::ReferenceMeasure::Geometric.context(5.0),
                 )
                 .unwrap();
             assert_eq!(split.left_stats.w_y, 2.0);
@@ -576,7 +576,7 @@ mod tests {
                     &ConditionalLogLoss,
                     &SplitRestrictions::default(),
                     None,
-                    5.0
+                    crate::ReferenceMeasure::Geometric.context(5.0)
                 )
                 .is_none()
         );
@@ -624,7 +624,7 @@ mod tests {
                 &ConditionalLogLoss,
                 &SplitRestrictions::default(),
                 None,
-                2.0,
+                crate::ReferenceMeasure::Geometric.context(2.0),
             )
             .expect("the representable interior threshold should produce a legal split");
 
@@ -656,7 +656,7 @@ mod tests {
                 &ConditionalLogLoss,
                 &SplitRestrictions::default(),
                 None,
-                5.0,
+                crate::ReferenceMeasure::Geometric.context(5.0),
             )
             .expect("feature split should still use ordinary candidates");
 
@@ -683,7 +683,7 @@ mod tests {
             &loss,
             &restrictions,
             None,
-            5.0,
+            crate::ReferenceMeasure::Geometric.context(5.0),
         );
 
         assert!(result.is_some(), "should find a valid split");
@@ -717,7 +717,7 @@ mod tests {
                     &ZeroGainLoss,
                     &restrictions,
                     None,
-                    5.0,
+                    crate::ReferenceMeasure::Geometric.context(5.0),
                 )
                 .is_none()
         );
@@ -741,7 +741,7 @@ mod tests {
             &loss,
             &restrictions,
             None,
-            5.0,
+            crate::ReferenceMeasure::Geometric.context(5.0),
         );
 
         assert!(result.is_some(), "should find a valid target split");

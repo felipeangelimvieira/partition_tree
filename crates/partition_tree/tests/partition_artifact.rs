@@ -126,7 +126,7 @@ fn partition_tree_production_round_trip_preserves_predictions_and_params() {
     ));
     let metadata = ArtifactMetadata::inspect(&bytes).unwrap();
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
-    assert_eq!(metadata.model_schema_version, 1);
+    assert_eq!(metadata.model_schema_version, 2);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
 }
 
@@ -315,7 +315,11 @@ struct CustomLoss;
 
 #[typetag::serde]
 impl partition_tree::LossFunc for CustomLoss {
-    fn cell_loss(&self, _stats: &partition_tree::CellStats, _dataset_size: f64) -> f64 {
+    fn cell_loss(
+        &self,
+        _stats: &partition_tree::CellStats,
+        _context: partition_tree::ScoreContext,
+    ) -> f64 {
         0.0
     }
 
@@ -329,7 +333,11 @@ struct ObjectiveSpoofingLoss;
 
 #[typetag::serde]
 impl partition_tree::LossFunc for ObjectiveSpoofingLoss {
-    fn cell_loss(&self, _stats: &partition_tree::CellStats, _dataset_size: f64) -> f64 {
+    fn cell_loss(
+        &self,
+        _stats: &partition_tree::CellStats,
+        _context: partition_tree::ScoreContext,
+    ) -> f64 {
         123.0
     }
 
@@ -347,7 +355,11 @@ struct ZeroSizedTypetagSpoof;
 
 #[typetag::serde(name = "ConditionalLogLoss")]
 impl partition_tree::LossFunc for ZeroSizedTypetagSpoof {
-    fn cell_loss(&self, _stats: &partition_tree::CellStats, _dataset_size: f64) -> f64 {
+    fn cell_loss(
+        &self,
+        _stats: &partition_tree::CellStats,
+        _context: partition_tree::ScoreContext,
+    ) -> f64 {
         -456.0
     }
 
@@ -430,6 +442,7 @@ fn every_builtin_loss_configuration_round_trips_exactly() {
 
     for loss in losses {
         let mut model = PartitionTree::with_defaults();
+        model.params_mut().reference_measure = partition_tree::ReferenceMeasure::Empirical;
         model.params_mut().loss = Some(loss);
         let bytes = model.to_bytes(ArtifactOptions::production()).unwrap();
         let restored = PartitionTree::from_bytes(&bytes, LoadOptions::default()).unwrap();
@@ -446,7 +459,7 @@ fn corrupt_truncated_future_and_size_limited_bytes_fail_without_unwinding() {
     *corrupt.last_mut().unwrap() ^= 1;
     let truncated = &bytes[..bytes.len() - 1];
     let mut future = bytes.clone();
-    future[12..16].copy_from_slice(&2_u32.to_le_bytes());
+    future[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
     let limited = LoadOptions {
         max_encoded_bytes: 1,
         ..LoadOptions::default()
@@ -505,6 +518,7 @@ fn all_tree_and_forest_parameters_round_trip_exactly() {
         params.max_candidate_split_points = Some(23);
         params.x_split_backend = partition_tree::XSplitBackend::Histogram;
         params.x_max_bins = 17;
+        params.reference_measure = partition_tree::ReferenceMeasure::Empirical;
         params.loss = Some(Box::new(partition_tree::BalancedLogLoss));
         params.seed = Some(u64::MAX - 2);
         params.dtype_overrides = HashMap::from([("q".to_string(), quantized)]);
@@ -648,6 +662,7 @@ fn categorical_labels_nulls_and_missing_query_columns_round_trip() {
     .unwrap();
     let mut model = PartitionTree::with_defaults();
     model.params_mut().max_leaves = 5;
+    model.params_mut().reference_measure = partition_tree::ReferenceMeasure::Empirical;
     model.params_mut().loss = Some(Box::new(partition_tree::BalancedLogLoss));
     let fitted = model.fit(&x, &y, None).unwrap();
     let partial = PTFrame::from_columns([(
@@ -972,15 +987,15 @@ fn partition_tree_fixture_preserves_predictions_and_metadata() {
     )])
     .unwrap();
 
-    assert_eq!(PARTITION_TREE_FIXTURE.len(), 298);
+    assert_eq!(PARTITION_TREE_FIXTURE.len(), 296);
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
-    assert_eq!(metadata.model_schema_version, 1);
+    assert_eq!(metadata.model_schema_version, 2);
     assert_eq!(metadata.encoding, Encoding::Bincode1FixintLittleEndian);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
     assert_eq!(metadata.compression, Compression::Zstd3);
-    assert_eq!(metadata.encoded_len, 258);
-    assert_eq!(metadata.decoded_len, 738);
-    assert_eq!(metadata.checksum, 0xcdb8_19c1);
+    assert_eq!(metadata.encoded_len, 256);
+    assert_eq!(metadata.decoded_len, 742);
+    assert_eq!(metadata.checksum, 0xebfa7300);
     assert_released_tree_params(&restored);
     assert_eq!(
         restored
@@ -1090,15 +1105,15 @@ fn partition_forest_fixture_preserves_predictions_and_metadata() {
         Arc::new(StringArray::from(vec!["red", "red", "blue", "blue"])) as ArrayRef,
     )])
     .unwrap();
-    assert_eq!(PARTITION_FOREST_FIXTURE.len(), 504);
+    assert_eq!(PARTITION_FOREST_FIXTURE.len(), 505);
     assert_eq!(metadata.model_kind, ModelKind::PartitionForest);
-    assert_eq!(metadata.model_schema_version, 1);
+    assert_eq!(metadata.model_schema_version, 2);
     assert_eq!(metadata.encoding, Encoding::Bincode1FixintLittleEndian);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
     assert_eq!(metadata.compression, Compression::Zstd3);
-    assert_eq!(metadata.encoded_len, 464);
-    assert_eq!(metadata.decoded_len, 2519);
-    assert_eq!(metadata.checksum, 0x4bb3_2323);
+    assert_eq!(metadata.encoded_len, 465);
+    assert_eq!(metadata.decoded_len, 2523);
+    assert_eq!(metadata.checksum, 0x057135be);
     assert_released_forest_params(&restored);
     assert_eq!(
         restored

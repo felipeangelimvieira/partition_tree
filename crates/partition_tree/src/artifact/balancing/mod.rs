@@ -82,6 +82,7 @@ macro_rules! params {
             loss: LossSpecV0::try_from_runtime(base_loss(m.loss.as_deref()))?,
             dtype_overrides: dtype_overrides_from_runtime(&m.dtype_overrides)?,
             fit: FitOptions::from_runtime(
+                m.reference_measure,
                 m.max_x_splits,
                 m.max_y_splits,
                 &m.n_jobs,
@@ -112,6 +113,7 @@ macro_rules! restore_params {
         m.loss = p.loss.into_runtime($b)?;
         m.dtype_overrides = dtype_overrides_into_runtime(p.dtype_overrides, $o, $b)?;
         p.fit.restore(
+            &mut m.reference_measure,
             &mut m.max_x_splits,
             &mut m.max_y_splits,
             &mut m.n_jobs,
@@ -681,7 +683,7 @@ struct ForestRecord {
     fitted: Option<Fitted>,
 }
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 impl ModelPersistence for BalancingPartitionTree {
     const MODEL_KIND: ModelKind = ModelKind::BalancingPartitionTree;

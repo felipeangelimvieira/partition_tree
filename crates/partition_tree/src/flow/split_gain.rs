@@ -92,11 +92,11 @@ impl FlowAwareSplitObjective {
 
 #[typetag::serde]
 impl LossFunc for FlowAwareSplitObjective {
-    fn cell_loss(&self, stats: &CellStats, dataset_size: f64) -> f64 {
+    fn cell_loss(&self, stats: &CellStats, context: crate::loss::ScoreContext) -> f64 {
         let m = stats.w_xy;
-        let q = stats.w_x * stats.volume;
+        let q = context.reference_count(stats);
         let c = effective_ratio(self.mode, m, q, self.lambda, self.eta);
-        -realized_cell_score(self.objective, m, q, c) / dataset_size
+        -realized_cell_score(self.objective, m, q, c) / context.normalization_mass
     }
 
     fn clone_box(&self) -> Box<dyn LossFunc> {
@@ -178,7 +178,10 @@ mod tests {
             let smoothed = 5.0 / 14.0;
             let c = 0.75 + 0.25 * smoothed;
             let expected = -realized_cell_score(objective, 3.0, 12.0, c) / 15.0;
-            assert_close(loss.cell_loss(&stats, 15.0), expected);
+            assert_close(
+                loss.cell_loss(&stats, crate::ReferenceMeasure::Geometric.context(15.0)),
+                expected,
+            );
         }
     }
 
@@ -201,7 +204,14 @@ mod tests {
         let parent = CellStats::new(10.0, 10.0, 10.0, 1.0);
         let left = CellStats::new(4.0, 4.0, 10.0, 1.0);
         let right = CellStats::new(6.0, 6.0, 10.0, 1.0);
-        assert!(loss.gain(&parent, &left, &right, 10.0) <= 0.0);
+        assert!(
+            loss.gain(
+                &parent,
+                &left,
+                &right,
+                crate::ReferenceMeasure::Geometric.context(10.0)
+            ) <= 0.0
+        );
     }
 
     #[test]
@@ -216,7 +226,12 @@ mod tests {
                 0.0,
                 eta,
             )
-            .gain(&parent, &left, &right, 15.0)
+            .gain(
+                &parent,
+                &left,
+                &right,
+                crate::ReferenceMeasure::Geometric.context(15.0),
+            )
         };
         assert!(gain(1e-9).abs() < gain(0.1).abs());
         assert!(gain(1e-9).abs() < 1e-8);

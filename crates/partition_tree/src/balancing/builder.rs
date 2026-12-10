@@ -89,7 +89,7 @@ impl LeafState {
 
 impl BalancingTreeBuilder {
     pub fn build(&self, dataset: &dyn DatasetView) -> Result<BuiltBalancingTree, String> {
-        self.config.validate_with_loss(self.loss.as_ref())?;
+        self.config.validate()?;
         let histogram_cache =
             BalancingHistogramCache::fit(dataset, self.config.x_max_bins, self.config.y_max_bins)?;
         let categorical_cache = BalancingCategoricalCache::fit(dataset);
@@ -102,7 +102,7 @@ impl BalancingTreeBuilder {
         histogram_cache: &BalancingHistogramCache,
         categorical_cache: &BalancingCategoricalCache,
     ) -> Result<BuiltBalancingTree, String> {
-        self.config.validate_with_loss(self.loss.as_ref())?;
+        self.config.validate()?;
         self.build_impl(dataset, histogram_cache, categorical_cache, true)
     }
 
@@ -166,7 +166,7 @@ impl BalancingTreeBuilder {
             ),
             None => Node::root(dataset, root_cell),
         };
-        let normalization_mass = root_node.w_xy;
+        let score_context = self.config.reference.context(root_node.w_xy);
         let growth = histogram_growth
             .then(|| HistogramLayout::new(&order, histogram_cache))
             .flatten()
@@ -176,7 +176,7 @@ impl BalancingTreeBuilder {
                 order: &order,
                 restrictions: &self.config.restrictions,
                 max_candidate_split_points: self.config.max_candidate_split_points,
-                normalization_mass,
+                score_context,
                 loss: self.loss.as_ref(),
             });
         let root = match &growth {
@@ -205,7 +205,7 @@ impl BalancingTreeBuilder {
             build_nodes[0].as_mut().unwrap(),
             growth.as_ref(),
             dataset,
-            normalization_mass,
+            score_context,
             &order,
             histogram_cache,
             categorical_cache,
@@ -261,7 +261,7 @@ impl BalancingTreeBuilder {
                             kinds,
                             histogram_cache,
                             categorical_cache,
-                            normalization_mass,
+                            score_context,
                         ),
                         LeafState::Histograms(leaf) => growth
                             .as_ref()
@@ -320,7 +320,7 @@ impl BalancingTreeBuilder {
                     build_nodes[child_index].as_mut().unwrap(),
                     growth.as_ref(),
                     dataset,
-                    normalization_mass,
+                    score_context,
                     &order,
                     histogram_cache,
                     categorical_cache,
@@ -356,7 +356,7 @@ impl BalancingTreeBuilder {
         kinds: SplitKinds,
         histogram_cache: &BalancingHistogramCache,
         categorical_cache: &BalancingCategoricalCache,
-        normalization_mass: f64,
+        score_context: crate::ScoreContext,
     ) -> Option<ExplorationCandidate> {
         let ascending_rows = ascending_joint_rows(node);
         best_exploration_split(
@@ -371,7 +371,7 @@ impl BalancingTreeBuilder {
             self.config.max_candidate_split_points,
             histogram_cache,
             categorical_cache,
-            normalization_mass,
+            score_context,
             self.loss.as_ref(),
         )
     }
@@ -511,7 +511,7 @@ impl BalancingTreeBuilder {
         leaf: &mut LeafState,
         growth: Option<&HistogramGrowth>,
         dataset: &dyn DatasetView,
-        normalization_mass: f64,
+        score_context: crate::ScoreContext,
         order: &CoordinateOrder,
         histogram_cache: &BalancingHistogramCache,
         categorical_cache: &BalancingCategoricalCache,
@@ -543,7 +543,7 @@ impl BalancingTreeBuilder {
                             &ascending_rows,
                             eligible_position,
                             &eligible_order,
-                            normalization_mass,
+                            score_context,
                             histogram_cache,
                             categorical_cache,
                         )
@@ -596,7 +596,7 @@ impl BalancingTreeBuilder {
         ascending_rows: &[u32],
         eligible_position: usize,
         eligible_order: &CoordinateOrder,
-        normalization_mass: f64,
+        score_context: crate::ScoreContext,
         histogram_cache: &BalancingHistogramCache,
         categorical_cache: &BalancingCategoricalCache,
     ) -> Vec<ExplorationCandidate> {
@@ -615,7 +615,7 @@ impl BalancingTreeBuilder {
             &self.config.restrictions,
             self.config.max_candidate_split_points,
             histogram_cache,
-            normalization_mass,
+            score_context,
             self.loss.as_ref(),
         ) {
             Some(candidate) => candidate.into_iter().collect(),
@@ -630,7 +630,7 @@ impl BalancingTreeBuilder {
                 histogram_cache,
                 categorical_cache,
                 true,
-                normalization_mass,
+                score_context,
                 self.loss.as_ref(),
             ),
         }
@@ -768,10 +768,7 @@ mod tests {
         dataset: &dyn DatasetView,
         histogram_growth: bool,
     ) -> Tree {
-        builder
-            .config
-            .validate_with_loss(builder.loss.as_ref())
-            .unwrap();
+        builder.config.validate().unwrap();
         let histogram_cache = BalancingHistogramCache::fit(
             dataset,
             builder.config.x_max_bins,

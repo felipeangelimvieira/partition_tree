@@ -744,24 +744,16 @@ fn root_is_always_unbounded_and_leaves_volume_infinite() {
 /// A loss scored against geometric target volume would take `ln(inf)` on an
 /// unbounded balancing cell.
 #[test]
-fn volume_based_loss_is_rejected() {
-    let config = BalancingTreeBuilderConfig::default();
-    let error = config
-        .validate_with_loss(&partition_tree::ConditionalLogLoss)
-        .unwrap_err();
-    assert!(
-        error.contains("empirical Y measure"),
-        "unexpected error: {error}"
-    );
-}
-
-#[test]
-fn empirical_y_measure_loss_is_accepted() {
-    let config = BalancingTreeBuilderConfig::default();
+fn geometric_reference_is_rejected_for_unbounded_balancing_cells() {
+    let config = BalancingTreeBuilderConfig {
+        reference: partition_tree::ReferenceMeasure::Geometric,
+        ..Default::default()
+    };
     assert!(
         config
-            .validate_with_loss(&partition_tree::BalancedLogLoss)
-            .is_ok()
+            .validate()
+            .unwrap_err()
+            .contains("empirical Y measure")
     );
 }
 

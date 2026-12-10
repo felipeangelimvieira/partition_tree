@@ -95,7 +95,8 @@ pub use frame::PTFrame;
 /// Loss function trait and built-in implementations.
 pub use loss::{
     BalancedLogLoss, CellStats, ConditionalLogLoss, DensityRatioSquaredError,
-    InverseWeightSquaredError, LossFunc, MeanIntegratedSquaredError, SplitObjective,
+    InverseWeightSquaredError, LossFunc, MeanIntegratedSquaredError, ReferenceMeasure,
+    ScoreContext, SplitObjective,
 };
 
 pub use balancing::{

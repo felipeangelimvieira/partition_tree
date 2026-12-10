@@ -64,6 +64,8 @@ pub struct BalancingPartitionForest {
     pub y_max_bins: Option<usize>,
     /// "conditional" normalizes members per X; "xy" normalizes final weights on training pairs.
     pub normalization: String,
+    /// Target measure used to order categorical splits and evaluate the objective.
+    pub reference_measure: crate::ReferenceMeasure,
     pub loss: Option<Box<dyn LossFunc>>,
     pub seed: Option<usize>,
     pub dtype_overrides: HashMap<String, LogicalDType>,
@@ -109,6 +111,7 @@ impl BalancingPartitionForest {
             mean: "arithmetic".into(),
             target_reference: None,
             xy_weight_mean: 1.0,
+            reference_measure: crate::ReferenceMeasure::Empirical,
             loss: None,
             seed: Some(42),
             dtype_overrides: HashMap::new(),
@@ -123,6 +126,7 @@ impl BalancingPartitionForest {
 
     fn build_config(&self) -> BalancingTreeBuilderConfig {
         BalancingTreeBuilderConfig {
+            reference: self.reference_measure,
             max_leaves: self.max_leaves,
             max_x_splits: self.max_x_splits,
             max_y_splits: self.max_y_splits,
@@ -159,8 +163,7 @@ impl BalancingPartitionForest {
     pub fn build_config_for_validation(&self) -> Result<(), String> {
         self.member_normalization()?;
         self.mean.parse::<ForestMean>()?;
-        self.build_config()
-            .validate_with_loss(self.resolved_loss().as_ref())
+        self.build_config().validate()
     }
 
     fn member_normalization(&self) -> Result<DensityRatioNormalization, String> {
@@ -828,7 +831,7 @@ impl BalancingPartitionForest {
             .map_err(FitError::InvalidInput)?;
         let loss = self.resolved_loss();
         self.build_config()
-            .validate_with_loss(loss.as_ref())
+            .validate()
             .map_err(FitError::InvalidInput)?;
 
         let dataset = NativeDataset::training(x, y, weights, &self.dtype_overrides)
@@ -915,6 +918,7 @@ impl BalancingPartitionForest {
             mean: self.mean.clone(),
             xy_weight_mean: 1.0,
             target_reference: Some(Arc::new(TargetReference::empirical(&dataset))),
+            reference_measure: self.reference_measure,
             loss: self.loss.as_ref().map(|loss| loss.clone_box()),
             seed: self.seed,
             dtype_overrides: self.dtype_overrides.clone(),

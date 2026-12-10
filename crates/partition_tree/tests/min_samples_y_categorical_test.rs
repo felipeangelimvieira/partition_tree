@@ -1,15 +1,4 @@
-//! Regression tests for `min_samples_y` on **categorical targets**.
-//!
-//! `min_samples_y` is documented as a minimum *sample weight* (`w_y`) per
-//! child. For a categorical Y-split under a loss with a geometric Y-measure
-//! (`uses_empirical_y_measure() == false`, e.g. the default
-//! `ConditionalLogLoss`), the per-category measure `b_c` is the Lebesgue
-//! volume of one category (`1.0`). Feeding those prefix sums into the
-//! children's `w_y` silently turned the restriction into a
-//! *minimum-categories-per-child* rule: a Y-split was admissible only when
-//! `2 * min_samples_y <= n_categories`, regardless of how many samples each
-//! class held. With `k` classes and `min_samples_y >= k / 2` the target
-//! partition was never split, leaving an exactly uniform density.
+//! Minimum target sample weight applies to categorical splits under geometric scoring.
 
 use arrow_array::{ArrayRef, Float64Array, StringArray};
 use partition_tree::PTFrame;

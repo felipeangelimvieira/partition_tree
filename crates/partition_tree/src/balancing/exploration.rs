@@ -171,7 +171,7 @@ fn canonicalize_near_zero_gain(
     parent: &CellStats,
     left: &CellStats,
     right: &CellStats,
-    normalization_mass: f64,
+    score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
 ) -> f64 {
     if gain == 0.0 {
@@ -180,9 +180,9 @@ fn canonicalize_near_zero_gain(
     if !gain.is_finite() {
         return gain;
     }
-    let loss_scale = loss.cell_loss(parent, normalization_mass).abs()
-        + loss.cell_loss(left, normalization_mass).abs()
-        + loss.cell_loss(right, normalization_mass).abs();
+    let loss_scale = loss.cell_loss(parent, score_context).abs()
+        + loss.cell_loss(left, score_context).abs()
+        + loss.cell_loss(right, score_context).abs();
     if !loss_scale.is_finite() {
         return gain;
     }
@@ -194,15 +194,15 @@ pub(super) fn candidate_gain(
     parent: &CellStats,
     left: &CellStats,
     right: &CellStats,
-    normalization_mass: f64,
+    score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
 ) -> f64 {
     canonicalize_near_zero_gain(
-        loss.gain(parent, left, right, normalization_mass),
+        loss.gain(parent, left, right, score_context),
         parent,
         left,
         right,
-        normalization_mass,
+        score_context,
         loss,
     )
 }
@@ -215,7 +215,7 @@ fn candidate(
     kind: SplitKind,
     op: Box<dyn SplitOp>,
     none_to_left: bool,
-    normalization_mass: f64,
+    score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
 ) -> Option<(SplitPoint, usize, (Vec<u32>, Vec<u32>))> {
     let (left_rows, right_rows, w_xy_left, w_xy_right) =
@@ -243,7 +243,7 @@ fn candidate(
         &parent_stats,
         &left_stats,
         &right_stats,
-        normalization_mass,
+        score_context,
         loss,
     );
     if !gain.is_finite() {
@@ -416,7 +416,7 @@ pub(crate) fn coordinate_candidates(
     histogram_cache: &BalancingHistogramCache,
     categorical_cache: &BalancingCategoricalCache,
     categorical_by_score: bool,
-    normalization_mass: f64,
+    score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
 ) -> Vec<ExplorationCandidate> {
     let Some(column_name) = order.columns.get(coordinate_position) else {
@@ -465,7 +465,7 @@ pub(crate) fn coordinate_candidates(
                 kind,
                 op.clone_box(),
                 none_to_left,
-                normalization_mass,
+                score_context,
                 loss,
             ) {
                 if canonical_children.0.is_empty() || canonical_children.1.is_empty() {
@@ -627,7 +627,7 @@ pub(super) fn scan_numeric_candidates(
     restrictions: &SplitRestrictions,
     max_candidate_split_points: Option<usize>,
     histogram_cache: &BalancingHistogramCache,
-    normalization_mass: f64,
+    score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
     mut visit: impl FnMut(&dyn SplitOp, bool, CellStats, CellStats, f64, usize),
 ) {
@@ -698,7 +698,7 @@ pub(super) fn scan_numeric_candidates(
                 &parent_stats,
                 &left_stats,
                 &right_stats,
-                normalization_mass,
+                score_context,
                 loss,
             );
             if !gain.is_finite() {
@@ -811,7 +811,7 @@ pub(crate) fn best_gain_candidate(
     restrictions: &SplitRestrictions,
     max_candidate_split_points: Option<usize>,
     histogram_cache: &BalancingHistogramCache,
-    normalization_mass: f64,
+    score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
 ) -> Option<Option<ExplorationCandidate>> {
     let column_name = order.columns.get(coordinate_position)?;
@@ -831,7 +831,7 @@ pub(crate) fn best_gain_candidate(
         restrictions,
         max_candidate_split_points,
         histogram_cache,
-        normalization_mass,
+        score_context,
         loss,
         |op, none_to_left, left_stats, right_stats, gain, _| {
             found.offer(op, none_to_left, left_stats, right_stats, gain)
@@ -865,7 +865,7 @@ fn most_balanced_numeric_candidate(
     restrictions: &SplitRestrictions,
     max_candidate_split_points: Option<usize>,
     histogram_cache: &BalancingHistogramCache,
-    normalization_mass: f64,
+    score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
 ) -> Option<Option<ExplorationCandidate>> {
     if column.logical_dtype() == LogicalDType::Categorical {
@@ -880,7 +880,7 @@ fn most_balanced_numeric_candidate(
         restrictions,
         max_candidate_split_points,
         histogram_cache,
-        normalization_mass,
+        score_context,
         loss,
         |op, none_to_left, left_stats, right_stats, gain, imbalance| {
             found.offer(op, none_to_left, left_stats, right_stats, gain, imbalance)
@@ -911,7 +911,7 @@ pub(crate) fn best_exploration_split(
     max_candidate_split_points: Option<usize>,
     histogram_cache: &BalancingHistogramCache,
     categorical_cache: &BalancingCategoricalCache,
-    normalization_mass: f64,
+    score_context: crate::ScoreContext,
     loss: &dyn LossFunc,
 ) -> Option<ExplorationCandidate> {
     if order.columns.is_empty() {
@@ -935,7 +935,7 @@ pub(crate) fn best_exploration_split(
             restrictions,
             max_candidate_split_points,
             histogram_cache,
-            normalization_mass,
+            score_context,
             loss,
         ) {
             Some(found) => found,
@@ -950,7 +950,7 @@ pub(crate) fn best_exploration_split(
                 histogram_cache,
                 categorical_cache,
                 false,
-                normalization_mass,
+                score_context,
                 loss,
             )
             .into_iter()
@@ -1262,7 +1262,7 @@ mod tests {
                             restriction,
                             None,
                             histogram_cache,
-                            root.w_xy,
+                            crate::ReferenceMeasure::Empirical.context(root.w_xy),
                             &ConditionalLogLoss,
                         )
                         .unwrap_or_else(|| {
@@ -1279,7 +1279,7 @@ mod tests {
                             histogram_cache,
                             &BalancingCategoricalCache::default(),
                             false,
-                            root.w_xy,
+                            crate::ReferenceMeasure::Empirical.context(root.w_xy),
                             &ConditionalLogLoss,
                         )
                         .into_iter()
@@ -1334,7 +1334,7 @@ mod tests {
                             &restrictions,
                             None,
                             histogram_cache,
-                            root.w_xy,
+                            crate::ReferenceMeasure::Empirical.context(root.w_xy),
                             loss.as_ref(),
                         )
                         .unwrap_or_else(|| {
@@ -1351,7 +1351,7 @@ mod tests {
                             histogram_cache,
                             &BalancingCategoricalCache::default(),
                             true,
-                            root.w_xy,
+                            crate::ReferenceMeasure::Empirical.context(root.w_xy),
                             loss.as_ref(),
                         ));
                         assert_same_winner(&label, &actual, &expected);
@@ -1404,7 +1404,7 @@ mod tests {
             &BalancingHistogramCache::default(),
             &BalancingCategoricalCache::default(),
             true,
-            root.w_xy,
+            crate::ReferenceMeasure::Empirical.context(root.w_xy),
             &ConditionalLogLoss,
         );
         let best_gain = candidates
@@ -1452,7 +1452,7 @@ mod tests {
             &SplitRestrictions::default(),
             None,
             &BalancingHistogramCache::default(),
-            root.w_xy,
+            crate::ReferenceMeasure::Empirical.context(root.w_xy),
             &ConditionalLogLoss,
         )
         .unwrap()
@@ -1484,13 +1484,20 @@ mod tests {
                 &stats,
                 &stats,
                 &stats,
-                12.0,
+                crate::ReferenceMeasure::Empirical.context(12.0),
                 &BalancedLogLoss,
             ),
             0.0,
         );
         assert_eq!(
-            canonicalize_near_zero_gain(1.0e-12, &stats, &stats, &stats, 12.0, &BalancedLogLoss,),
+            canonicalize_near_zero_gain(
+                1.0e-12,
+                &stats,
+                &stats,
+                &stats,
+                crate::ReferenceMeasure::Empirical.context(12.0),
+                &BalancedLogLoss,
+            ),
             1.0e-12,
         );
     }
@@ -1534,7 +1541,7 @@ mod tests {
             &BalancingHistogramCache::default(),
             &categorical_cache,
             false,
-            node.w_xy,
+            crate::ReferenceMeasure::Empirical.context(node.w_xy),
             &BalancedLogLoss,
         );
 
@@ -1598,7 +1605,7 @@ mod tests {
             &histogram_cache,
             &BalancingCategoricalCache::default(),
             true,
-            node.w_xy,
+            crate::ReferenceMeasure::Empirical.context(node.w_xy),
             &BalancedLogLoss,
         );
         let exact_candidates = coordinate_candidates(
@@ -1612,7 +1619,7 @@ mod tests {
             &BalancingHistogramCache::default(),
             &BalancingCategoricalCache::default(),
             true,
-            node.w_xy,
+            crate::ReferenceMeasure::Empirical.context(node.w_xy),
             &BalancedLogLoss,
         );
         let column = dataset.column("x").unwrap();

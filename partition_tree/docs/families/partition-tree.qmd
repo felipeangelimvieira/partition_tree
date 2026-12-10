@@ -7,8 +7,10 @@ outcomes $Y$. Splits on $X$ let the distribution change with the features.
 Splits on $Y$ refine the conditional histogram. At prediction time it fixes
 the supplied $X$ and normalizes the reachable outcome cells. For continuous
 outcomes, each cell's probability is spread uniformly across its outcome
-interval. The default split criterion is conditional log loss. Use `loss`
-to select `"balanced_log_loss"` or `"mise"`.
+interval. The default split criterion is conditional log loss relative to
+target volume. Setting `loss="balanced_log_loss"` uses the empirical target
+marginal for both categorical ordering and log-loss scoring. Setting
+`loss="mise"` selects squared-error scoring relative to target volume.
 
 Use this family for a single fitted partition you can inspect. The sklearn
 classifier and skpro regressor expose `apply_x(X)`, `apply_xy(X, y)`, and

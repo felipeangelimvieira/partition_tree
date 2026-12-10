@@ -24,7 +24,7 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
     ) -> Option<SplitPoint> {
         let spec = match col.logical_dtype() {
             LogicalDType::QuantizedContinuous(spec) => spec,
@@ -183,7 +183,7 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
                     continue;
                 }
 
-                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, dataset_size);
+                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
                 if gain < restrictions.min_gain {
                     continue;
                 }
@@ -275,7 +275,7 @@ mod tests {
             &loss,
             &restrictions,
             None,
-            5.0,
+            crate::ReferenceMeasure::Geometric.context(5.0),
         );
 
         assert!(result.is_some(), "should find a valid split");

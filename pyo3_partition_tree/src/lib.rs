@@ -20,7 +20,7 @@ use partition_tree::flow::{
 use partition_tree::learning_rate::LearningRateSchedule;
 use partition_tree::loss::{
     BalancedLogLoss, ConditionalLogLoss, DensityRatioSquaredError, InverseWeightSquaredError,
-    LossFunc, MeanIntegratedSquaredError, SplitObjective,
+    LossFunc, MeanIntegratedSquaredError, ReferenceMeasure, SplitObjective,
 };
 use partition_tree::predict::{
     CompactNode, CompactRule, PiecewiseConstantDistribution, PiecewiseDensityRatioDistribution,
@@ -157,24 +157,24 @@ fn parse_dtype_overrides(
     Ok(parsed)
 }
 
-fn parse_loss(loss: Option<String>) -> PyResult<Option<Box<dyn LossFunc>>> {
+fn parse_loss(loss: Option<String>) -> PyResult<Option<(ReferenceMeasure, Box<dyn LossFunc>)>> {
+    use ReferenceMeasure::{Empirical, Geometric};
     let Some(loss) = loss else {
         return Ok(None);
     };
-    match loss.as_str() {
-        "conditional_log_loss" => Ok(Some(Box::new(ConditionalLogLoss) as Box<dyn LossFunc>)),
-        "balanced_log_loss" => Ok(Some(Box::new(BalancedLogLoss) as Box<dyn LossFunc>)),
-        "density_ratio_mise" => Ok(Some(Box::new(DensityRatioSquaredError))),
-        "inverse_weight_mise" => Ok(Some(
-            Box::new(InverseWeightSquaredError) as Box<dyn LossFunc>
-        )),
-        "mise" => Ok(Some(
-            Box::new(MeanIntegratedSquaredError) as Box<dyn LossFunc>
-        )),
-        _ => Err(pyo3::exceptions::PyValueError::new_err(
-            "Invalid loss function. Supported: 'conditional_log_loss', 'balanced_log_loss', 'mise', 'density_ratio_mise', 'inverse_weight_mise'",
-        )),
-    }
+    let (reference, objective): (_, Box<dyn LossFunc>) = match loss.as_str() {
+        "conditional_log_loss" => (Geometric, Box::new(ConditionalLogLoss)),
+        "balanced_log_loss" => (Empirical, Box::new(BalancedLogLoss)),
+        "density_ratio_mise" => (Empirical, Box::new(DensityRatioSquaredError)),
+        "inverse_weight_mise" => (Empirical, Box::new(InverseWeightSquaredError)),
+        "mise" => (Geometric, Box::new(MeanIntegratedSquaredError)),
+        _ => {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "Invalid loss function. Supported: 'conditional_log_loss', 'balanced_log_loss', 'mise', 'density_ratio_mise', 'inverse_weight_mise'",
+            ));
+        }
+    };
+    Ok(Some((reference, objective)))
 }
 
 fn default_learning_rate_py() -> PyObject {
@@ -1795,7 +1795,10 @@ impl PyBalancingPartitionTree {
         inner.col_subsample_per_node = col_subsample_per_node;
         inner.max_candidate_split_points = max_candidate_split_points;
         inner.normalization = normalization;
-        inner.loss = loss_obj;
+        if let Some((reference, objective)) = loss_obj {
+            inner.reference_measure = reference;
+            inner.loss = Some(objective);
+        }
         inner.seed = seed;
         inner.dtype_overrides = parse_dtype_overrides(py, dtype_overrides)?;
         inner.x_max_bins = x_max_bins
@@ -2098,7 +2101,10 @@ impl PyBalancingPartitionForest {
         inner.max_candidate_split_points = max_candidate_split_points;
         inner.normalization = normalization;
         inner.mean = mean;
-        inner.loss = loss_obj;
+        if let Some((reference, objective)) = loss_obj {
+            inner.reference_measure = reference;
+            inner.loss = Some(objective);
+        }
         inner.seed = seed;
         inner.dtype_overrides = parse_dtype_overrides(py, dtype_overrides)?;
         inner.x_max_bins = x_max_bins

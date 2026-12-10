@@ -547,7 +547,10 @@ fn built_categorical_tree_fixture() -> (Tree, CategoricalDataset, PredictionSche
     let schema =
         PredictionSchema::from_training(&training, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
-        permissive_builder_config(5),
+        TreeBuilderConfig {
+            reference: partition_tree::ReferenceMeasure::Empirical,
+            ..permissive_builder_config(5)
+        },
         Box::new(BalancedLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
@@ -905,7 +908,10 @@ fn gapped_categorical_point_predictions_match_builder_domain_order_for_tree_and_
         ["a", "b", "c", "d", "e"]
     );
     let tree = TreeBuilder::new(
-        permissive_builder_config(1),
+        TreeBuilderConfig {
+            reference: partition_tree::ReferenceMeasure::Empirical,
+            ..permissive_builder_config(1)
+        },
         Box::new(BalancedLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
@@ -1044,7 +1050,10 @@ fn late_multi_target_categorical_predictions_keep_gapped_domains_and_target_orde
     assert_eq!(schema.axes()[4].name, target_name("alpha"));
     assert_eq!(schema.axes()[5].name, target_name("zeta"));
     let tree = TreeBuilder::new(
-        permissive_builder_config(1),
+        TreeBuilderConfig {
+            reference: partition_tree::ReferenceMeasure::Empirical,
+            ..permissive_builder_config(1)
+        },
         Box::new(BalancedLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
@@ -1805,7 +1814,10 @@ fn builder_categorical_gapped_domain_converts_and_preserves_routing() {
     let schema =
         PredictionSchema::from_training(&training, &HashMap::new(), &HashMap::new()).unwrap();
     let tree = TreeBuilder::new(
-        permissive_builder_config(5),
+        TreeBuilderConfig {
+            reference: partition_tree::ReferenceMeasure::Empirical,
+            ..permissive_builder_config(5)
+        },
         Box::new(BalancedLogLoss),
         Arc::new(DTypeRegistry::default()),
     )

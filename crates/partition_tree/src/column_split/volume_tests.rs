@@ -183,7 +183,7 @@ fn feature_search_evaluates_invariant_volumes_once() {
                         &ConditionalLogLoss,
                         &restrictions,
                         None,
-                        n as f64,
+                        crate::ReferenceMeasure::Geometric.context(n as f64),
                     )
                 } else {
                     registry
@@ -198,7 +198,7 @@ fn feature_search_evaluates_invariant_volumes_once() {
                             &ConditionalLogLoss,
                             &restrictions,
                             None,
-                            n as f64,
+                            crate::ReferenceMeasure::Geometric.context(n as f64),
                         )
                 }
                 .expect("fixture must admit a split")

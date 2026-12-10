@@ -40,7 +40,7 @@ pub(crate) trait XSplitStrategy: Send + Sync {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
     ) -> Option<SplitPoint>;
 }
 
@@ -139,8 +139,7 @@ impl SplitSearcher {
     /// When `col_subsample_per_node` is `Some(k)`, only `k` randomly chosen feature
     /// columns are considered (target columns are always included).
     ///
-    /// `dataset_size` is the normalizing constant $D$ forwarded to
-    /// [`LossFunc::gain`].
+    /// Every candidate uses the supplied reference and joint normalization.
     ///
     /// Returns `None` when no column produces a valid split that satisfies
     /// the [`SplitRestrictions`].
@@ -153,7 +152,7 @@ impl SplitSearcher {
         col_subsample_per_node: Option<usize>,
         max_candidate_split_points: Option<usize>,
         rng: &mut StdRng,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
     ) -> Option<SplitPoint> {
         self.find_best_split_with_tie_policy(
             node,
@@ -163,7 +162,7 @@ impl SplitSearcher {
             col_subsample_per_node,
             max_candidate_split_points,
             rng,
-            dataset_size,
+            context,
             SplitTiePolicy::default(),
         )
     }
@@ -178,7 +177,7 @@ impl SplitSearcher {
         col_subsample_per_node: Option<usize>,
         max_candidate_split_points: Option<usize>,
         rng: &mut StdRng,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
         tie_policy: SplitTiePolicy,
     ) -> Option<SplitPoint> {
         self.find_best_split_with_x_strategy_and_tie_policy(
@@ -189,7 +188,7 @@ impl SplitSearcher {
             col_subsample_per_node,
             max_candidate_split_points,
             rng,
-            dataset_size,
+            context,
             None,
             tie_policy,
             SplitKinds::ALL,
@@ -207,7 +206,7 @@ impl SplitSearcher {
         col_subsample_per_node: Option<usize>,
         max_candidate_split_points: Option<usize>,
         rng: &mut StdRng,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
         x_strategy: Option<&dyn XSplitStrategy>,
     ) -> Option<SplitPoint> {
         self.find_best_split_with_x_strategy_and_kinds(
@@ -218,7 +217,7 @@ impl SplitSearcher {
             col_subsample_per_node,
             max_candidate_split_points,
             rng,
-            dataset_size,
+            context,
             x_strategy,
             SplitKinds::ALL,
         )
@@ -234,7 +233,7 @@ impl SplitSearcher {
         col_subsample_per_node: Option<usize>,
         max_candidate_split_points: Option<usize>,
         rng: &mut StdRng,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
         x_strategy: Option<&dyn XSplitStrategy>,
         split_kinds: SplitKinds,
     ) -> Option<SplitPoint> {
@@ -246,7 +245,7 @@ impl SplitSearcher {
             col_subsample_per_node,
             max_candidate_split_points,
             rng,
-            dataset_size,
+            context,
             x_strategy,
             SplitTiePolicy::default(),
             split_kinds,
@@ -263,7 +262,7 @@ impl SplitSearcher {
         col_subsample_per_node: Option<usize>,
         max_candidate_split_points: Option<usize>,
         rng: &mut StdRng,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
         x_strategy: Option<&dyn XSplitStrategy>,
         tie_policy: SplitTiePolicy,
         split_kinds: SplitKinds,
@@ -317,7 +316,7 @@ impl SplitSearcher {
             loss,
             restrictions,
             max_candidate_split_points,
-            dataset_size,
+            context,
             x_strategy,
             tie_policy,
         );
@@ -341,7 +340,7 @@ impl SplitSearcher {
         col_subsample_per_node: Option<usize>,
         max_candidate_split_points: Option<usize>,
         rng: &mut StdRng,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
         x_strategy: Option<&dyn XSplitStrategy>,
     ) -> Vec<SplitPoint> {
         let mut features: Vec<(&dyn ColumnView, SplitKind)> = dataset
@@ -361,7 +360,7 @@ impl SplitSearcher {
             loss,
             restrictions,
             max_candidate_split_points,
-            dataset_size,
+            context,
             x_strategy,
             SplitTiePolicy::default(),
         )
@@ -376,7 +375,7 @@ impl SplitSearcher {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
         x_strategy: Option<&dyn XSplitStrategy>,
         tie_policy: SplitTiePolicy,
     ) -> Vec<SplitPoint> {
@@ -395,7 +394,7 @@ impl SplitSearcher {
                             loss,
                             restrictions,
                             max_candidate_split_points,
-                            dataset_size,
+                            context,
                         );
                     }
                 }
@@ -411,7 +410,7 @@ impl SplitSearcher {
                         loss,
                         restrictions,
                         max_candidate_split_points,
-                        dataset_size,
+                        context,
                         CategoricalTieKey::FirstOccurrence,
                     );
                 }
@@ -425,7 +424,7 @@ impl SplitSearcher {
                     loss,
                     restrictions,
                     max_candidate_split_points,
-                    dataset_size,
+                    context,
                 )
             })
             .collect()
@@ -523,7 +522,7 @@ mod tests {
             loss: &dyn LossFunc,
             restrictions: &SplitRestrictions,
             max_candidate_split_points: Option<usize>,
-            dataset_size: f64,
+            context: crate::loss::ScoreContext,
         ) -> Option<SplitPoint> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             ContinuousColumnSplitSearcher::new().search(
@@ -535,7 +534,7 @@ mod tests {
                 loss,
                 restrictions,
                 max_candidate_split_points,
-                dataset_size,
+                context,
             )
         }
     }
@@ -632,7 +631,7 @@ mod tests {
             None,
             None,
             &mut rng,
-            dataset.n_rows() as f64,
+            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
             Some(&strategy),
         );
 
@@ -667,7 +666,7 @@ mod tests {
             None,
             None,
             &mut rng,
-            5.0,
+            crate::ReferenceMeasure::Geometric.context(5.0),
         );
 
         assert!(result.is_some(), "should find a valid split");
@@ -695,7 +694,7 @@ mod tests {
             Some(1),
             None,
             &mut rng,
-            5.0,
+            crate::ReferenceMeasure::Geometric.context(5.0),
         );
 
         assert!(
@@ -717,7 +716,7 @@ mod tests {
             None,
             None,
             &mut rng,
-            dataset.n_rows() as f64,
+            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
             None,
         );
         assert!(!candidates.is_empty());
@@ -806,7 +805,7 @@ mod tests {
                 Some(1),
                 None,
                 &mut rng,
-                5.0,
+                crate::ReferenceMeasure::Geometric.context(5.0),
             ) {
                 if split.split_kind == SplitKind::YSplit {
                     saw_ysplit = true;

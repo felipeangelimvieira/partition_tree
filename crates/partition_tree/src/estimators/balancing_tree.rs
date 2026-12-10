@@ -40,6 +40,8 @@ pub struct BalancingPartitionTree {
     pub y_max_bins: Option<usize>,
     /// "conditional" normalizes each member for every X; "none" keeps raw leaf ratios.
     pub normalization: String,
+    /// Target measure used to order categorical splits and evaluate the objective.
+    pub reference_measure: crate::ReferenceMeasure,
     pub loss: Option<Box<dyn LossFunc>>,
     pub seed: Option<u64>,
     pub dtype_overrides: HashMap<String, LogicalDType>,
@@ -78,6 +80,7 @@ impl BalancingPartitionTree {
             x_max_bins: config.x_max_bins,
             y_max_bins: config.y_max_bins,
             normalization: "conditional".into(),
+            reference_measure: crate::ReferenceMeasure::Empirical,
             loss: None,
             seed: config.seed,
             dtype_overrides: HashMap::new(),
@@ -93,6 +96,7 @@ impl BalancingPartitionTree {
 
     pub(crate) fn build_config(&self) -> BalancingTreeBuilderConfig {
         BalancingTreeBuilderConfig {
+            reference: self.reference_measure,
             max_leaves: self.max_leaves,
             max_x_splits: self.max_x_splits,
             max_y_splits: self.max_y_splits,
@@ -128,8 +132,7 @@ impl BalancingPartitionTree {
     /// Validate the current configuration without fitting.
     pub fn build_config_for_validation(&self) -> Result<(), String> {
         self.normalization.parse::<DensityRatioNormalization>()?;
-        self.build_config()
-            .validate_with_loss(self.resolved_loss().as_ref())
+        self.build_config().validate()
     }
 
     fn fitted_parts(&self) -> Result<(&Tree, &ReferencePartitionSummary), PredictError> {
@@ -470,7 +473,7 @@ impl BalancingPartitionTree {
             .map_err(FitError::InvalidInput)?;
         let loss = self.resolved_loss();
         self.build_config()
-            .validate_with_loss(loss.as_ref())
+            .validate()
             .map_err(FitError::InvalidInput)?;
         let dataset = NativeDataset::training(x, y, weights, &self.dtype_overrides)
             .map_err(FitError::InvalidInput)?;
@@ -520,6 +523,7 @@ impl BalancingPartitionTree {
             x_max_bins: self.x_max_bins,
             y_max_bins: self.y_max_bins,
             normalization: self.normalization.clone(),
+            reference_measure: self.reference_measure,
             loss: self.loss.as_ref().map(|loss| loss.clone_box()),
             seed: self.seed,
             dtype_overrides: self.dtype_overrides.clone(),

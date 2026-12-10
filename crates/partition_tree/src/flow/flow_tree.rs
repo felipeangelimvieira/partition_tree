@@ -2058,7 +2058,7 @@ mod tests {
             &stats(&tree.nodes[split.parent_index]),
             &stats(&tree.nodes[split.left_child_index]),
             &stats(&tree.nodes[split.right_child_index]),
-            x.height() as f64,
+            crate::ReferenceMeasure::Geometric.context(x.height() as f64),
         );
         assert!((split.gain - expected).abs() < 1e-12);
     }
@@ -2101,7 +2101,7 @@ mod tests {
                 &stats(split.parent_index),
                 &stats(split.left_child_index),
                 &stats(split.right_child_index),
-                x.height() as f64,
+                crate::ReferenceMeasure::Geometric.context(x.height() as f64),
             );
             assert!((split.gain - expected).abs() <= 1e-12);
         }

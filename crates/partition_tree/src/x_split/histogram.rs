@@ -141,7 +141,7 @@ impl XSplitStrategy for HistogramXSplitStrategy {
         loss: &dyn LossFunc,
         restrictions: &SplitRestrictions,
         max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        context: crate::loss::ScoreContext,
     ) -> Option<SplitPoint> {
         let col_name = col.name();
         let (feature_index, feature) = self.bins.column_with_index(col_name)?;
@@ -263,7 +263,7 @@ impl XSplitStrategy for HistogramXSplitStrategy {
                     continue;
                 }
 
-                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, dataset_size);
+                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
                 if gain < restrictions.min_gain {
                     continue;
                 }
@@ -370,7 +370,7 @@ mod tests {
 
     #[typetag::serde(name = "HistogramZeroGainLoss")]
     impl LossFunc for ZeroGainLoss {
-        fn cell_loss(&self, _stats: &CellStats, _dataset_size: f64) -> f64 {
+        fn cell_loss(&self, _stats: &CellStats, _context: crate::loss::ScoreContext) -> f64 {
             0.0
         }
 
@@ -381,7 +381,7 @@ mod tests {
 
     #[typetag::serde(name = "HistogramPreferredLeftMassLoss")]
     impl LossFunc for PreferredLeftMassLoss {
-        fn cell_loss(&self, _stats: &CellStats, _dataset_size: f64) -> f64 {
+        fn cell_loss(&self, _stats: &CellStats, _context: crate::loss::ScoreContext) -> f64 {
             0.0
         }
 
@@ -390,7 +390,7 @@ mod tests {
             _parent: &CellStats,
             left: &CellStats,
             _right: &CellStats,
-            _dataset_size: f64,
+            _context: crate::loss::ScoreContext,
         ) -> f64 {
             1_000.0 - (left.w_x - self.preferred).abs()
         }
@@ -536,7 +536,7 @@ mod tests {
                 &loss,
                 &SplitRestrictions::default(),
                 None,
-                dataset.n_rows() as f64,
+                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
             )
             .expect("exact numeric X search should find a candidate")
     }
@@ -574,7 +574,7 @@ mod tests {
             loss,
             restrictions,
             max_candidate_split_points,
-            dataset.n_rows() as f64,
+            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
         )
     }
 
@@ -944,7 +944,12 @@ mod tests {
                 node.w_y,
                 node.cell.target_volume(),
             );
-            ConditionalLogLoss.gain(&parent, &left, &right, dataset.n_rows() as f64)
+            ConditionalLogLoss.gain(
+                &parent,
+                &left,
+                &right,
+                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
+            )
         };
         let right_gain = gain_for_direction(false);
         let left_gain = gain_for_direction(true);
@@ -1000,7 +1005,7 @@ mod tests {
                 &loss,
                 &restrictions,
                 None,
-                dataset.n_rows() as f64,
+                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
             )
             .unwrap();
         let mut winner_signature = None;
@@ -1016,7 +1021,7 @@ mod tests {
                     None,
                     None,
                     &mut rng,
-                    dataset.n_rows() as f64,
+                    crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
                     Some(&strategy),
                 )
                 .unwrap();
@@ -1136,7 +1141,7 @@ mod tests {
                 &loss,
                 &restrictions,
                 None,
-                dataset.n_rows() as f64,
+                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
             );
         let histogram = strategy.search(
             &node,
@@ -1146,7 +1151,7 @@ mod tests {
             &loss,
             &restrictions,
             None,
-            dataset.n_rows() as f64,
+            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
         );
 
         assert!(
@@ -1218,7 +1223,7 @@ mod tests {
                 &ConditionalLogLoss,
                 &SplitRestrictions::default(),
                 None,
-                dataset.n_rows() as f64,
+                crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
             );
             assert_eq!(
                 actual

@@ -159,6 +159,8 @@ pub struct PartitionForestParams {
     /// Minimum total samples in a parent to attempt a split.
     pub min_samples_split: f64,
     // Loss
+    /// Target measure used to order categorical splits and evaluate the objective.
+    pub reference_measure: crate::ReferenceMeasure,
     pub loss: Option<Box<dyn LossFunc>>,
 
     /// Base random seed. Tree `i` receives `base_seed + i`.
@@ -203,6 +205,7 @@ impl Clone for PartitionForestParams {
             min_volume_fraction: self.min_volume_fraction,
             max_depth: self.max_depth,
             min_samples_split: self.min_samples_split,
+            reference_measure: self.reference_measure,
             loss: self.loss.as_deref().map(LossFunc::clone_box),
             seed: self.seed,
             row_subsampling_per_tree: self.row_subsampling_per_tree,
@@ -237,6 +240,7 @@ impl fmt::Debug for PartitionForestParams {
             .field("min_volume_fraction", &self.min_volume_fraction)
             .field("max_depth", &self.max_depth)
             .field("min_samples_split", &self.min_samples_split)
+            .field("reference_measure", &self.reference_measure)
             .field("loss", &self.loss.as_ref().map(|_| "configured"))
             .field("seed", &self.seed)
             .field("row_subsampling_per_tree", &self.row_subsampling_per_tree)
@@ -271,6 +275,7 @@ impl PartialEq for PartitionForestParams {
             && self.min_volume_fraction == other.min_volume_fraction
             && self.max_depth == other.max_depth
             && self.min_samples_split == other.min_samples_split
+            && self.reference_measure == other.reference_measure
             && loss_params_equal(self.loss.as_deref(), other.loss.as_deref())
             && self.seed == other.seed
             && self.row_subsampling_per_tree == other.row_subsampling_per_tree
@@ -325,10 +330,14 @@ impl PartitionForest {
         row_subsampling_per_tree: Option<f64>,
         row_subsampling_per_tree_with_replacement: bool,
         col_subsample_per_node: Option<f64>,
-        loss: Option<Box<dyn LossFunc>>,
+        loss: Option<(crate::ReferenceMeasure, Box<dyn LossFunc>)>,
         seed: Option<usize>,
         dtype_overrides: HashMap<String, LogicalDType>,
     ) -> Self {
+        let (reference_measure, loss) = match loss {
+            Some((reference, loss)) => (reference, Some(loss)),
+            None => (crate::ReferenceMeasure::Geometric, None),
+        };
         Self::from_params(PartitionForestParams {
             n_estimators: n_estimators,
             max_leaves: max_leaves,
@@ -350,7 +359,8 @@ impl PartitionForest {
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
             dtype_overrides,
-            loss: loss,
+            reference_measure,
+            loss,
             seed: seed,
         })
     }
@@ -379,6 +389,7 @@ impl PartitionForest {
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
             dtype_overrides: HashMap::new(),
+            reference_measure: crate::ReferenceMeasure::Geometric,
             loss: None,
         })
     }
@@ -783,6 +794,7 @@ impl PartitionForest {
             .into_par_iter()
             .map(|idx| {
                 let config = TreeBuilderConfig {
+                    reference: config_template.reference,
                     max_leaves: config_template.max_leaves,
                     max_x_splits: config_template.max_x_splits,
                     max_y_splits: config_template.max_y_splits,
@@ -831,6 +843,7 @@ impl PartitionForest {
     /// Build a `TreeBuilderConfig` from our fields.
     fn build_config(&self) -> TreeBuilderConfig {
         TreeBuilderConfig {
+            reference: self.params.reference_measure,
             max_leaves: self.params.max_leaves,
             max_x_splits: self.params.max_x_splits,
             max_y_splits: self.params.max_y_splits,

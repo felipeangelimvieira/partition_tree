@@ -93,7 +93,8 @@ pub struct PartitionTreeParams {
     /// Bin budget per numeric feature. Used only when `x_split_backend` is
     /// [`XSplitBackend::Histogram`].
     pub x_max_bins: usize,
-    // Loss function to be used
+    /// Target measure used to order categorical splits and evaluate the objective.
+    pub reference_measure: crate::ReferenceMeasure,
     pub loss: Option<Box<dyn LossFunc>>,
     /// RNG seed for reproducible bootstrap / feature subsampling.
     pub seed: Option<u64>,
@@ -123,6 +124,7 @@ impl Clone for PartitionTreeParams {
             max_candidate_split_points: self.max_candidate_split_points,
             x_split_backend: self.x_split_backend,
             x_max_bins: self.x_max_bins,
+            reference_measure: self.reference_measure,
             loss: self.loss.as_deref().map(LossFunc::clone_box),
             seed: self.seed,
             dtype_overrides: self.dtype_overrides.clone(),
@@ -161,6 +163,7 @@ impl fmt::Debug for PartitionTreeParams {
             )
             .field("x_split_backend", &self.x_split_backend)
             .field("x_max_bins", &self.x_max_bins)
+            .field("reference_measure", &self.reference_measure)
             .field("loss", &self.loss.as_ref().map(|_| "configured"))
             .field("seed", &self.seed)
             .field("dtype_overrides", &self.dtype_overrides)
@@ -189,6 +192,7 @@ impl PartialEq for PartitionTreeParams {
             && self.max_candidate_split_points == other.max_candidate_split_points
             && self.x_split_backend == other.x_split_backend
             && self.x_max_bins == other.x_max_bins
+            && self.reference_measure == other.reference_measure
             && loss_params_equal(self.loss.as_deref(), other.loss.as_deref())
             && self.seed == other.seed
             && self.dtype_overrides == other.dtype_overrides
@@ -244,10 +248,14 @@ impl PartitionTree {
         row_subsampling_per_tree: Option<f64>,
         row_subsampling_per_tree_with_replacement: bool,
         col_subsample_per_node: Option<f64>,
-        loss: Option<Box<dyn LossFunc>>,
+        loss: Option<(crate::ReferenceMeasure, Box<dyn LossFunc>)>,
         seed: Option<u64>,
         dtype_overrides: HashMap<String, LogicalDType>,
     ) -> Self {
+        let (reference_measure, loss) = match loss {
+            Some((reference, loss)) => (reference, Some(loss)),
+            None => (crate::ReferenceMeasure::Geometric, None),
+        };
         Self::from_params(PartitionTreeParams {
             max_leaves,
             max_x_splits: None,
@@ -267,6 +275,7 @@ impl PartitionTree {
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
+            reference_measure,
             loss,
             seed,
             dtype_overrides,
@@ -294,6 +303,7 @@ impl PartitionTree {
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
+            reference_measure: crate::ReferenceMeasure::Geometric,
             loss: None,
             seed: None,
             dtype_overrides: HashMap::new(),
@@ -598,6 +608,7 @@ impl PartitionTree {
 
     fn build_config(&self) -> TreeBuilderConfig {
         TreeBuilderConfig {
+            reference: self.params.reference_measure,
             max_leaves: self.params.max_leaves,
             max_x_splits: self.params.max_x_splits,
             max_y_splits: self.params.max_y_splits,

@@ -35,7 +35,7 @@ pub(super) fn build_projected_tree(
     #[cfg(feature = "flow-fit-telemetry")] counters: Arc<RoundCounters>,
 ) -> Result<Tree, FitError> {
     let mut split_searcher = SplitSearcher::new(Arc::clone(&registry));
-    let dataset_size = dataset.n_rows() as f64;
+    let context = config.reference.context(dataset.n_rows() as f64);
     let mut rng = match config.seed {
         Some(seed) => StdRng::seed_from_u64(seed),
         None => StdRng::from_os_rng(),
@@ -90,7 +90,7 @@ pub(super) fn build_projected_tree(
             &config,
             col_subsample_per_node,
             &mut rng,
-            dataset_size,
+            context,
             target_policy,
             x_strategy,
             split_kinds,
@@ -179,7 +179,7 @@ pub(super) fn build_projected_tree(
                     &config,
                     col_subsample_per_node,
                     &mut rng,
-                    dataset_size,
+                    context,
                     target_policy,
                     x_strategy,
                     split_kinds,
@@ -205,7 +205,7 @@ pub(super) fn build_projected_tree(
                 &config,
                 col_subsample_per_node,
                 &mut rng,
-                dataset_size,
+                context,
                 target_policy,
                 x_strategy,
                 split_kinds,
@@ -240,7 +240,7 @@ fn candidate_for_node(
     config: &TreeBuilderConfig,
     col_subsample_per_node: Option<usize>,
     rng: &mut StdRng,
-    dataset_size: f64,
+    context: crate::loss::ScoreContext,
     target_policy: ProjectedTargetCandidatePolicy,
     x_strategy: Option<&dyn XSplitStrategy>,
     split_kinds: SplitKinds,
@@ -259,7 +259,7 @@ fn candidate_for_node(
             col_subsample_per_node,
             config.max_candidate_split_points,
             rng,
-            dataset_size,
+            context,
             x_strategy,
         )
     } else {
@@ -273,7 +273,7 @@ fn candidate_for_node(
             &config.restrictions,
             target_policy,
             config.max_candidate_split_points,
-            dataset_size,
+            context,
             #[cfg(feature = "flow-fit-telemetry")]
             counters,
         )? {
@@ -454,7 +454,7 @@ mod tests {
 
     #[typetag::serde(name = "ProjectedBuilderZeroGainLoss")]
     impl LossFunc for ZeroGainLoss {
-        fn cell_loss(&self, _stats: &CellStats, _dataset_size: f64) -> f64 {
+        fn cell_loss(&self, _stats: &CellStats, _context: crate::loss::ScoreContext) -> f64 {
             0.0
         }
 
@@ -668,7 +668,7 @@ mod tests {
             &stats(parent),
             &stats(left),
             &stats(right),
-            dataset.n_rows() as f64,
+            crate::ReferenceMeasure::Geometric.context(dataset.n_rows() as f64),
         );
         assert!((gain - record.gain).abs() < 1e-12);
     }

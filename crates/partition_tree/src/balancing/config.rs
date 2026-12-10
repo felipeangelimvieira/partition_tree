@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::binning::default_optional_max_bins;
-use crate::loss::LossFunc;
 use crate::split_result::SplitRestrictions;
 use crate::{DatasetView, SplitKind, validate_max_bins};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BalancingTreeBuilderConfig {
+    pub reference: crate::ReferenceMeasure,
     /// Maximum number of leaves. `None` means that growth has no explicit
     /// leaf-count bound and stops only when no admissible split remains.
     pub max_leaves: Option<usize>,
@@ -36,6 +36,7 @@ pub struct BalancingTreeBuilderConfig {
 impl Default for BalancingTreeBuilderConfig {
     fn default() -> Self {
         Self {
+            reference: crate::ReferenceMeasure::Empirical,
             max_leaves: None,
             max_x_splits: None,
             max_y_splits: None,
@@ -60,6 +61,9 @@ impl Default for BalancingTreeBuilderConfig {
 
 impl BalancingTreeBuilderConfig {
     pub fn validate(&self) -> Result<(), String> {
+        if self.reference != crate::ReferenceMeasure::Empirical {
+            return Err("unbounded balancing cells require an empirical Y measure".into());
+        }
         if self.max_leaves == Some(0) {
             return Err("max_leaves must be at least 1".to_string());
         }
@@ -102,22 +106,6 @@ impl BalancingTreeBuilderConfig {
             if let Some(value) = value {
                 validate_max_bins(name, value)?;
             }
-        }
-        Ok(())
-    }
-
-    /// Validate the config together with the loss it will be built with.
-    ///
-    /// Balancing cells are unbounded, so a loss measured against geometric
-    /// target volume would take `ln(inf)`. The loss must use an empirical Y measure.
-    pub fn validate_with_loss(&self, loss: &dyn LossFunc) -> Result<(), String> {
-        self.validate()?;
-        if !loss.uses_empirical_y_measure() {
-            return Err(
-                "unbounded balancing cells require a loss with an empirical Y measure \
-                 because their geometric target volume is infinite"
-                    .to_string(),
-            );
         }
         Ok(())
     }
