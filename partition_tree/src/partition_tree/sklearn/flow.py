@@ -79,6 +79,7 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
         row_subsampling_per_tree_with_replacement=False,
         max_candidate_split_points=None,
         min_samples_split=2.0,
+        split_selection="max_gain",
     ):
         """Initialize flow-partition-tree hyperparameters.
 
@@ -178,6 +179,8 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
             Fraction of the tree’s X columns sampled for each node. Counts round up.
         random_state : int or None, default=None
             Seed for stochastic components.
+        split_selection : {"max_gain", "uniform"}, default="max_gain"
+            Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
             X-split search backend. ``"histogram"`` affects ordered numeric X
             features only, using approximately equal-frequency bins fitted
@@ -234,6 +237,7 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
         self.boundaries_expansion_factor = boundaries_expansion_factor
         self.max_depth = max_depth
         self.max_leaves = max_leaves
+        self.split_selection = split_selection
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -288,6 +292,7 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
             boundaries_expansion_factor=self.boundaries_expansion_factor,
             max_depth=self.max_depth,
             max_leaves=self.max_leaves,
+            split_selection=self.split_selection,
             max_x_splits=self.max_x_splits,
             max_y_splits=self.max_y_splits,
             n_jobs=self.n_jobs,

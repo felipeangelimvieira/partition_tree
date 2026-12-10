@@ -3,11 +3,22 @@ use crate::loss::CellStats;
 use crate::split_result::{SplitOp, SplitPoint};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
+/// Policy for reducing the admitted split candidates at one leaf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SplitSelection {
     #[default]
     MaxGain,
     Uniform,
+}
+
+impl SplitSelection {
+    pub(crate) fn for_tree(self, rng: &StdRng) -> SelectionRequest {
+        let seed = match self {
+            Self::MaxGain => 0,
+            Self::Uniform => rng.clone().random(),
+        };
+        SelectionRequest { policy: self, seed }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]

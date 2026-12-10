@@ -140,6 +140,7 @@ impl From<SplitObjective> for Objective {
 }
 #[derive(Serialize, Deserialize)]
 struct Params {
+    split_selection: crate::SplitSelection,
     n_rounds: u64,
     n_members: u64,
     n_exhaustive_members: u64,
@@ -204,6 +205,7 @@ impl Params {
             min_gain: m.min_gain,
             min_volume_fraction: m.min_volume_fraction,
             max_candidate_split_points: m.max_candidate_split_points.map(|i| i as u64),
+            split_selection: m.split_selection,
             x_split_backend: m.x_split_backend.into(),
             x_max_bins: m.x_max_bins as u64,
             row_subsampling_per_tree: m.row_subsampling_per_tree,
@@ -247,6 +249,7 @@ impl Params {
             min_gain: self.min_gain,
             min_volume_fraction: self.min_volume_fraction,
             max_candidate_split_points: self.max_candidate_split_points.map(size).transpose()?,
+            split_selection: self.split_selection,
             x_split_backend: self.x_split_backend.into(),
             x_max_bins: size(self.x_max_bins)?,
             row_subsampling_per_tree: self.row_subsampling_per_tree,
@@ -675,7 +678,7 @@ impl Fitted {
     }
 }
 
-const SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 
 impl ModelPersistence for FlowPartitionTree {
     const MODEL_KIND: ModelKind = ModelKind::FlowPartitionTree;

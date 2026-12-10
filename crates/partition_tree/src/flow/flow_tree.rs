@@ -135,6 +135,8 @@ pub struct FlowPartitionTree {
     pub min_gain: f64,
     pub min_volume_fraction: f64,
     pub max_candidate_split_points: Option<usize>,
+    /// Policy for choosing among admitted splits at a leaf.
+    pub split_selection: crate::SplitSelection,
     pub x_split_backend: XSplitBackend,
     pub x_max_bins: usize,
     pub row_subsampling_per_tree: Option<f64>,
@@ -187,6 +189,7 @@ impl Default for FlowPartitionTree {
             min_gain: 0.0,
             min_volume_fraction: 0.0,
             max_candidate_split_points: None,
+            split_selection: Default::default(),
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
             row_subsampling_per_tree: None,
@@ -471,6 +474,7 @@ impl FlowPartitionTree {
         eta: f64,
     ) -> TreeBuilderConfig {
         let mut cfg = TreeBuilderConfig::default();
+        cfg.split_selection = self.split_selection;
         cfg.x_split_backend = self.x_split_backend;
         cfg.x_histogram.max_bins = self.x_max_bins;
         cfg.max_leaves = self.max_leaves;

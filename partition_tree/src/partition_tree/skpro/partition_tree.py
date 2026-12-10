@@ -93,6 +93,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         col_subsample_per_node=None,
         row_subsampling_per_tree=None,
         row_subsampling_per_tree_with_replacement=True,
+        split_selection="max_gain",
     ):
         """Create a skpro regression partition-tree model.
 
@@ -128,6 +129,8 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             Minimum parent mass required to attempt a split.
         max_candidate_split_points : int or None, default=None
             Optional cap on candidate feature thresholds.
+        split_selection : {"max_gain", "uniform"}, default="max_gain"
+            Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
             How feature (X) splits search for their threshold. ``"exact"``
             scans every distinct value; ``"histogram"`` pre-bins each numeric
@@ -153,6 +156,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         Both default to 0.1 boundary expansion and 0.0 joint child support.
         """
         self.max_leaves = max_leaves
+        self.split_selection = split_selection
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -192,6 +196,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             ),
             row_subsampling_per_tree_with_replacement=self.row_subsampling_per_tree_with_replacement,
             max_leaves=self._max_leaves,
+            split_selection=self.split_selection,
             max_x_splits=resolve_split_limit(self.max_x_splits, n_rows, "max_x_splits"),
             max_y_splits=resolve_split_limit(self.max_y_splits, n_rows, "max_y_splits"),
             n_jobs=self.n_jobs,
@@ -393,6 +398,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         max_x_splits=None,
         max_y_splits=None,
         n_jobs=None,
+        split_selection="max_gain",
     ):
         """Create a skpro probabilistic partition-tree forest.
 
@@ -430,6 +436,8 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             Fraction of features sampled per split.
         max_candidate_split_points : int or None, default=None
             Candidate threshold cap per feature.
+        split_selection : {"max_gain", "uniform"}, default="max_gain"
+            Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
             How feature (X) splits search for their threshold. ``"exact"``
             scans every distinct value; ``"histogram"`` pre-bins each numeric
@@ -457,6 +465,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         """
         self.n_estimators = n_estimators
         self.max_leaves = max_leaves
+        self.split_selection = split_selection
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -492,6 +501,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             PyPartitionForest,
             n_estimators=self.n_estimators,
             max_leaves=self._max_leaves,
+            split_selection=self.split_selection,
             max_x_splits=resolve_split_limit(self.max_x_splits, n_rows, "max_x_splits"),
             max_y_splits=resolve_split_limit(self.max_y_splits, n_rows, "max_y_splits"),
             n_jobs=self.n_jobs,

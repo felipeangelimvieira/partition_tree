@@ -19,6 +19,7 @@ several such laws when you want to reduce sensitivity to any one partition.
 
 ### Tuning
 
+- Choose the highest admitted gain at each leaf with `split_selection="max_gain"` (default), or sample uniformly among admitted splits with `"uniform"`.
 - Set `max_leaves` and `max_depth` to control overall complexity. Set `max_x_splits`
   to limit where the law can vary across features and `max_y_splits` to limit
   its outcome resolution.

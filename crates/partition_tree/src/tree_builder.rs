@@ -16,7 +16,6 @@
 //!
 //! See [`TreeBuilderConfig`] for tunable parameters and
 //! [`SplitRestrictions`] for per-split constraints.
-use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use crate::api::FitError;
@@ -28,9 +27,9 @@ use crate::dataset_view::DatasetView;
 use crate::dtype_plugin::DTypeRegistry;
 use crate::loss::LossFunc;
 use crate::node::Node;
-use crate::split_result::{CandidateSplit, SplitRestrictions};
-use crate::split_searcher::{SplitKinds, SplitSearcher, XSplitStrategy, sampled_feature_count};
-use crate::tree::{FittedNode, SplitRecord, Tree};
+use crate::split_result::SplitRestrictions;
+use crate::split_searcher::{SplitSearcher, XSplitStrategy, sampled_feature_count};
+use crate::tree::Tree;
 use crate::x_split::histogram::HistogramXSplitStrategy;
 use crate::x_split::{XHistogramConfig, XSplitBackend};
 
@@ -195,13 +194,7 @@ impl TreeBuilder {
             None => StdRng::from_os_rng(),
         };
 
-        let selection = crate::selection::SelectionRequest {
-            policy: self.config.split_selection,
-            seed: match self.config.split_selection {
-                crate::selection::SplitSelection::MaxGain => 0,
-                crate::selection::SplitSelection::Uniform => rand::Rng::random(&mut rng.clone()),
-            },
-        };
+        let selection = self.config.split_selection.for_tree(&rng);
 
         // 1. Create root cell from DTypeRegistry defaults
         let root_cell = self.create_root_cell(dataset);
@@ -227,272 +220,41 @@ impl TreeBuilder {
         let node_feature_count =
             sampled_feature_count(self.config.col_subsample_per_node, n_features);
 
-        // Arena of nodes (index-based)
-        let mut nodes: Vec<FittedNode> = Vec::new();
-        let mut build_nodes: Vec<Option<Node>> = Vec::new(); // parallel arena for builder state
-        let mut split_history: Vec<SplitRecord> = Vec::new();
-
-        // Push root as the first node
-        let root_fitted = FittedNode {
-            cell: root_node.cell.clone(),
-            w_xy: root_node.w_xy,
-            w_x: root_node.w_x,
-            w_y: root_node.w_y,
-            depth: root_node.depth,
-            parent: None,
-            left_child: None,
-            right_child: None,
-            is_leaf: true,
-            split_col: None,
-            split_kind: None,
-        };
-        nodes.push(root_fitted);
-        build_nodes.push(Some(root_node));
-        let mut node_strategies: Vec<Option<Arc<dyn XSplitStrategy>>> = vec![None];
-
-        // 3. Priority queue
-        let mut heap: BinaryHeap<CandidateSplit> = BinaryHeap::new();
-        let mut x_splits = 0_usize;
-        let mut y_splits = 0_usize;
-        let mut split_kinds = SplitKinds::from_limits(
-            self.config.max_x_splits,
-            x_splits,
-            self.config.max_y_splits,
-            y_splits,
-        );
-
-        // Try to find a split for root
-        if split_kinds.any()
-            && self
-                .config
-                .restrictions
-                .can_split(nodes[0].w_xy, nodes[0].depth)
-        {
-            if let Some(split) = split_searcher
-                .select(
-                    crate::split_searcher::NodeSearchContext {
-                        node: build_nodes[0].as_ref().unwrap(),
-                        dataset,
-                        loss: self.loss.as_ref(),
-                        restrictions: &self.config.restrictions,
-                        col_subsample_per_node: node_feature_count,
-                        max_candidate_split_points: self.config.max_candidate_split_points,
-                        context,
-                        x_strategy: node_strategies[0].as_deref().or(strategy),
-                        split_kinds,
-                        selection: selection.for_index(0 as u64),
-                    },
-                    &mut rng,
-                )
-                .split
-            {
-                heap.push(CandidateSplit {
-                    node_index: 0,
-                    split,
-                });
-            }
-        }
-
-        let mut n_leaves = 1_usize;
-
-        // 4. Best-first loop
-        while let Some(candidate) = heap.pop() {
-            // Check if we've reached the max leaves limit.
-            // Each split turns one leaf into a non-leaf and adds two new leaves
-            // (net gain of 1 leaf).
-            if n_leaves >= self.config.max_leaves {
-                break;
-            }
-
-            let parent_idx = candidate.node_index;
-
-            // Take the builder node out of the arena (it won't be needed after)
-            let parent_build_node = match build_nodes[parent_idx].take() {
-                Some(n) => n,
-                None => continue, // already split
-            };
-
-            let split = &candidate.split;
-            let parent_strategy = node_strategies[parent_idx].take();
-            let child_strategy = parent_strategy
-                .as_deref()
-                .or(strategy)
-                .and_then(|strategy| strategy.for_children(split.split_kind));
-            node_strategies.push(child_strategy.clone());
-            node_strategies.push(child_strategy);
-
-            // Create child cells via the dtype-erased SplitOp
-            let (left_cell, right_cell) = parent_build_node.cell.apply_split(
-                &split.col_name,
-                split.op.as_ref(),
-                split.none_to_left,
-            );
-
-            // Propagate sorted indices
-            let (left_build, right_build) =
-                parent_build_node.into_children(split, dataset, left_cell, right_cell);
-
-            // Allocate child indices
-            let left_idx = nodes.len();
-            let right_idx = left_idx + 1;
-
-            // Create fitted nodes
-            let left_fitted = FittedNode {
-                cell: left_build.cell.clone(),
-                w_xy: left_build.w_xy,
-                w_x: left_build.w_x,
-                w_y: left_build.w_y,
-                depth: left_build.depth,
-                parent: Some(parent_idx),
-                left_child: None,
-                right_child: None,
-                is_leaf: true,
-                split_col: None,
-                split_kind: None,
-            };
-            let right_fitted = FittedNode {
-                cell: right_build.cell.clone(),
-                w_xy: right_build.w_xy,
-                w_x: right_build.w_x,
-                w_y: right_build.w_y,
-                depth: right_build.depth,
-                parent: Some(parent_idx),
-                left_child: None,
-                right_child: None,
-                is_leaf: true,
-                split_col: None,
-                split_kind: None,
-            };
-
-            nodes.push(left_fitted);
-            nodes.push(right_fitted);
-
-            // Update parent
-            nodes[parent_idx].left_child = Some(left_idx);
-            nodes[parent_idx].right_child = Some(right_idx);
-            nodes[parent_idx].is_leaf = false;
-            nodes[parent_idx].split_col = Some(split.col_name.clone());
-            nodes[parent_idx].split_kind = Some(split.split_kind);
-
-            // Record the split
-            split_history.push(SplitRecord {
-                parent_index: parent_idx,
-                col_name: split.col_name.clone(),
-                split_kind: split.split_kind,
-                gain: split.gain,
-                left_child_index: left_idx,
-                right_child_index: right_idx,
-            });
-
-            match split.split_kind {
-                crate::split_result::SplitKind::XSplit => x_splits += 1,
-                crate::split_result::SplitKind::YSplit => y_splits += 1,
-            }
-
-            // n_leaves: we removed 1 leaf (parent) and added 2 (children)
-            n_leaves += 1;
-
-            // Store build nodes
-            build_nodes.push(Some(left_build));
-            build_nodes.push(Some(right_build));
-
-            let remaining_kinds = SplitKinds::from_limits(
-                self.config.max_x_splits,
-                x_splits,
-                self.config.max_y_splits,
-                y_splits,
-            );
-            if remaining_kinds != split_kinds {
-                split_kinds = remaining_kinds;
-                heap.clear();
-                if !split_kinds.any() {
-                    break;
-                }
-                for leaf_idx in 0..build_nodes.len() {
-                    let Some(leaf_node) = build_nodes[leaf_idx].as_ref() else {
-                        continue;
-                    };
-                    if self
-                        .config
-                        .restrictions
-                        .can_split(nodes[leaf_idx].w_xy, nodes[leaf_idx].depth)
-                        && let Some(leaf_split) = split_searcher
-                            .select(
-                                crate::split_searcher::NodeSearchContext {
-                                    node: leaf_node,
-                                    dataset,
-                                    loss: self.loss.as_ref(),
-                                    restrictions: &self.config.restrictions,
-                                    col_subsample_per_node: node_feature_count,
-                                    max_candidate_split_points: self
-                                        .config
-                                        .max_candidate_split_points,
-                                    context,
-                                    x_strategy: node_strategies[leaf_idx].as_deref().or(strategy),
-                                    split_kinds,
-                                    selection: selection.for_index(leaf_idx as u64),
-                                },
-                                &mut rng,
-                            )
-                            .split
-                    {
-                        heap.push(CandidateSplit {
-                            node_index: leaf_idx,
-                            split: leaf_split,
-                        });
-                    }
-                }
-                continue;
-            }
-
-            // Search for best splits on children and push to heap
-            for child_idx in [left_idx, right_idx] {
-                let child_node = build_nodes[child_idx].as_ref().unwrap();
-                if self
-                    .config
-                    .restrictions
-                    .can_split(nodes[child_idx].w_xy, nodes[child_idx].depth)
-                {
-                    if let Some(child_split) = split_searcher
+        let result = crate::growth::best_first(
+            root_node,
+            None::<Arc<dyn XSplitStrategy>>,
+            &self.config,
+            |index, node, inherited, kinds| {
+                Ok::<_, std::convert::Infallible>(
+                    split_searcher
                         .select(
                             crate::split_searcher::NodeSearchContext {
-                                node: child_node,
+                                node,
                                 dataset,
                                 loss: self.loss.as_ref(),
                                 restrictions: &self.config.restrictions,
                                 col_subsample_per_node: node_feature_count,
                                 max_candidate_split_points: self.config.max_candidate_split_points,
                                 context,
-                                x_strategy: node_strategies[child_idx].as_deref().or(strategy),
-                                split_kinds,
-                                selection: selection.for_index(child_idx as u64),
+                                x_strategy: inherited.as_deref().or(strategy),
+                                split_kinds: kinds,
+                                selection: selection.for_index(index as u64),
                             },
                             &mut rng,
                         )
-                        .split
-                    {
-                        heap.push(CandidateSplit {
-                            node_index: child_idx,
-                            split: child_split,
-                        });
-                    }
-                }
-            }
-        }
-
-        // 5. Collect leaf indices
-        let leaves: Vec<usize> = nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.is_leaf)
-            .map(|(i, _)| i)
-            .collect();
-
-        Tree {
-            nodes,
-            leaves,
-            split_history,
-        }
+                        .split,
+                )
+            },
+            |node, inherited, split, left_cell, right_cell| {
+                let child_strategy = inherited
+                    .as_deref()
+                    .or(strategy)
+                    .and_then(|strategy| strategy.for_children(split.split_kind));
+                let (left, right) = node.into_children(split, dataset, left_cell, right_cell);
+                Ok(((left, child_strategy.clone()), (right, child_strategy)))
+            },
+        );
+        result.unwrap_or_else(|never| match never {})
     }
 
     /// Build the root cell with default rules for all columns.
@@ -1014,6 +776,7 @@ mod tests {
     fn fit_scale_with_split_budgets(
         x0: &[f64],
         target: &[f64],
+        split_selection: crate::SplitSelection,
         max_x_splits: Option<usize>,
         max_y_splits: Option<usize>,
     ) -> Tree {
@@ -1031,6 +794,7 @@ mod tests {
         let dataset = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let config = TreeBuilderConfig {
             max_leaves: 12,
+            split_selection,
             max_x_splits,
             max_y_splits,
             boundaries_expansion_factor: 0.0,
@@ -1053,27 +817,37 @@ mod tests {
     #[test]
     fn split_budgets_leave_the_other_tree_builder_side_enabled() {
         let (x0, y) = make_scale_data();
-        let y_only = fit_scale_with_split_budgets(&x0, &y, Some(0), None);
-        let x_only = fit_scale_with_split_budgets(&x0, &y, None, Some(0));
-        let neither = fit_scale_with_split_budgets(&x0, &y, Some(0), Some(0));
+        for policy in [
+            crate::SplitSelection::MaxGain,
+            crate::SplitSelection::Uniform,
+        ] {
+            let y_only = fit_scale_with_split_budgets(&x0, &y, policy, Some(0), None);
+            let x_only = fit_scale_with_split_budgets(&x0, &y, policy, None, Some(0));
+            let neither = fit_scale_with_split_budgets(&x0, &y, policy, Some(0), Some(0));
 
-        assert_eq!(count_xsplits(&y_only), 0);
-        assert!(count_ysplits(&y_only) > 0);
-        assert_eq!(count_ysplits(&x_only), 0);
-        assert!(count_xsplits(&x_only) > 0);
-        assert!(neither.split_history.is_empty());
+            assert_eq!(count_xsplits(&y_only), 0);
+            assert!(count_ysplits(&y_only) > 0);
+            assert_eq!(count_ysplits(&x_only), 0);
+            assert!(count_xsplits(&x_only) > 0);
+            assert!(neither.split_history.is_empty());
+        }
     }
 
     #[test]
     fn tree_builder_split_budgets_are_global_per_kind() {
         let (x0, y) = make_scale_data();
-        let x_capped = fit_scale_with_split_budgets(&x0, &y, Some(1), None);
-        let y_capped = fit_scale_with_split_budgets(&x0, &y, None, Some(1));
+        for policy in [
+            crate::SplitSelection::MaxGain,
+            crate::SplitSelection::Uniform,
+        ] {
+            let x_capped = fit_scale_with_split_budgets(&x0, &y, policy, Some(1), None);
+            let y_capped = fit_scale_with_split_budgets(&x0, &y, policy, None, Some(1));
 
-        assert_eq!(count_xsplits(&x_capped), 1);
-        assert!(count_ysplits(&x_capped) > 0);
-        assert_eq!(count_ysplits(&y_capped), 1);
-        assert!(count_xsplits(&y_capped) > 0);
+            assert_eq!(count_xsplits(&x_capped), 1);
+            assert!(count_ysplits(&x_capped) > 0);
+            assert_eq!(count_ysplits(&y_capped), 1);
+            assert!(count_xsplits(&y_capped) > 0);
+        }
     }
 
     /// The `ConditionalLogLoss` split gain is invariant under an affine rescale

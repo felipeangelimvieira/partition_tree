@@ -363,6 +363,23 @@ fn parse_max_bins(name: &str, value: i64) -> PyResult<usize> {
     Ok(value)
 }
 
+fn parse_split_selection(value: &str) -> PyResult<partition_tree::SplitSelection> {
+    match value {
+        "max_gain" => Ok(partition_tree::SplitSelection::MaxGain),
+        "uniform" => Ok(partition_tree::SplitSelection::Uniform),
+        other => Err(PyValueError::new_err(format!(
+            "Invalid split_selection '{other}'. Supported values are 'max_gain' and 'uniform'."
+        ))),
+    }
+}
+
+fn split_selection_name(value: partition_tree::SplitSelection) -> &'static str {
+    match value {
+        partition_tree::SplitSelection::MaxGain => "max_gain",
+        partition_tree::SplitSelection::Uniform => "uniform",
+    }
+}
+
 fn parse_x_split_backend(value: &str) -> PyResult<partition_tree::x_split::XSplitBackend> {
     match value {
         "exact" => Ok(partition_tree::x_split::XSplitBackend::Exact),
@@ -690,6 +707,18 @@ pub struct PyPartitionTree {
 
 #[pymethods]
 impl PyPartitionTree {
+    #[getter]
+    fn split_selection(&self) -> &'static str {
+        split_selection_name(self.inner.params().split_selection)
+    }
+
+    #[setter]
+    fn set_split_selection(&mut self, value: &str) -> PyResult<()> {
+        let selection = parse_split_selection(value)?;
+        self.inner.set_split_selection(selection);
+        Ok(())
+    }
+
     /// Export a canonical model artifact shared with Rust services.
     #[pyo3(signature = (profile="production"))]
     pub fn to_bytes<'py>(&self, py: Python<'py>, profile: &str) -> PyResult<Bound<'py, PyBytes>> {
@@ -766,6 +795,7 @@ impl PyPartitionTree {
         max_x_splits = None,
         max_y_splits = None,
         n_jobs = None,
+        split_selection="max_gain",
     ))]
     pub fn new(
         py: Python<'_>,
@@ -790,6 +820,7 @@ impl PyPartitionTree {
         max_x_splits: Option<usize>,
         max_y_splits: Option<usize>,
         n_jobs: Option<i64>,
+        split_selection: &str,
     ) -> PyResult<Self> {
         let x_split_backend = parse_x_split_backend(&x_split_backend)?;
         let x_max_bins = parse_max_bins("x_max_bins", x_max_bins)?;
@@ -816,6 +847,7 @@ impl PyPartitionTree {
         inner.params_mut().max_candidate_split_points = max_candidate_split_points;
         inner.params_mut().x_split_backend = x_split_backend;
         inner.params_mut().x_max_bins = x_max_bins;
+        inner.set_split_selection(parse_split_selection(split_selection)?);
         inner.params_mut().max_x_splits = max_x_splits;
         inner.params_mut().max_y_splits = max_y_splits;
         inner.params_mut().n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs)
@@ -1107,6 +1139,18 @@ pub struct PyPartitionForest {
 
 #[pymethods]
 impl PyPartitionForest {
+    #[getter]
+    fn split_selection(&self) -> &'static str {
+        split_selection_name(self.inner.params().split_selection)
+    }
+
+    #[setter]
+    fn set_split_selection(&mut self, value: &str) -> PyResult<()> {
+        let selection = parse_split_selection(value)?;
+        self.inner.set_split_selection(selection);
+        Ok(())
+    }
+
     /// Export a canonical model artifact shared with Rust services.
     #[pyo3(signature = (profile="production"))]
     pub fn to_bytes<'py>(&self, py: Python<'py>, profile: &str) -> PyResult<Bound<'py, PyBytes>> {
@@ -1185,6 +1229,7 @@ impl PyPartitionForest {
         max_x_splits = None,
         max_y_splits = None,
         n_jobs = None,
+        split_selection="max_gain",
     ))]
     pub fn new(
         py: Python<'_>,
@@ -1210,6 +1255,7 @@ impl PyPartitionForest {
         max_x_splits: Option<usize>,
         max_y_splits: Option<usize>,
         n_jobs: Option<i64>,
+        split_selection: &str,
     ) -> PyResult<Self> {
         let x_split_backend = parse_x_split_backend(&x_split_backend)?;
         let x_max_bins = parse_max_bins("x_max_bins", x_max_bins)?;
@@ -1237,6 +1283,7 @@ impl PyPartitionForest {
         inner.params_mut().max_candidate_split_points = max_candidate_split_points;
         inner.params_mut().x_split_backend = x_split_backend;
         inner.params_mut().x_max_bins = x_max_bins;
+        inner.set_split_selection(parse_split_selection(split_selection)?);
         inner.params_mut().max_x_splits = max_x_splits;
         inner.params_mut().max_y_splits = max_y_splits;
         inner.params_mut().n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs)
@@ -1690,6 +1737,18 @@ pub struct PyBalancingPartitionTree {
 
 #[pymethods]
 impl PyBalancingPartitionTree {
+    #[getter]
+    fn split_selection(&self) -> &'static str {
+        split_selection_name(self.inner.split_selection)
+    }
+
+    #[setter]
+    fn set_split_selection(&mut self, value: &str) -> PyResult<()> {
+        let selection = parse_split_selection(value)?;
+        self.inner.split_selection = selection;
+        Ok(())
+    }
+
     fn fitted_feature_names(&self) -> PyResult<Vec<String>> {
         balancing_feature_names(self.inner.schema.as_deref())
     }
@@ -1750,7 +1809,7 @@ impl PyBalancingPartitionTree {
         seed=None, max_leaves=None, min_samples_x=1.0, min_samples_y=1.0,
         min_samples_split=0.0, loss=None, dtype_overrides=None,
         x_max_bins=Some(256), y_max_bins=Some(256), normalization="conditional".to_string(),
-        max_x_splits=None, max_y_splits=None, n_jobs=None
+        max_x_splits=None, max_y_splits=None, n_jobs=None, split_selection="max_gain"
     ))]
     pub fn new(
         py: Python<'_>,
@@ -1775,12 +1834,14 @@ impl PyBalancingPartitionTree {
         max_x_splits: Option<usize>,
         max_y_splits: Option<usize>,
         n_jobs: Option<i64>,
+        split_selection: &str,
     ) -> PyResult<Self> {
         let loss_obj = parse_loss(loss)?;
         let mut inner = BalancingPartitionTree::with_defaults();
         inner.n_jobs = partition_tree::parallelism::WorkerBudget::new(n_jobs)
             .map_err(PyValueError::new_err)?;
         inner.max_leaves = max_leaves;
+        inner.split_selection = parse_split_selection(split_selection)?;
         inner.max_x_splits = max_x_splits;
         inner.max_y_splits = max_y_splits;
         inner.max_exploration_rounds = max_exploration_rounds;
@@ -1989,6 +2050,18 @@ pub struct PyBalancingPartitionForest {
 
 #[pymethods]
 impl PyBalancingPartitionForest {
+    #[getter]
+    fn split_selection(&self) -> &'static str {
+        split_selection_name(self.inner.split_selection)
+    }
+
+    #[setter]
+    fn set_split_selection(&mut self, value: &str) -> PyResult<()> {
+        let selection = parse_split_selection(value)?;
+        self.inner.split_selection = selection;
+        Ok(())
+    }
+
     fn fitted_feature_names(&self) -> PyResult<Vec<String>> {
         balancing_feature_names(self.inner.schema.as_deref())
     }
@@ -2049,7 +2122,7 @@ impl PyBalancingPartitionForest {
         max_candidate_split_points=None, seed=None, max_leaves=None,
         min_samples_x=1.0, min_samples_y=1.0, min_samples_split=0.0,
         loss=None, dtype_overrides=None, x_max_bins=Some(256), y_max_bins=Some(256), normalization="conditional".to_string(), mean="arithmetic".to_string(),
-        max_x_splits=None, max_y_splits=None, n_jobs=None
+        max_x_splits=None, max_y_splits=None, n_jobs=None, split_selection="max_gain"
     ))]
     pub fn new(
         py: Python<'_>,
@@ -2076,6 +2149,7 @@ impl PyBalancingPartitionForest {
         max_x_splits: Option<usize>,
         max_y_splits: Option<usize>,
         n_jobs: Option<i64>,
+        split_selection: &str,
     ) -> PyResult<Self> {
         if n_estimators == 0 {
             return Err(PyValueError::new_err("n_estimators must be positive"));
@@ -2086,6 +2160,7 @@ impl PyBalancingPartitionForest {
             .map_err(PyValueError::new_err)?;
         inner.n_estimators = n_estimators;
         inner.max_leaves = max_leaves;
+        inner.split_selection = parse_split_selection(split_selection)?;
         inner.max_x_splits = max_x_splits;
         inner.max_y_splits = max_y_splits;
         inner.max_exploration_rounds = max_exploration_rounds;
@@ -2800,6 +2875,18 @@ pub struct PyFlowPartitionTree {
 
 #[pymethods]
 impl PyFlowPartitionTree {
+    #[getter]
+    fn split_selection(&self) -> &'static str {
+        split_selection_name(self.inner.split_selection)
+    }
+
+    #[setter]
+    fn set_split_selection(&mut self, value: &str) -> PyResult<()> {
+        let selection = parse_split_selection(value)?;
+        self.inner.split_selection = selection;
+        Ok(())
+    }
+
     #[pyo3(signature = (profile="production"))]
     pub fn to_bytes<'py>(&self, py: Python<'py>, profile: &str) -> PyResult<Bound<'py, PyBytes>> {
         let bytes = self
@@ -2862,7 +2949,7 @@ impl PyFlowPartitionTree {
         validation_criterion="nll".to_string(),
         objective=default_split_objective_py(), leaf_density_floor=0.0,
         split_gain_mode="unconstrained".to_string(),
-        max_x_splits=None, max_y_splits=None, member_pair_budget=Some(32), n_jobs=None, col_subsample_per_tree=None
+        max_x_splits=None, max_y_splits=None, member_pair_budget=Some(32), n_jobs=None, col_subsample_per_tree=None, split_selection="max_gain"
     ))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -2902,6 +2989,7 @@ impl PyFlowPartitionTree {
         member_pair_budget: Option<i64>,
         n_jobs: Option<i64>,
         col_subsample_per_tree: Option<f64>,
+        split_selection: &str,
     ) -> PyResult<Self> {
         let dtype_overrides = parse_dtype_overrides(py, dtype_overrides)?;
         let objective = parse_split_objective(py, objective)?;
@@ -3053,6 +3141,7 @@ impl PyFlowPartitionTree {
                 dtype_overrides,
                 max_depth,
                 max_leaves: max_leaves.unwrap_or(usize::MAX),
+                split_selection: parse_split_selection(split_selection)?,
                 max_x_splits,
                 max_y_splits,
                 min_samples_xy,

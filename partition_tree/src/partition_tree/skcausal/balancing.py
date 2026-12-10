@@ -154,6 +154,9 @@ class BalancingPartitionTreeDensity(
     their moments and category masses are unnormalized. Undetermined cells
     and targets outside fitted support retain the unit-ratio convention.
 
+    ``split_selection="max_gain"`` chooses the highest admitted gain.
+    ``"uniform"`` samples an admitted split during exploitation.
+
     The sample minima accept counts or ``"sqrt"``, ``"log"``, ``"log2"``
     and ``"log10"``. Python uses the full fitting row count. For
     ``row_subsampling_per_tree``, Python converts the named count to a
@@ -188,12 +191,14 @@ class BalancingPartitionTreeDensity(
         max_x_splits="sqrt2",
         max_y_splits="sqrt4",
         n_jobs=None,
+        split_selection="max_gain",
     ):
         self.max_exploration_rounds = max_exploration_rounds
         self.min_samples_xy = min_samples_xy
         self.min_gain = min_gain
         self.max_depth = max_depth
         self.max_leaves = max_leaves
+        self.split_selection = split_selection
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -219,6 +224,7 @@ class BalancingPartitionTreeDensity(
             min_gain=self.min_gain,
             max_depth=self._resolved_max_depth,
             max_leaves=self.max_leaves,
+            split_selection=self.split_selection,
             max_x_splits=resolve_split_limit(self.max_x_splits, n_samples, "max_x_splits"),
             max_y_splits=resolve_split_limit(self.max_y_splits, n_samples, "max_y_splits"),
             n_jobs=self.n_jobs,
@@ -287,6 +293,9 @@ class BalancingPartitionForestDensity(
     one against the treatment marginal; their moments and category masses
     are unnormalized. Targets outside fitted support retain the unit ratio.
 
+    ``split_selection="max_gain"`` chooses the highest admitted gain.
+    ``"uniform"`` samples an admitted split during exploitation.
+
     The sample minima accept counts or ``"sqrt"``, ``"log"``, ``"log2"``
     and ``"log10"``. Python uses the full fitting row count. For
     ``row_subsampling_per_tree``, Python converts the named count to a
@@ -323,6 +332,7 @@ class BalancingPartitionForestDensity(
         max_x_splits="sqrt2",
         max_y_splits="sqrt4",
         n_jobs=None,
+        split_selection="max_gain",
     ):
         self.n_estimators = n_estimators
         self.max_exploration_rounds = max_exploration_rounds
@@ -330,6 +340,7 @@ class BalancingPartitionForestDensity(
         self.min_gain = min_gain
         self.max_depth = max_depth
         self.max_leaves = max_leaves
+        self.split_selection = split_selection
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -357,6 +368,7 @@ class BalancingPartitionForestDensity(
             min_gain=self.min_gain,
             max_depth=self._resolved_max_depth,
             max_leaves=self.max_leaves,
+            split_selection=self.split_selection,
             max_x_splits=resolve_split_limit(self.max_x_splits, n_samples, "max_x_splits"),
             max_y_splits=resolve_split_limit(self.max_y_splits, n_samples, "max_y_splits"),
             n_jobs=self.n_jobs,

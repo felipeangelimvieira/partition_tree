@@ -71,18 +71,6 @@ impl SplitKinds {
         allow_y: true,
     };
 
-    pub(crate) fn from_limits(
-        max_x_splits: Option<usize>,
-        x_splits: usize,
-        max_y_splits: Option<usize>,
-        y_splits: usize,
-    ) -> Self {
-        Self {
-            allow_x: max_x_splits.map_or(true, |limit| x_splits < limit),
-            allow_y: max_y_splits.map_or(true, |limit| y_splits < limit),
-        }
-    }
-
     pub(crate) fn any(self) -> bool {
         self.allow_x || self.allow_y
     }

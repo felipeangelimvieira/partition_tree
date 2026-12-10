@@ -64,6 +64,8 @@ pub struct BalancingPartitionForest {
     pub y_max_bins: Option<usize>,
     /// "conditional" normalizes members per X; "xy" normalizes final weights on training pairs.
     pub normalization: String,
+    /// Policy for choosing among admitted splits at a leaf.
+    pub split_selection: crate::SplitSelection,
     /// Target measure used to order categorical splits and evaluate the objective.
     pub reference_measure: crate::ReferenceMeasure,
     pub loss: Option<Box<dyn LossFunc>>,
@@ -111,6 +113,7 @@ impl BalancingPartitionForest {
             mean: "arithmetic".into(),
             target_reference: None,
             xy_weight_mean: 1.0,
+            split_selection: Default::default(),
             reference_measure: crate::ReferenceMeasure::Empirical,
             loss: None,
             seed: Some(42),
@@ -126,7 +129,7 @@ impl BalancingPartitionForest {
 
     fn build_config(&self) -> BalancingTreeBuilderConfig {
         BalancingTreeBuilderConfig {
-            split_selection: Default::default(),
+            split_selection: self.split_selection,
             reference: self.reference_measure,
             max_leaves: self.max_leaves,
             max_x_splits: self.max_x_splits,
@@ -919,6 +922,7 @@ impl BalancingPartitionForest {
             mean: self.mean.clone(),
             xy_weight_mean: 1.0,
             target_reference: Some(Arc::new(TargetReference::empirical(&dataset))),
+            split_selection: self.split_selection,
             reference_measure: self.reference_measure,
             loss: self.loss.as_ref().map(|loss| loss.clone_box()),
             seed: self.seed,

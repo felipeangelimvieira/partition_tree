@@ -126,7 +126,7 @@ fn partition_tree_production_round_trip_preserves_predictions_and_params() {
     ));
     let metadata = ArtifactMetadata::inspect(&bytes).unwrap();
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
-    assert_eq!(metadata.model_schema_version, 2);
+    assert_eq!(metadata.model_schema_version, 3);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
 }
 
@@ -1012,13 +1012,13 @@ fn partition_tree_fixture_preserves_predictions_and_metadata() {
 
     assert_eq!(PARTITION_TREE_FIXTURE.len(), 296);
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
-    assert_eq!(metadata.model_schema_version, 2);
+    assert_eq!(metadata.model_schema_version, 3);
     assert_eq!(metadata.encoding, Encoding::Bincode1FixintLittleEndian);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
     assert_eq!(metadata.compression, Compression::Zstd3);
     assert_eq!(metadata.encoded_len, 256);
-    assert_eq!(metadata.decoded_len, 742);
-    assert_eq!(metadata.checksum, 0xebfa7300);
+    assert_eq!(metadata.decoded_len, 746);
+    assert_eq!(metadata.checksum, 0x1eb67c88);
     assert_released_tree_params(&restored);
     assert_eq!(
         restored
@@ -1130,13 +1130,13 @@ fn partition_forest_fixture_preserves_predictions_and_metadata() {
     .unwrap();
     assert_eq!(PARTITION_FOREST_FIXTURE.len(), 505);
     assert_eq!(metadata.model_kind, ModelKind::PartitionForest);
-    assert_eq!(metadata.model_schema_version, 2);
+    assert_eq!(metadata.model_schema_version, 3);
     assert_eq!(metadata.encoding, Encoding::Bincode1FixintLittleEndian);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
     assert_eq!(metadata.compression, Compression::Zstd3);
     assert_eq!(metadata.encoded_len, 465);
-    assert_eq!(metadata.decoded_len, 2523);
-    assert_eq!(metadata.checksum, 0x057135be);
+    assert_eq!(metadata.decoded_len, 2527);
+    assert_eq!(metadata.checksum, 0xf124119a);
     assert_released_forest_params(&restored);
     assert_eq!(
         restored

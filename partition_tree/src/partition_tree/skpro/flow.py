@@ -100,6 +100,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         member_pair_budget: Optional[int] = 32,
         n_jobs=None,
         col_subsample_per_tree=None,
+        split_selection="max_gain",
     ):
         """Create a skpro probabilistic flow-partition-tree regressor.
 
@@ -201,6 +202,8 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             Maximum number of candidate split points evaluated per column.
         min_samples_split : float or str, default=2.0
             Minimum parent mass required before attempting a split.
+        split_selection : {"max_gain", "uniform"}, default="max_gain"
+            Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
             X-split search backend. ``"histogram"`` affects ordered numeric X
             features only, using approximately equal-frequency bins fitted
@@ -257,6 +260,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         self.boundaries_expansion_factor = boundaries_expansion_factor
         self.max_depth = max_depth
         self.max_leaves = max_leaves
+        self.split_selection = split_selection
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -313,6 +317,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             boundaries_expansion_factor=self.boundaries_expansion_factor,
             max_depth=self.max_depth,
             max_leaves=self.max_leaves,
+            split_selection=self.split_selection,
             max_x_splits=self.max_x_splits,
             max_y_splits=self.max_y_splits,
             n_jobs=self.n_jobs,

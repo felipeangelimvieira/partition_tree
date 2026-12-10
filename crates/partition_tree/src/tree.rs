@@ -185,6 +185,29 @@ pub struct FittedNode {
 }
 
 impl FittedNode {
+    pub(crate) fn leaf(
+        cell: &Cell,
+        w_xy: f64,
+        w_x: f64,
+        w_y: f64,
+        depth: usize,
+        parent: Option<usize>,
+    ) -> Self {
+        Self {
+            cell: cell.clone(),
+            w_xy,
+            w_x,
+            w_y,
+            depth,
+            parent,
+            left_child: None,
+            right_child: None,
+            is_leaf: true,
+            split_col: None,
+            split_kind: None,
+        }
+    }
+
     /// Conditional density estimate: $\hat{f}(y|x) = w_{xy} / (w_x \cdot V_{\text{target}})$.
     ///
     /// Returns `0.0` when `w_x` or the target volume is non-positive.

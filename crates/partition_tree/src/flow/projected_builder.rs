@@ -1,6 +1,5 @@
 //! Best-first tree growth for projected interval outcomes.
 
-use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use crate::api::FitError;
@@ -14,9 +13,9 @@ use crate::loss::LossFunc;
 use crate::node::{Node, SortedIndices};
 use crate::rule::DynRule;
 use crate::rules::ContinuousInterval;
-use crate::split_result::{CandidateSplit, SplitKind, SplitPoint};
+use crate::split_result::{SplitKind, SplitPoint};
 use crate::split_searcher::{SplitKinds, SplitSearcher, XSplitStrategy, sampled_feature_count};
-use crate::tree::{FittedNode, SplitRecord, Tree};
+use crate::tree::Tree;
 use crate::tree_builder::TreeBuilderConfig;
 
 use super::flow_target_name;
@@ -41,13 +40,7 @@ pub(super) fn build_projected_tree(
         None => StdRng::from_os_rng(),
     };
 
-    let selection = crate::selection::SelectionRequest {
-        policy: config.split_selection,
-        seed: match config.split_selection {
-            crate::selection::SplitSelection::MaxGain => 0,
-            crate::selection::SplitSelection::Uniform => rand::Rng::random(&mut rng.clone()),
-        },
-    };
+    let selection = config.split_selection.for_tree(&rng);
     let mut root_cell = Cell::new();
     for column in dataset.columns() {
         let rule: Box<dyn DynRule> = if column.name() == flow_target_name() {
@@ -80,134 +73,13 @@ pub(super) fn build_projected_tree(
         split_searcher.sample_tree_features(dataset, config.col_subsample_per_tree, &mut rng);
     let col_subsample_per_node = sampled_feature_count(config.col_subsample_per_node, n_features);
 
-    let mut nodes = vec![fitted_node(&root, None)];
-    let mut build_nodes = vec![Some(root)];
-    let mut split_history = Vec::new();
-    let mut heap = BinaryHeap::new();
-    let mut x_splits = 0_usize;
-    let mut y_splits = 0_usize;
-    let mut split_kinds =
-        SplitKinds::from_limits(config.max_x_splits, x_splits, config.max_y_splits, y_splits);
-    if split_kinds.any() {
-        if let Some(split) = candidate_for_node(
-            build_nodes[0].as_ref().unwrap(),
-            dataset,
-            &split_searcher,
-            loss,
-            &config,
-            col_subsample_per_node,
-            &mut rng,
-            context,
-            target_policy,
-            x_strategy,
-            split_kinds,
-            selection.for_index(0),
-            #[cfg(feature = "flow-fit-telemetry")]
-            Arc::clone(&counters),
-        )? {
-            heap.push(CandidateSplit {
-                node_index: 0,
-                split,
-            });
-        }
-    }
-
-    let mut n_leaves = 1;
-    while let Some(candidate) = heap.pop() {
-        if n_leaves >= config.max_leaves {
-            break;
-        }
-        let parent_index = candidate.node_index;
-        let Some(parent) = build_nodes[parent_index].take() else {
-            continue;
-        };
-        let split = candidate.split;
-        let (left_cell, right_cell) =
-            parent
-                .cell
-                .apply_split(&split.col_name, split.op.as_ref(), split.none_to_left);
-        let (left, right) = if split.split_kind == SplitKind::YSplit {
-            propagate_projected_y(
-                &parent,
-                &split,
-                dataset,
-                left_cell,
-                right_cell,
-                #[cfg(feature = "flow-fit-telemetry")]
-                Arc::clone(&counters),
-            )?
-        } else {
-            let weights = dataset.node_weights(&parent)?;
-            parent.into_children(&split, &weights, left_cell, right_cell)
-        };
-
-        let left_index = nodes.len();
-        let right_index = left_index + 1;
-        nodes.push(fitted_node(&left, Some(parent_index)));
-        nodes.push(fitted_node(&right, Some(parent_index)));
-        nodes[parent_index].left_child = Some(left_index);
-        nodes[parent_index].right_child = Some(right_index);
-        nodes[parent_index].is_leaf = false;
-        nodes[parent_index].split_col = Some(split.col_name.clone());
-        nodes[parent_index].split_kind = Some(split.split_kind);
-        let split_kind = split.split_kind;
-        split_history.push(SplitRecord {
-            parent_index,
-            col_name: split.col_name,
-            split_kind: split.split_kind,
-            gain: split.gain,
-            left_child_index: left_index,
-            right_child_index: right_index,
-        });
-        match split_kind {
-            SplitKind::XSplit => x_splits += 1,
-            SplitKind::YSplit => y_splits += 1,
-        }
-        build_nodes.push(Some(left));
-        build_nodes.push(Some(right));
-        n_leaves += 1;
-
-        let remaining_kinds =
-            SplitKinds::from_limits(config.max_x_splits, x_splits, config.max_y_splits, y_splits);
-        if remaining_kinds != split_kinds {
-            split_kinds = remaining_kinds;
-            heap.clear();
-            if !split_kinds.any() {
-                break;
-            }
-            for leaf_index in 0..build_nodes.len() {
-                let Some(leaf) = build_nodes[leaf_index].as_ref() else {
-                    continue;
-                };
-                if let Some(split) = candidate_for_node(
-                    leaf,
-                    dataset,
-                    &split_searcher,
-                    loss,
-                    &config,
-                    col_subsample_per_node,
-                    &mut rng,
-                    context,
-                    target_policy,
-                    x_strategy,
-                    split_kinds,
-                    selection.for_index(leaf_index as u64),
-                    #[cfg(feature = "flow-fit-telemetry")]
-                    Arc::clone(&counters),
-                )? {
-                    heap.push(CandidateSplit {
-                        node_index: leaf_index,
-                        split,
-                    });
-                }
-            }
-            continue;
-        }
-
-        for child_index in [left_index, right_index] {
-            let child = build_nodes[child_index].as_ref().unwrap();
-            if let Some(split) = candidate_for_node(
-                child,
+    crate::growth::best_first(
+        root,
+        (),
+        &config,
+        |index, node, (), kinds| {
+            candidate_for_node(
+                node,
                 dataset,
                 &split_searcher,
                 loss,
@@ -217,28 +89,30 @@ pub(super) fn build_projected_tree(
                 context,
                 target_policy,
                 x_strategy,
-                split_kinds,
-                selection.for_index(child_index as u64),
+                kinds,
+                selection.for_index(index as u64),
                 #[cfg(feature = "flow-fit-telemetry")]
                 Arc::clone(&counters),
-            )? {
-                heap.push(CandidateSplit {
-                    node_index: child_index,
+            )
+        },
+        |parent, (), split, left_cell, right_cell| {
+            let (left, right) = if split.split_kind == SplitKind::YSplit {
+                propagate_projected_y(
+                    &parent,
                     split,
-                });
-            }
-        }
-    }
-    let leaves = nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, node)| node.is_leaf.then_some(index))
-        .collect();
-    Ok(Tree {
-        nodes,
-        leaves,
-        split_history,
-    })
+                    dataset,
+                    left_cell,
+                    right_cell,
+                    #[cfg(feature = "flow-fit-telemetry")]
+                    Arc::clone(&counters),
+                )?
+            } else {
+                let weights = dataset.node_weights(&parent)?;
+                parent.into_children(split, &weights, left_cell, right_cell)
+            };
+            Ok(((left, ()), (right, ())))
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -257,9 +131,6 @@ fn candidate_for_node(
     selection: crate::selection::SelectionRequest,
     #[cfg(feature = "flow-fit-telemetry")] counters: Arc<RoundCounters>,
 ) -> Result<Option<SplitPoint>, FitError> {
-    if !config.restrictions.can_split(node.w_xy, node.depth) {
-        return Ok(None);
-    }
     let x = if split_kinds.allow_x {
         let weights = dataset.node_weights(node)?;
         searcher.select(
@@ -300,22 +171,6 @@ fn candidate_for_node(
         Default::default()
     };
     Ok(selection.merge([x, y]).split)
-}
-
-fn fitted_node(node: &Node, parent: Option<usize>) -> FittedNode {
-    FittedNode {
-        cell: node.cell.clone(),
-        w_xy: node.w_xy,
-        w_x: node.w_x,
-        w_y: node.w_y,
-        depth: node.depth,
-        parent,
-        left_child: None,
-        right_child: None,
-        is_leaf: true,
-        split_col: None,
-        split_kind: None,
-    }
 }
 
 fn propagate_projected_y(
@@ -679,7 +534,7 @@ mod tests {
         let parent = &tree.nodes[record.parent_index];
         let left = &tree.nodes[record.left_child_index];
         let right = &tree.nodes[record.right_child_index];
-        let stats = |node: &FittedNode| {
+        let stats = |node: &crate::FittedNode| {
             CellStats::new(node.w_xy, node.w_x, node.w_y, node.cell.target_volume())
         };
         let gain = LossFunc::gain(

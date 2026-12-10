@@ -21,6 +21,7 @@ treatments. The worked example shows how the ratio enters stabilized weighting.
 
 ### Tuning
 
+- Choose the highest admitted gain at each leaf with `split_selection="max_gain"` (default), or sample uniformly among admitted splits with `"uniform"`. The exploration budget and cyclic coordinate schedule govern fallback splits.
 - `max_exploration_rounds` bounds alternating exploratory partition rounds.
   The X/Y split budgets count exploratory splits.
 - `min_samples_x` and `min_samples_y` set covariate and treatment support

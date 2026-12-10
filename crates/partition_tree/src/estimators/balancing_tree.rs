@@ -40,6 +40,8 @@ pub struct BalancingPartitionTree {
     pub y_max_bins: Option<usize>,
     /// "conditional" normalizes each member for every X; "none" keeps raw leaf ratios.
     pub normalization: String,
+    /// Policy for choosing among admitted splits at a leaf.
+    pub split_selection: crate::SplitSelection,
     /// Target measure used to order categorical splits and evaluate the objective.
     pub reference_measure: crate::ReferenceMeasure,
     pub loss: Option<Box<dyn LossFunc>>,
@@ -80,6 +82,7 @@ impl BalancingPartitionTree {
             x_max_bins: config.x_max_bins,
             y_max_bins: config.y_max_bins,
             normalization: "conditional".into(),
+            split_selection: Default::default(),
             reference_measure: crate::ReferenceMeasure::Empirical,
             loss: None,
             seed: config.seed,
@@ -96,7 +99,7 @@ impl BalancingPartitionTree {
 
     pub(crate) fn build_config(&self) -> BalancingTreeBuilderConfig {
         BalancingTreeBuilderConfig {
-            split_selection: Default::default(),
+            split_selection: self.split_selection,
             reference: self.reference_measure,
             max_leaves: self.max_leaves,
             max_x_splits: self.max_x_splits,
@@ -524,6 +527,7 @@ impl BalancingPartitionTree {
             x_max_bins: self.x_max_bins,
             y_max_bins: self.y_max_bins,
             normalization: self.normalization.clone(),
+            split_selection: self.split_selection,
             reference_measure: self.reference_measure,
             loss: self.loss.as_ref().map(|loss| loss.clone_box()),
             seed: self.seed,

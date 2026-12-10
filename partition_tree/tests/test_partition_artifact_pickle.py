@@ -39,7 +39,7 @@ def _assert_production_metadata(
     assert metadata == {
         "container_version": 0,
         "model_kind": kind,
-        "model_schema_version": 2,
+        "model_schema_version": 3,
         "encoding": "bincode1_fixint_little_endian",
         "compression": "zstd3",
         "profile": "production",
@@ -49,7 +49,7 @@ def _assert_production_metadata(
     }
     assert int.from_bytes(state[8:10], "little") == 0
     assert int.from_bytes(state[10:12], "little") == kind_id
-    assert int.from_bytes(state[12:16], "little") == 2
+    assert int.from_bytes(state[12:16], "little") == 3
     assert state[16:20] == bytes((0, 1, 0, 0))
     assert len(state) == HEADER_LEN + encoded_len
     assert encoded_len < decoded_len
@@ -302,3 +302,89 @@ def test_flow_pickle_rebuilds_quantized_diagnostics_from_native_artifact(framewo
     for name in fitted_attributes:
         assert getattr(restored, name) == getattr(model, name)
     np.testing.assert_allclose(restored.predict(X), model.predict(X))
+
+
+@pytest.mark.parametrize(
+    "name, options",
+    [
+        ("PyPartitionTree", {}),
+        ("PyPartitionForest", {"n_estimators": 3}),
+        ("PyBalancingPartitionTree", {}),
+        ("PyBalancingPartitionForest", {"n_estimators": 3}),
+        ("PyFlowPartitionTree", {"n_members": 1, "n_rounds": 2, "validation_fraction": None}),
+    ],
+)
+def test_native_split_selection_round_trip(name, options):
+    import pyo3_partition_tree as native
+
+    cls = getattr(native, name)
+    settings = dict(max_leaves=6, seed=29, n_jobs=1, **options)
+    best = cls(**settings)
+    assert best.split_selection == "max_gain"
+    model = cls(split_selection="uniform", **settings)
+    with pytest.raises(ValueError, match="split_selection"):
+        model.split_selection = "unknown"
+    assert model.split_selection == "uniform"
+    with pytest.raises(ValueError, match="split_selection"):
+        cls(split_selection="unknown")
+
+    values = np.arange(60, dtype=float)
+    x = pl.DataFrame({"x": values})
+    y = pl.DataFrame({"target": np.sin(values / 9) + values / 30})
+    best.fit(x, y, None)
+    model.fit(x, y, None)
+    expected = model.predict_density(x, y)
+    assert not np.allclose(best.predict_density(x, y), expected)
+    restored = cls.from_bytes(model.to_bytes())
+    assert restored.split_selection == "uniform"
+    np.testing.assert_array_equal(restored.predict_density(x, y), expected)
+    restored.fit(x, y, None)
+    np.testing.assert_array_equal(restored.predict_density(x, y), expected)
+
+    restored.split_selection = "max_gain"
+    np.testing.assert_array_equal(restored.predict_density(x, y), expected)
+    restored.fit(x, y, None)
+    np.testing.assert_array_equal(restored.predict_density(x, y), best.predict_density(x, y))
+
+
+@pytest.mark.parametrize(
+    "framework, name",
+    [
+        ("sklearn", "PartitionTreeClassifier"),
+        ("sklearn", "PartitionForestClassifier"),
+        ("sklearn", "PartitionTreeRegressor"),
+        ("sklearn", "PartitionForestRegressor"),
+        ("sklearn", "FlowPartitionTreeRegressor"),
+        ("skpro", "PartitionTreeRegressor"),
+        ("skpro", "PartitionForestRegressor"),
+        ("skpro", "FlowPartitionTreeRegressor"),
+        ("skcausal", "BalancingPartitionTreeDensity"),
+        ("skcausal", "BalancingPartitionForestDensity"),
+    ],
+)
+def test_adapter_split_selection_clone(framework, name):
+    from importlib import import_module
+
+    from sklearn.base import clone
+
+    import pandas as pd
+
+    cls = getattr(import_module(f"partition_tree.{framework}"), name)
+    options = {"n_jobs": 1, "max_leaves": 4}
+    if "Forest" in name:
+        options["n_estimators"] = 2
+    if "Flow" in name:
+        options.update(n_rounds=2, n_members=1)
+    estimator = cls(**options)
+    assert estimator.get_params()["split_selection"] == "max_gain"
+    estimator.set_params(split_selection="uniform")
+    copied = clone(estimator)
+    assert copied.get_params()["split_selection"] == "uniform"
+    values = np.arange(32, dtype=float)
+    x = pd.DataFrame({"x": values})
+    if "Classifier" in name:
+        y = values % 2
+    else:
+        y = pd.DataFrame({"target": np.sin(values / 9)})
+    copied.fit(x, y)
+    assert getattr(copied, copied._artifact_backend).split_selection == "uniform"

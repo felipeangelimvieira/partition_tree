@@ -9,12 +9,13 @@ use rayon::prelude::*;
 use crate::cell::Cell;
 use crate::dataset_view::{DatasetView, LogicalDType};
 use crate::dtype_plugin::DTypeRegistry;
+use crate::growth::GrowingTree;
 use crate::loss::LossFunc;
 use crate::node::Node;
 use crate::rules::{ContinuousInterval, IntegerInterval};
 use crate::split_result::{SplitKind, SplitPoint};
 use crate::split_searcher::SplitKinds;
-use crate::tree::{FittedNode, SplitRecord, Tree};
+use crate::tree::{FittedNode, Tree};
 
 use super::exploration::{
     ExplorationCandidate, GainCandidate, GainSelection, ascending_joint_rows,
@@ -67,22 +68,11 @@ impl LeafState {
     }
 
     fn fitted(&self, parent: Option<usize>) -> FittedNode {
-        let (w_xy, w_x, w_y, depth) = match self {
-            Self::Sorted(node) => (node.w_xy, node.w_x, node.w_y, node.depth),
-            Self::Histograms(leaf) => (leaf.w_xy, leaf.w_x, leaf.w_y, leaf.depth),
-        };
-        FittedNode {
-            cell: self.cell().clone(),
-            w_xy,
-            w_x,
-            w_y,
-            depth,
-            parent,
-            left_child: None,
-            right_child: None,
-            is_leaf: true,
-            split_col: None,
-            split_kind: None,
+        match self {
+            Self::Sorted(node) => node.fitted(parent),
+            Self::Histograms(leaf) => FittedNode::leaf(
+                &leaf.cell, leaf.w_xy, leaf.w_x, leaf.w_y, leaf.depth, parent,
+            ),
         }
     }
 }
@@ -154,13 +144,7 @@ impl BalancingTreeBuilder {
             Some(seed) => StdRng::seed_from_u64(seed),
             None => StdRng::from_os_rng(),
         };
-        let selection = crate::selection::SelectionRequest {
-            policy: self.config.split_selection,
-            seed: match self.config.split_selection {
-                crate::selection::SplitSelection::MaxGain => 0,
-                crate::selection::SplitSelection::Uniform => rand::Rng::random(&mut rng.clone()),
-            },
-        };
+        let selection = self.config.split_selection.for_tree(&rng);
         let order = CoordinateOrder::interleaved(dataset);
         let root_cell = self.create_root_cell(dataset)?;
         let root_node = match self.config.row_subsampling_per_tree {
@@ -191,18 +175,14 @@ impl BalancingTreeBuilder {
             None => LeafState::Sorted(root_node),
         };
 
-        let mut nodes = vec![root.fitted(None)];
+        let mut tree = GrowingTree::new(
+            root.fitted(None),
+            self.config.max_x_splits,
+            self.config.max_y_splits,
+        );
         let mut build_nodes = vec![Some(root)];
-        let mut split_history = Vec::new();
-        let mut leaf_count = 1_usize;
         let mut exploration_rounds = 0_usize;
-
-        let mut x_splits = 0;
-        let mut y_splits = 0;
-        let remaining_kinds = |x, y| {
-            SplitKinds::from_limits(self.config.max_x_splits, x, self.config.max_y_splits, y)
-        };
-        let mut kinds = remaining_kinds(x_splits, y_splits);
+        let mut kinds = tree.kinds();
         let leaf_cap = self.config.max_leaves.unwrap_or(usize::MAX);
         let mut gain_queue = BinaryHeap::new();
         let mut conditional = BTreeMap::new();
@@ -225,9 +205,10 @@ impl BalancingTreeBuilder {
             &mut exploration_queue,
         );
 
-        while leaf_count < leaf_cap && kinds.any() {
+        while tree.leaf_count() < leaf_cap && kinds.any() {
             while gain_queue.peek().is_some_and(|candidate| {
-                !nodes[candidate.node_index].is_leaf || !kinds.allows(candidate.split.split_kind)
+                !tree.nodes[candidate.node_index].is_leaf
+                    || !kinds.allows(candidate.split.split_kind)
             }) {
                 gain_queue.pop();
             }
@@ -257,7 +238,7 @@ impl BalancingTreeBuilder {
                     let Some(pending) = exploration_queue.pop_front() else {
                         break None;
                     };
-                    if !nodes[pending.node_index].is_leaf {
+                    if !tree.nodes[pending.node_index].is_leaf {
                         continue;
                     }
                     let leaf = build_nodes[pending.node_index]
@@ -307,12 +288,17 @@ impl BalancingTreeBuilder {
                 candidate
             };
 
-            match candidate.split.split_kind {
-                SplitKind::XSplit => x_splits += 1,
-                SplitKind::YSplit => y_splits += 1,
-            }
             conditional.remove(&candidate.node_index);
-            let remaining = remaining_kinds(x_splits, y_splits);
+            let child_cursor = order.next_opposite_cursor(candidate.coordinate_position);
+            let children = self.execute_split(
+                candidate.node_index,
+                candidate.split,
+                dataset,
+                growth.as_ref(),
+                &mut tree,
+                &mut build_nodes,
+            )?;
+            let remaining = tree.kinds();
             if remaining != kinds {
                 gain_queue.extend(
                     std::mem::take(&mut conditional)
@@ -321,17 +307,6 @@ impl BalancingTreeBuilder {
                 );
             }
             kinds = remaining;
-            let child_cursor = order.next_opposite_cursor(candidate.coordinate_position);
-            let children = self.execute_split(
-                candidate.node_index,
-                candidate.split,
-                dataset,
-                growth.as_ref(),
-                &mut nodes,
-                &mut build_nodes,
-                &mut split_history,
-            )?;
-            leaf_count += 1;
             for child_index in [children.0, children.1] {
                 self.enqueue_leaf_candidates(
                     child_index,
@@ -353,17 +328,8 @@ impl BalancingTreeBuilder {
             }
         }
 
-        let leaves = nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, node)| node.is_leaf.then_some(index))
-            .collect();
         Ok(BuiltBalancingTree {
-            tree: Tree {
-                nodes,
-                leaves,
-                split_history,
-            },
+            tree: tree.finish(),
             coordinate_order: order,
         })
     }
@@ -479,9 +445,8 @@ impl BalancingTreeBuilder {
         split: SplitPoint,
         dataset: &dyn DatasetView,
         growth: Option<&HistogramGrowth>,
-        nodes: &mut Vec<FittedNode>,
+        tree: &mut GrowingTree,
         build_nodes: &mut Vec<Option<LeafState>>,
-        split_history: &mut Vec<SplitRecord>,
     ) -> Result<(usize, usize), String> {
         let parent = build_nodes[parent_index]
             .take()
@@ -502,23 +467,12 @@ impl BalancingTreeBuilder {
                 (LeafState::Histograms(left), LeafState::Histograms(right))
             }
         };
-        let left_index = nodes.len();
-        let right_index = left_index + 1;
-        nodes.push(left.fitted(Some(parent_index)));
-        nodes.push(right.fitted(Some(parent_index)));
-        nodes[parent_index].left_child = Some(left_index);
-        nodes[parent_index].right_child = Some(right_index);
-        nodes[parent_index].is_leaf = false;
-        nodes[parent_index].split_col = Some(split.col_name.clone());
-        nodes[parent_index].split_kind = Some(split.split_kind);
-        split_history.push(SplitRecord {
+        let (left_index, right_index) = tree.commit(
             parent_index,
-            col_name: split.col_name,
-            split_kind: split.split_kind,
-            gain: split.gain,
-            left_child_index: left_index,
-            right_child_index: right_index,
-        });
+            split,
+            left.fitted(Some(parent_index)),
+            right.fitted(Some(parent_index)),
+        );
         build_nodes.push(Some(left));
         build_nodes.push(Some(right));
         Ok((left_index, right_index))

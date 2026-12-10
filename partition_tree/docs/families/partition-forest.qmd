@@ -15,6 +15,7 @@ tuple.
 
 ### Tuning
 
+- Choose the highest admitted gain at each leaf with `split_selection="max_gain"` (default), or sample uniformly among admitted splits with `"uniform"`.
 - `n_estimators` sets the number of trees. Depth, leaf, and X/Y split limits
   govern each member separately.
 - `row_subsampling_per_tree` sets the root sample size.

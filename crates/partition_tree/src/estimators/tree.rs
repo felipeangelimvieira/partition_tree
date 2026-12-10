@@ -93,6 +93,8 @@ pub struct PartitionTreeParams {
     /// Bin budget per numeric feature. Used only when `x_split_backend` is
     /// [`XSplitBackend::Histogram`].
     pub x_max_bins: usize,
+    /// Policy for choosing among admitted splits at a leaf.
+    pub split_selection: crate::SplitSelection,
     /// Target measure used to order categorical splits and evaluate the objective.
     pub reference_measure: crate::ReferenceMeasure,
     pub loss: Option<Box<dyn LossFunc>>,
@@ -124,6 +126,7 @@ impl Clone for PartitionTreeParams {
             max_candidate_split_points: self.max_candidate_split_points,
             x_split_backend: self.x_split_backend,
             x_max_bins: self.x_max_bins,
+            split_selection: self.split_selection,
             reference_measure: self.reference_measure,
             loss: self.loss.as_deref().map(LossFunc::clone_box),
             seed: self.seed,
@@ -163,6 +166,7 @@ impl fmt::Debug for PartitionTreeParams {
             )
             .field("x_split_backend", &self.x_split_backend)
             .field("x_max_bins", &self.x_max_bins)
+            .field("split_selection", &self.split_selection)
             .field("reference_measure", &self.reference_measure)
             .field("loss", &self.loss.as_ref().map(|_| "configured"))
             .field("seed", &self.seed)
@@ -192,6 +196,7 @@ impl PartialEq for PartitionTreeParams {
             && self.max_candidate_split_points == other.max_candidate_split_points
             && self.x_split_backend == other.x_split_backend
             && self.x_max_bins == other.x_max_bins
+            && self.split_selection == other.split_selection
             && self.reference_measure == other.reference_measure
             && loss_params_equal(self.loss.as_deref(), other.loss.as_deref())
             && self.seed == other.seed
@@ -275,6 +280,7 @@ impl PartitionTree {
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
+            split_selection: Default::default(),
             reference_measure,
             loss,
             seed,
@@ -303,6 +309,7 @@ impl PartitionTree {
             max_candidate_split_points: None,
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
+            split_selection: Default::default(),
             reference_measure: crate::ReferenceMeasure::Geometric,
             loss: None,
             seed: None,
@@ -341,6 +348,11 @@ impl PartitionTree {
 
     pub fn params(&self) -> &PartitionTreeParams {
         &self.params
+    }
+
+    /// Choose the split policy for the next fit. Existing predictions use the fitted tree.
+    pub fn set_split_selection(&mut self, policy: crate::SplitSelection) {
+        self.params.split_selection = policy;
     }
 
     pub fn params_mut(&mut self) -> &mut PartitionTreeParams {
@@ -608,7 +620,7 @@ impl PartitionTree {
 
     fn build_config(&self) -> TreeBuilderConfig {
         TreeBuilderConfig {
-            split_selection: Default::default(),
+            split_selection: self.params.split_selection,
             reference: self.params.reference_measure,
             max_leaves: self.params.max_leaves,
             max_x_splits: self.params.max_x_splits,

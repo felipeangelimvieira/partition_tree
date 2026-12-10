@@ -132,6 +132,7 @@ impl PartitionForestParamsV0 {
             ));
         }
         Ok(PartitionForestParams {
+            split_selection: Default::default(),
             reference_measure: Default::default(),
             max_x_splits: None,
             max_y_splits: None,
@@ -323,6 +324,7 @@ impl ArtifactV0 {
         }
         let mut params = self.params.into_runtime(options, budget)?;
         fit.restore(
+            &mut params.split_selection,
             &mut params.reference_measure,
             &mut params.max_x_splits,
             &mut params.max_y_splits,
@@ -349,6 +351,7 @@ impl ModelPersistence for PartitionForest {
         let artifact = ArtifactV0::try_from_runtime(self, options)?;
         let params = self.params();
         let fit = FitOptions::from_runtime(
+            params.split_selection,
             params.reference_measure,
             params.max_x_splits,
             params.max_y_splits,

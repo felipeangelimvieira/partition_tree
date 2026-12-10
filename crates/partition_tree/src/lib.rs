@@ -70,6 +70,7 @@ pub mod dtype_plugin;
 pub mod estimators;
 pub mod flow;
 pub mod frame;
+mod growth;
 pub mod interaction;
 pub mod learning_rate;
 pub mod loss;
@@ -92,6 +93,7 @@ pub mod x_split;
 
 pub use api::{FitError, PredictError};
 pub use frame::PTFrame;
+pub use selection::SplitSelection;
 
 /// Loss function trait and built-in implementations.
 pub use loss::{

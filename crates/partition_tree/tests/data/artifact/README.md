@@ -1,5 +1,7 @@
 # Model artifact fixtures
 
+All five schema 3 fixtures store the maximum-gain split selection policy.
+
 ## `partition_tree.bin`
 
 - Source model: `max_leaves=3`, `boundaries_expansion_factor=0.1`,
@@ -10,14 +12,14 @@
   `col_subsample_per_node=None`, `max_candidate_split_points=None`, exact X backend,
   `x_max_bins=256`, `loss=ConditionalLogLoss`, `seed=7`, and no dtype
   overrides.
-- Header: container version 0, model schema version 2, Partition Tree kind, fixed-int
+- Header: container version 0, model schema version 3, Partition Tree kind, fixed-int
   little-endian bincode 1, Zstd level 3, Production profile.
 - Total artifact length: 296 bytes.
 - Stored compressed payload length: 256 bytes.
-- Decoded uncompressed payload length: 742 bytes.
-- Stored-payload CRC32C: `ebfa7300`; full-artifact CRC32C: `14dd4843`.
+- Decoded uncompressed payload length: 746 bytes.
+- Stored-payload CRC32C: `1eb67c88`; full-artifact CRC32C: `cd3f1c09`.
 - SHA-256:
-  `f50c1603d03f9cb5ae978e18a0e8e1632327d5b2a5a4fbb45451ce0098c983a3`.
+  `afe5443f49c79b6f6f8841690db1bda7c4159402299b3c24e4434e865af32443`.
 - Query `x=[0.5,2.5]` retains prediction bits
   `[4603174215131657667,4603174215131657667]`, total-mass bits
   `[4605681218924227242;2]`, both exact ordered density-segment bit triples,
@@ -39,14 +41,14 @@
   `row_subsampling_per_tree_with_replacement=true`, `col_subsample_per_node=None`,
   `max_candidate_split_points=None`, exact X backend, `x_max_bins=256`,
   `loss=ConditionalLogLoss`, `seed=19`, and no dtype overrides.
-- Header: container version 0, model schema version 2, Partition Forest kind, fixed-int
+- Header: container version 0, model schema version 3, Partition Forest kind, fixed-int
   little-endian bincode 1, Zstd level 3, Production profile.
 - Total artifact length: 505 bytes.
 - Stored compressed payload length: 465 bytes.
-- Decoded uncompressed payload length: 2523 bytes.
-- Stored-payload CRC32C: `057135be`; full-artifact CRC32C: `092cfc9e`.
+- Decoded uncompressed payload length: 2527 bytes.
+- Stored-payload CRC32C: `f124119a`; full-artifact CRC32C: `06e45804`.
 - SHA-256:
-  `32e49cecb041b4ea0e66277935f7ac7a17bf02669fed3d41150648805577fb83`.
+  `56d4583dcc65b8e3b55e4a638476a4145e891e93b6f2b694c0ac955ed08e7966`.
 - Query `x=[-0.1,0.25,2.25,3.0]` retains predictions
   `[red,red,blue,blue]`, the `[blue,red]` category order, exact one-hot
   probability bits, and each ordered member's arena-node apply result

@@ -119,6 +119,12 @@ pub struct Node {
 }
 
 impl Node {
+    pub(crate) fn fitted(&self, parent: Option<usize>) -> crate::tree::FittedNode {
+        crate::tree::FittedNode::leaf(
+            &self.cell, self.w_xy, self.w_x, self.w_y, self.depth, parent,
+        )
+    }
+
     /// Create the root node from a dataset view with uniform index sets.
     ///
     /// All rows belong to the root node's X, Y, and XY sets.

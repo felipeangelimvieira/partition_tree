@@ -159,6 +159,8 @@ pub struct PartitionForestParams {
     /// Minimum total samples in a parent to attempt a split.
     pub min_samples_split: f64,
     // Loss
+    /// Policy for choosing among admitted splits at a leaf.
+    pub split_selection: crate::SplitSelection,
     /// Target measure used to order categorical splits and evaluate the objective.
     pub reference_measure: crate::ReferenceMeasure,
     pub loss: Option<Box<dyn LossFunc>>,
@@ -205,6 +207,7 @@ impl Clone for PartitionForestParams {
             min_volume_fraction: self.min_volume_fraction,
             max_depth: self.max_depth,
             min_samples_split: self.min_samples_split,
+            split_selection: self.split_selection,
             reference_measure: self.reference_measure,
             loss: self.loss.as_deref().map(LossFunc::clone_box),
             seed: self.seed,
@@ -240,6 +243,7 @@ impl fmt::Debug for PartitionForestParams {
             .field("min_volume_fraction", &self.min_volume_fraction)
             .field("max_depth", &self.max_depth)
             .field("min_samples_split", &self.min_samples_split)
+            .field("split_selection", &self.split_selection)
             .field("reference_measure", &self.reference_measure)
             .field("loss", &self.loss.as_ref().map(|_| "configured"))
             .field("seed", &self.seed)
@@ -275,6 +279,7 @@ impl PartialEq for PartitionForestParams {
             && self.min_volume_fraction == other.min_volume_fraction
             && self.max_depth == other.max_depth
             && self.min_samples_split == other.min_samples_split
+            && self.split_selection == other.split_selection
             && self.reference_measure == other.reference_measure
             && loss_params_equal(self.loss.as_deref(), other.loss.as_deref())
             && self.seed == other.seed
@@ -359,6 +364,7 @@ impl PartitionForest {
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
             dtype_overrides,
+            split_selection: Default::default(),
             reference_measure,
             loss,
             seed: seed,
@@ -389,6 +395,7 @@ impl PartitionForest {
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
             dtype_overrides: HashMap::new(),
+            split_selection: Default::default(),
             reference_measure: crate::ReferenceMeasure::Geometric,
             loss: None,
         })
@@ -437,6 +444,11 @@ impl PartitionForest {
 
     pub fn params(&self) -> &PartitionForestParams {
         &self.params
+    }
+
+    /// Choose the split policy for the next fit. Existing predictions use the fitted tree.
+    pub fn set_split_selection(&mut self, policy: crate::SplitSelection) {
+        self.params.split_selection = policy;
     }
 
     pub fn params_mut(&mut self) -> &mut PartitionForestParams {
@@ -794,7 +806,7 @@ impl PartitionForest {
             .into_par_iter()
             .map(|idx| {
                 let config = TreeBuilderConfig {
-                    split_selection: Default::default(),
+                    split_selection: config_template.split_selection,
                     reference: config_template.reference,
                     max_leaves: config_template.max_leaves,
                     max_x_splits: config_template.max_x_splits,
@@ -845,7 +857,7 @@ impl PartitionForest {
     /// Build a `TreeBuilderConfig` from our fields.
     fn build_config(&self) -> TreeBuilderConfig {
         TreeBuilderConfig {
-            split_selection: Default::default(),
+            split_selection: self.params.split_selection,
             reference: self.params.reference_measure,
             max_leaves: self.params.max_leaves,
             max_x_splits: self.params.max_x_splits,

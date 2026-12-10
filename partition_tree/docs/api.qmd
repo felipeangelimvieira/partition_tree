@@ -82,6 +82,20 @@ label in `mean()`, including named Series and integer column labels.
 
 ### Growth and sampling
 
+- `split_selection="max_gain"` chooses the highest admitted gain at each leaf.
+  `"uniform"` samples one admitted split across the eligible columns after binning,
+  candidate clipping and feasibility checks. A column with three admitted cuts
+  has three times the weight of a column with one. Categorical candidates are
+  ordered prefixes. Distinct null routes count separately when a participating
+  row has a missing value. Projected outcome cuts each have one route.
+  Selected gains determine which leaf splits next. Balancing uses uniform
+  sampling for exploitation and keeps its budgeted exploration schedule.
+  With fixed data, column order, configuration and seed, uniform search replays
+  across worker counts. When a split budget runs out, choices condition on
+  the remaining eligible kind. Changing the native model’s `split_selection`
+  property sets the policy for its next fit. Current predictions continue to use
+  the fitted trees.
+
 - `max_leaves` and `max_depth` bound each grown tree. Separate X and Y
   split caps count accepted splits per tree, per forest member, or per
   Flow stage tree. A cap of zero disables splits on that axis.
@@ -172,6 +186,7 @@ PartitionTreeClassifier(
     col_subsample_per_node=None,
     row_subsampling_per_tree=None,
     row_subsampling_per_tree_with_replacement=True,
+    split_selection="max_gain",
 )
 ```
 
@@ -215,6 +230,7 @@ PartitionTreeRegressor(
     col_subsample_per_node=None,
     row_subsampling_per_tree=None,
     row_subsampling_per_tree_with_replacement=True,
+    split_selection="max_gain",
 )
 ```
 
@@ -258,6 +274,7 @@ PartitionForestClassifier(
     max_y_splits=None,
     n_jobs=None,
     dtype_overrides=None,
+    split_selection="max_gain",
 )
 ```
 
@@ -299,6 +316,7 @@ PartitionForestRegressor(
     max_x_splits=None,
     max_y_splits=None,
     n_jobs=None,
+    split_selection="max_gain",
 )
 ```
 
@@ -355,6 +373,7 @@ FlowPartitionTreeRegressor(
     row_subsampling_per_tree_with_replacement=False,
     max_candidate_split_points=None,
     min_samples_split=2.0,
+    split_selection="max_gain",
 )
 ```
 
@@ -416,6 +435,7 @@ PartitionTreeRegressor(
     col_subsample_per_node=None,
     row_subsampling_per_tree=None,
     row_subsampling_per_tree_with_replacement=True,
+    split_selection="max_gain",
 )
 ```
 
@@ -458,6 +478,7 @@ PartitionForestRegressor(
     max_x_splits=None,
     max_y_splits=None,
     n_jobs=None,
+    split_selection="max_gain",
 )
 ```
 
@@ -508,6 +529,7 @@ FlowPartitionTreeRegressor(
     member_pair_budget=32,
     n_jobs=None,
     col_subsample_per_tree=None,
+    split_selection="max_gain",
 )
 ```
 
@@ -637,6 +659,7 @@ BalancingPartitionTreeDensity(
     max_x_splits="sqrt2",
     max_y_splits="sqrt4",
     n_jobs=None,
+    split_selection="max_gain",
 )
 ```
 
@@ -676,6 +699,7 @@ BalancingPartitionForestDensity(
     max_x_splits="sqrt2",
     max_y_splits="sqrt4",
     n_jobs=None,
+    split_selection="max_gain",
 )
 ```
 

@@ -16,6 +16,7 @@ prediction. The skcausal adapter supports numeric treatment.
 
 ### Tuning
 
+- Choose the highest admitted gain at each leaf with `split_selection="max_gain"` (default), or sample uniformly among admitted splits with `"uniform"`.
 - `base_cdf` chooses the starting law. `"affine"` uses bounded uniform
   support. `"marginal"` and `"marginal_expanded"` use piecewise-linear
   empirical CDFs. For a quantized outcome, all three choices use a uniform
