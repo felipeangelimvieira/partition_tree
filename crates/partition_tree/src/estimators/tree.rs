@@ -575,7 +575,7 @@ impl PartitionTree {
             .unwrap_or_else(|| Box::new(ConditionalLogLoss));
         let registry = Arc::new(DTypeRegistry::default());
 
-        let builder = TreeBuilder::new(config, loss.clone_box(), registry);
+        let builder = TreeBuilder::new(config, loss.clone_box(), registry)?;
         let tree = builder.build(dataset);
 
         // ── 4. Convert and drop the fit-oriented builder tree ─────────

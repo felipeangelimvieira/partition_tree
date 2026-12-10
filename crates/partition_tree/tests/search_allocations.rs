@@ -96,7 +96,8 @@ fn root_search_allocations(categories: Option<usize>, bins: usize) -> usize {
         },
         Box::new(FlatGain),
         Arc::new(DTypeRegistry::default()),
-    );
+    )
+    .unwrap();
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()

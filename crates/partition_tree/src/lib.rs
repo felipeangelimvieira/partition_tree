@@ -50,7 +50,7 @@
 //! };
 //! let loss = Box::new(ConditionalLogLoss);
 //! let registry = Arc::new(DTypeRegistry::default());
-//! let tree = TreeBuilder::new(config, loss, registry).build(&dataset);
+//! let tree = TreeBuilder::new(config, loss, registry).unwrap().build(&dataset);
 //!
 //! // 3. Inspect results
 //! println!("{tree}");

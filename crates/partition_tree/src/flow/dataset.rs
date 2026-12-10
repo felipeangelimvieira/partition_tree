@@ -288,6 +288,7 @@ mod tests {
                 Box::new(ConditionalLogLoss),
                 Arc::new(DTypeRegistry::default()),
             )
+            .unwrap()
         };
 
         let reusable_tree = builder().build(&reusable);

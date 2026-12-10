@@ -382,6 +382,7 @@ mod tests {
             Box::new(ConditionalLogLoss),
             Arc::new(DTypeRegistry::default()),
         )
+        .unwrap()
         .build(&dataset);
         assert!(
             tree.split_history

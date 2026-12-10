@@ -426,6 +426,29 @@ fn production_loaded_fitted_models_cannot_be_resaved_as_research() {
 }
 
 #[test]
+fn inverse_weight_estimators_require_empirical_reference_for_fit_and_persistence() {
+    use partition_tree::{InverseWeightSquaredError, ReferenceMeasure};
+    let (x, y) = continuous_fixture();
+    macro_rules! check {
+        ($model:expr) => {{
+            let mut model = $model;
+            model.params_mut().loss = Some(Box::new(InverseWeightSquaredError));
+            let error = model
+                .fit(&x, &y, None)
+                .err()
+                .expect("geometric inverse fit must fail");
+            assert!(error.to_string().contains("empirical reference"));
+            assert!(model.to_bytes(ArtifactOptions::production()).is_err());
+            model.params_mut().reference_measure = ReferenceMeasure::Empirical;
+            let fitted = model.fit(&x, &y, None).unwrap();
+            assert!(fitted.to_bytes(ArtifactOptions::production()).is_ok());
+        }};
+    }
+    check!(PartitionTree::with_defaults());
+    check!(PartitionForest::with_defaults());
+}
+
+#[test]
 fn every_builtin_loss_configuration_round_trips_exactly() {
     let losses: Vec<Box<dyn partition_tree::LossFunc>> = vec![
         Box::new(partition_tree::ConditionalLogLoss),

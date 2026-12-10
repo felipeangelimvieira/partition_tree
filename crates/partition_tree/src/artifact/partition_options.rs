@@ -52,6 +52,9 @@ impl FitOptions {
         jobs: &WorkerBudget,
         loss: Option<&dyn LossFunc>,
     ) -> Result<Self, SaveError> {
+        reference
+            .validate_loss(loss)
+            .map_err(SaveError::not_representable)?;
         let fixed = |value: Option<usize>| {
             value
                 .map(u64::try_from)
@@ -95,7 +98,9 @@ impl FitOptions {
                 QuadraticLoss::InverseWeight => Box::new(InverseWeightSquaredError),
             });
         }
-        Ok(())
+        reference
+            .validate_loss(loss.as_deref())
+            .map_err(|error| invalid_artifact("params.reference", error))
     }
 }
 

@@ -71,6 +71,17 @@ pub struct ScoreContext {
 }
 
 impl ReferenceMeasure {
+    pub(crate) fn validate_loss(self, loss: Option<&dyn LossFunc>) -> Result<(), String> {
+        if self == Self::Geometric
+            && loss.is_some_and(|loss| {
+                loss.type_id() == std::any::TypeId::of::<InverseWeightSquaredError>()
+            })
+        {
+            return Err("inverse weight squared error requires an empirical reference".into());
+        }
+        Ok(())
+    }
+
     pub fn context(self, normalization_mass: f64) -> ScoreContext {
         ScoreContext {
             reference: self,

@@ -126,12 +126,12 @@ impl Default for TreeBuilderConfig {
 /// # Example
 ///
 /// ```rust,ignore
-/// let builder = TreeBuilder::new(config, loss, registry);
+/// let builder = TreeBuilder::new(config, loss, registry).unwrap();
 /// let tree = builder.build(&dataset);
 /// ```
 pub struct TreeBuilder {
-    pub config: TreeBuilderConfig,
-    pub loss: Box<dyn LossFunc>,
+    config: TreeBuilderConfig,
+    loss: Box<dyn LossFunc>,
     pub registry: Arc<DTypeRegistry>,
 }
 
@@ -140,12 +140,16 @@ impl TreeBuilder {
         config: TreeBuilderConfig,
         loss: Box<dyn LossFunc>,
         registry: Arc<DTypeRegistry>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, FitError> {
+        config
+            .reference
+            .validate_loss(Some(loss.as_ref()))
+            .map_err(FitError::InvalidInput)?;
+        Ok(Self {
             config,
             loss,
             registry,
-        }
+        })
     }
 
     /// Build a partition tree from the dataset.
@@ -531,7 +535,7 @@ mod tests {
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        let builder = TreeBuilder::new(config, loss, registry);
+        let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
         let tree = builder.build(&dataset);
 
@@ -557,7 +561,8 @@ mod tests {
             config,
             Box::new(ConditionalLogLoss),
             Arc::new(DTypeRegistry::default()),
-        );
+        )
+        .unwrap();
 
         let public_tree = builder.build(&dataset);
         let impl_tree = builder.build_impl(&dataset, None);
@@ -610,7 +615,7 @@ mod tests {
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        let builder = TreeBuilder::new(config, loss, registry);
+        let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
         let tree = builder.build(&dataset);
 
@@ -631,7 +636,7 @@ mod tests {
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        let builder = TreeBuilder::new(config, loss, registry);
+        let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
         let tree = builder.build(&dataset);
 
@@ -658,7 +663,7 @@ mod tests {
         let config = TreeBuilderConfig::default();
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        let builder = TreeBuilder::new(config, loss, registry);
+        let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
         let tree = builder.build(&dataset);
 
@@ -690,7 +695,7 @@ mod tests {
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        let builder = TreeBuilder::new(config, loss, registry);
+        let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
         let tree = builder.build(&dataset);
 
@@ -745,7 +750,7 @@ mod tests {
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        let builder = TreeBuilder::new(config, loss, registry);
+        let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
         let tree = builder.build(&dataset);
 
@@ -778,7 +783,7 @@ mod tests {
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        let builder = TreeBuilder::new(config, loss, registry);
+        let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
         let tree = builder.build(&dataset);
 
@@ -807,7 +812,9 @@ mod tests {
             };
             let loss = Box::new(ConditionalLogLoss);
             let registry = Arc::new(DTypeRegistry::default());
-            TreeBuilder::new(config, loss, registry).build(&dataset)
+            TreeBuilder::new(config, loss, registry)
+                .unwrap()
+                .build(&dataset)
         };
 
         let tree_a = build_tree(42);
@@ -847,7 +854,9 @@ mod tests {
             };
             let loss = Box::new(ConditionalLogLoss);
             let registry = Arc::new(DTypeRegistry::default());
-            TreeBuilder::new(config, loss, registry).build(&dataset)
+            TreeBuilder::new(config, loss, registry)
+                .unwrap()
+                .build(&dataset)
         };
 
         // Try multiple seed pairs; at least one pair should differ
@@ -885,7 +894,7 @@ mod tests {
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        let builder = TreeBuilder::new(config, loss, registry);
+        let builder = TreeBuilder::new(config, loss, registry).unwrap();
 
         let tree = builder.build(&dataset);
 
@@ -953,7 +962,9 @@ mod tests {
         };
         let loss = Box::new(ConditionalLogLoss);
         let registry = Arc::new(DTypeRegistry::default());
-        TreeBuilder::new(config, loss, registry).build(&dataset)
+        TreeBuilder::new(config, loss, registry)
+            .unwrap()
+            .build(&dataset)
     }
 
     fn kind_sequence(tree: &Tree) -> Vec<SplitKind> {
@@ -1009,6 +1020,7 @@ mod tests {
             Box::new(ConditionalLogLoss),
             Arc::new(DTypeRegistry::default()),
         )
+        .unwrap()
         .build(&dataset)
     }
 
@@ -1138,6 +1150,7 @@ mod tests {
             Box::new(ConditionalLogLoss),
             Arc::new(DTypeRegistry::default()),
         )
+        .unwrap()
         .build(dataset)
     }
 

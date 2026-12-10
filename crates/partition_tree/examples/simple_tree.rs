@@ -103,7 +103,8 @@ fn main() {
         config,
         Box::new(ConditionalLogLoss),
         Arc::new(DTypeRegistry::default()),
-    );
+    )
+    .unwrap();
 
     println!("\nFitting tree (v2)...");
     let start_time = Instant::now();

@@ -511,6 +511,7 @@ fn built_continuous_tree_fixture() -> (Tree, PTFrame, PredictionSchema) {
         Box::new(ConditionalLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&training);
     assert!(
         tree.split_history
@@ -554,6 +555,7 @@ fn built_categorical_tree_fixture() -> (Tree, CategoricalDataset, PredictionSche
         Box::new(BalancedLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&training);
     assert!(
         tree.split_history
@@ -855,6 +857,7 @@ fn predictor_root_rules_preserve_unsplit_continuous_and_gapped_categorical_axes(
         Box::new(ConditionalLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&dataset);
     assert!(tree.split_history.is_empty());
 
@@ -915,6 +918,7 @@ fn gapped_categorical_point_predictions_match_builder_domain_order_for_tree_and_
         Box::new(BalancedLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&dataset);
     let root_domain = tree
         .root()
@@ -1057,6 +1061,7 @@ fn late_multi_target_categorical_predictions_keep_gapped_domains_and_target_orde
         Box::new(BalancedLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&dataset);
     for (target, expected_domain) in [
         (target_name("alpha").as_str(), &[1_usize, 3, 5][..]),
@@ -1525,6 +1530,7 @@ fn research_diagnostics_accept_large_weighted_builder_summation_drift() {
         Box::new(ConditionalLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&training);
     assert!(
         tree.split_history
@@ -1756,6 +1762,7 @@ fn compact_partition_runtime_constructors_reject_invalid_numeric_and_ordered_sta
         Box::new(ConditionalLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&dataset);
     let outcome = OutcomeRegion::try_from_cell(&tree.nodes[tree.leaves[0]].cell, &schema).unwrap();
 
@@ -1821,6 +1828,7 @@ fn builder_categorical_gapped_domain_converts_and_preserves_routing() {
         Box::new(BalancedLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&training);
     assert!(
         tree.split_history
@@ -1916,6 +1924,7 @@ fn builder_continuous_x_y_tree_conversion_preserves_boundaries_nulls_and_ids() {
         Box::new(ConditionalLogLoss),
         Arc::new(DTypeRegistry::default()),
     )
+    .unwrap()
     .build(&training);
     assert!(
         tree.split_history

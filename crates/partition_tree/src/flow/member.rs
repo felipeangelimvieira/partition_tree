@@ -336,7 +336,7 @@ pub(super) fn fit_member(
             estimator.layer_builder_config(inputs.resolved_seed, layer_index, eta),
             estimator.layer_loss(eta),
             Arc::clone(&inputs.registry),
-        );
+        )?;
         let tree = match inputs.x_strategy {
             Some(strategy) => builder.build_with_x_strategy(&training_view, strategy),
             None => builder.build(&training_view),

@@ -118,7 +118,7 @@ fn bench_single_tree_build(c: &mut Criterion) {
                 };
                 let loss: Box<dyn partition_tree::LossFunc> = Box::new(ConditionalLogLoss);
                 let registry = Arc::new(DTypeRegistry::default());
-                let builder = TreeBuilder::new(config, loss, registry);
+                let builder = TreeBuilder::new(config, loss, registry).unwrap();
                 builder.build(&dataset)
             });
         });

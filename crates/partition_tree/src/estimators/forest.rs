@@ -811,7 +811,7 @@ impl PartitionForest {
                     x_histogram: config_template.x_histogram,
                 };
                 let loss: Box<dyn LossFunc> = loss_factory.clone_box();
-                let builder = TreeBuilder::new(config, loss, Arc::clone(&registry));
+                let builder = TreeBuilder::new(config, loss, Arc::clone(&registry))?;
                 let tree = match &histogram {
                     // Passing the shared strategy short-circuits the per-tree
                     // binning `build` would otherwise do from the config.
@@ -822,10 +822,11 @@ impl PartitionForest {
                 let pending = PendingBuilderTree::new(tree);
                 #[cfg(test)]
                 let pending = PendingBuilderTree::new(tree, builder_lifetime_probe.as_ref());
-                pending.compact(Arc::clone(&prediction_schema))
+                pending
+                    .compact(Arc::clone(&prediction_schema))
+                    .map_err(save_as_fit)
             })
-            .collect::<Result<Vec<_>, SaveError>>()
-            .map_err(save_as_fit)?;
+            .collect::<Result<Vec<_>, FitError>>()?;
 
         // ── 5. Join already-compact members in indexed order ─────────
         let fitted =
