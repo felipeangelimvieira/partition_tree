@@ -181,7 +181,6 @@ impl super::BuiltInScanner for QuantizedContinuousColumnSplitSearcher {
                     threshold_idx,
                     resolution,
                     k_candidate: k,
-                    p_xy,
                 };
                 let (vol_left, vol_right) = fixed_target_volumes.unwrap_or_else(|| {
                     cell.child_target_volumes(col_name, &quantized_op, none_to_left)

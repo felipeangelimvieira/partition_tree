@@ -294,7 +294,6 @@ fn visit_numeric_ops(
                     visit(BinBoundaryOp::Continuous(ContinuousSplitOp {
                         threshold,
                         k_candidate: i,
-                        p_xy: 0,
                     }));
                 }
             });
@@ -309,7 +308,6 @@ fn visit_numeric_ops(
                         at(i + 1).unwrap(),
                     ),
                     k_candidate: i,
-                    p_xy: 0,
                 }))
             });
         }
@@ -321,7 +319,6 @@ fn visit_numeric_ops(
                     threshold_idx: at(i + 1).unwrap(),
                     resolution: spec.resolution(),
                     k_candidate: i,
-                    p_xy: 0,
                 }))
             });
         }
@@ -1333,7 +1330,6 @@ mod tests {
         let op = ContinuousSplitOp {
             threshold: 0.5,
             k_candidate: 5,
-            p_xy: 0,
         };
         let split = SplitPoint {
             col_name: target_name("y"),

@@ -87,16 +87,6 @@ impl Cell {
         self.rules.values().map(|r| r.volume()).product()
     }
 
-    /// Product of per-rule relative volumes.
-    pub fn relative_volume(&self) -> f64 {
-        self.rules.values().map(|r| r.relative_volume()).product()
-    }
-
-    /// Product of per-rule phi-volumes.
-    pub fn phi_volume(&self) -> f64 {
-        self.rules.values().map(|r| r.phi_volume()).product()
-    }
-
     /// Target-only volume: product of volumes of target-prefixed rules.
     ///
     /// Returns 1.0 when no target rules exist (unconstrained target space has
@@ -206,14 +196,6 @@ impl Cell {
         }
     }
 
-    /// Target-only phi-volume.
-    pub fn target_phi_volume(&self) -> f64 {
-        self.target_rules()
-            .map(|(_, r)| r.phi_volume())
-            .product::<f64>()
-            .max(1.0)
-    }
-
     /// Whether a split on `col` leaves the target cell, and with it every
     /// target volume, unchanged: only target columns refine the target cell.
     pub fn split_keeps_target_cell(&self, col: &str) -> bool {
@@ -226,19 +208,6 @@ impl Cell {
             .iter()
             .filter(|(k, _)| k.starts_with(TARGET_PREFIX))
             .map(|(k, r)| (k, r.as_ref()))
-    }
-
-    /// Iterate over rules on feature columns (not prefixed with `TARGET_PREFIX`).
-    pub fn feature_rules(&self) -> impl Iterator<Item = (&String, &dyn DynRule)> {
-        self.rules
-            .iter()
-            .filter(|(k, _)| !k.starts_with(TARGET_PREFIX))
-            .map(|(k, r)| (k, r.as_ref()))
-    }
-
-    /// Number of constrained dimensions.
-    pub fn n_rules(&self) -> usize {
-        self.rules.len()
     }
 
     /// Split this cell on `col` using the given [`SplitOp`].
@@ -390,7 +359,6 @@ mod tests {
         let op = ContinuousSplitOp {
             threshold: 3.0,
             k_candidate: 0,
-            p_xy: 0,
         };
         let (left, right) = cell.apply_split("x1", &op, true);
 
@@ -436,7 +404,6 @@ mod tests {
         let op = ContinuousSplitOp {
             threshold: 3.0,
             k_candidate: 0,
-            p_xy: 0,
         };
         let (vol_l, vol_r) = cell.child_target_volumes("x1", &op, true);
         assert!((vol_l - 4.0).abs() < 1e-10);
@@ -452,7 +419,6 @@ mod tests {
         let op = ContinuousSplitOp {
             threshold: 1.0,
             k_candidate: 0,
-            p_xy: 0,
         };
         let (vol_l, vol_r) = cell.child_target_volumes(target_name("y1").as_str(), &op, true);
         assert!((vol_l - 1.0).abs() < 1e-10);

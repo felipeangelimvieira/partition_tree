@@ -289,9 +289,6 @@ fn propagate_projected_y(
             w_x: parent.w_x,
             w_y: split.left_stats.w_y,
             depth: parent.depth + 1,
-            n_xy: left_sorted.n_xy(),
-            n_x: left_sorted.n_x(),
-            n_y: left_sorted.n_y(),
             sorted: left_sorted,
         },
         Node {
@@ -300,9 +297,6 @@ fn propagate_projected_y(
             w_x: parent.w_x,
             w_y: split.right_stats.w_y,
             depth: parent.depth + 1,
-            n_xy: right_sorted.n_xy(),
-            n_x: right_sorted.n_x(),
-            n_y: right_sorted.n_y(),
             sorted: right_sorted,
         },
     ))
@@ -388,9 +382,6 @@ mod tests {
         parent.w_xy = 6.0;
         parent.w_x = 6.0;
         parent.w_y = 6.0;
-        parent.n_xy = 6;
-        parent.n_x = 6;
-        parent.n_y = 6;
         let split = SplitPoint {
             col_name: flow_target_name().to_string(),
             split_kind: SplitKind::YSplit,
@@ -401,7 +392,6 @@ mod tests {
             op: Box::new(ContinuousSplitOp {
                 threshold: 0.5,
                 k_candidate: 0,
-                p_xy: 0,
             }),
         };
         let (left_cell, right_cell) =
@@ -478,8 +468,6 @@ mod tests {
         assert_eq!((left.w_xy, left.w_y), (2.8, 2.8));
         assert_eq!((right.w_xy, right.w_y), (3.2, 3.2));
         assert_eq!((left.w_x, right.w_x), (parent.w_x, parent.w_x));
-        assert_eq!((left.n_xy, left.n_y), (4, 4));
-        assert_eq!((right.n_xy, right.n_y), (5, 5));
     }
 
     #[test]

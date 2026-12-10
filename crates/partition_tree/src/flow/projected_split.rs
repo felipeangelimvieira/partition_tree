@@ -528,7 +528,6 @@ pub(super) fn select_projected_y_split(
             let op = ContinuousSplitOp {
                 threshold: cut,
                 k_candidate: candidate_index,
-                p_xy: 0,
             };
             let (left_volume, right_volume) =
                 node.cell

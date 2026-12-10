@@ -349,7 +349,7 @@ impl PiecewiseDistributionInner {
                                 && domain.len() == r.domain.len()
                                 && r.values.is_subset(&domain)
                         } else {
-                            rule.is::<partition_tree::interaction::PairRule>()
+                            false
                         };
                         if !valid {
                             return Err(format!("invalid piecewise rule on {axis:?}"));

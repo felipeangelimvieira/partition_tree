@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::dataset_view::{ColumnView, DatasetView};
@@ -146,25 +145,15 @@ impl BinnedColumns {
         dataset: &dyn DatasetView,
         column_specs: &[BinningColumn],
         max_bins: usize,
-        row_ids: Option<&[u32]>,
     ) -> Result<Self, String> {
         validate_max_bins("max_bins", max_bins)?;
-        let row_mask = row_ids
-            .map(|rows| row_membership_mask(rows, dataset.n_rows()))
-            .transpose()?;
         let mut columns = Vec::with_capacity(column_specs.len());
         for meta in column_specs {
             let col = dataset
                 .column(&meta.name)
                 .ok_or_else(|| format!("column '{}' not found", meta.name))?;
-            let sorted = sorted_rows_for_fit(dataset, &meta.name, row_mask.as_deref());
-            columns.push(bin_column(
-                dataset.n_rows(),
-                meta,
-                col,
-                sorted.as_ref(),
-                max_bins,
-            )?);
+            let sorted = dataset.sorted_indices(&meta.name);
+            columns.push(bin_column(dataset.n_rows(), meta, col, sorted, max_bins)?);
         }
         let by_name = columns
             .iter()
@@ -192,38 +181,6 @@ struct ValueRun<T> {
     start: usize,
     end: usize,
     value: T,
-}
-
-fn row_membership_mask(row_ids: &[u32], n_rows: usize) -> Result<Vec<bool>, String> {
-    let mut mask = vec![false; n_rows];
-    for &row in row_ids {
-        let idx = row as usize;
-        if idx >= n_rows {
-            return Err(format!(
-                "histogram row {row} is out of bounds for dataset with {n_rows} rows"
-            ));
-        }
-        mask[idx] = true;
-    }
-    Ok(mask)
-}
-
-fn sorted_rows_for_fit<'a>(
-    dataset: &'a dyn DatasetView,
-    col_name: &str,
-    row_mask: Option<&[bool]>,
-) -> Cow<'a, [u32]> {
-    let sorted = dataset.sorted_indices(col_name);
-    match row_mask {
-        Some(mask) => Cow::Owned(
-            sorted
-                .iter()
-                .copied()
-                .filter(|&row| mask[row as usize])
-                .collect(),
-        ),
-        None => Cow::Borrowed(sorted),
-    }
 }
 
 fn bin_column(
@@ -468,7 +425,6 @@ mod tests {
                 BinningColumn::continuous("second"),
             ],
             8,
-            None,
         )
         .unwrap();
 
@@ -494,7 +450,7 @@ mod tests {
         .unwrap();
         let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         let columns = [BinningColumn::continuous("x")];
-        let bins = BinnedColumns::fit(&view, &columns, 8, None).unwrap();
+        let bins = BinnedColumns::fit(&view, &columns, 8).unwrap();
         let x = bins.column("x").unwrap();
 
         assert_eq!(x.n_bins(), 3);
@@ -515,37 +471,13 @@ mod tests {
             &Default::default(),
         )
         .unwrap();
-        let bins = BinnedColumns::fit(&view, &[BinningColumn::continuous("x")], 2, None).unwrap();
+        let bins = BinnedColumns::fit(&view, &[BinningColumn::continuous("x")], 2).unwrap();
         let x = bins.column("x").unwrap();
 
         assert_eq!(x.n_bins(), 2);
         for pair in [[0, 1], [2, 3], [4, 5], [6, 7]] {
             assert_eq!(x.bin_for_row(pair[0]), x.bin_for_row(pair[1]));
         }
-    }
-
-    #[test]
-    fn fit_rows_excludes_validation_only_extreme() {
-        let view = NativeDataset::presorted(
-            &PTFrame::from_columns([(
-                "x".to_owned(),
-                Arc::new(Float64Array::from(vec![0.0, 1.0, 2.0, 1_000.0])) as ArrayRef,
-            )])
-            .unwrap(),
-            &Default::default(),
-        )
-        .unwrap();
-        let bins = BinnedColumns::fit(
-            &view,
-            &[BinningColumn::continuous("x")],
-            8,
-            Some(&[0, 1, 2]),
-        )
-        .unwrap();
-        let x = bins.column("x").unwrap();
-
-        assert_eq!(x.bin_for_row(3), MISSING_BIN);
-        assert_eq!(x.n_bins(), 3);
     }
 
     #[test]
@@ -561,8 +493,7 @@ mod tests {
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
         let view = NativeDataset::presorted(&df, &overrides).unwrap();
-        let bins =
-            BinnedColumns::fit(&view, &[BinningColumn::quantized("x", 0.5)], 8, None).unwrap();
+        let bins = BinnedColumns::fit(&view, &[BinningColumn::quantized("x", 0.5)], 8).unwrap();
 
         assert!(matches!(
             bins.column("x").unwrap().boundaries()[1],

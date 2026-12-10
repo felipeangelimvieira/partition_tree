@@ -494,7 +494,6 @@ mod tests {
                     let op = ContinuousSplitOp {
                         threshold: (sorted_values[k] + sorted_values[k + 1]) / 2.0,
                         k_candidate: k,
-                        p_xy: 0,
                     };
                     let base = scan.advance_to(column, &op);
                     let masses = scan.with_boundary(base, k);
@@ -622,7 +621,6 @@ mod tests {
                 let op = IntegerSplitOp {
                     threshold: sorted_values[k + 1],
                     k_candidate: k,
-                    p_xy: 0,
                 };
                 let base = scan.advance_to(column, &op);
                 let masses = scan.with_boundary(base, k);
@@ -894,7 +892,6 @@ mod tests {
         let op0 = ContinuousSplitOp {
             threshold: 1.5,
             k_candidate: 0,
-            p_xy: 0,
         };
         let base = scan.advance_to(column, &op0);
         let _ = scan.with_boundary(base, 0);
@@ -904,7 +901,6 @@ mod tests {
         let op2 = ContinuousSplitOp {
             threshold: 3.5,
             k_candidate: 2,
-            p_xy: 0,
         };
         let base = scan.advance_to(column, &op2);
         let masses = scan.with_boundary(base, 2);
@@ -934,7 +930,6 @@ mod tests {
         let op2 = ContinuousSplitOp {
             threshold: 3.5,
             k_candidate: 2,
-            p_xy: 0,
         };
         let base = scan.advance_to(column, &op2);
         let _ = scan.with_boundary(base, 2);

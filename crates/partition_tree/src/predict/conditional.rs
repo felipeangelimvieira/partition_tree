@@ -21,11 +21,7 @@ use crate::rules::{ContinuousInterval, IntegerInterval, QuantizedContinuousInter
 pub struct ConditionalDistributions(Box<dyn ConditionalBatch>);
 
 pub(crate) trait ConditionalBatch: Send + Sync {
-    fn mean(&self) -> Result<Vec<f64>, PredictError> {
-        Err(PredictError::InvalidInput(
-            "scalar mean is unavailable for this law".into(),
-        ))
-    }
+    fn mean(&self) -> Result<Vec<f64>, PredictError>;
     fn take(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError>;
     fn len(&self) -> usize;
     fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;

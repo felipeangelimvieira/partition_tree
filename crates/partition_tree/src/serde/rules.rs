@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serializer};
 
-use crate::interaction::PairRule;
 use crate::rule::DynRule;
 use crate::rules::{
     BelongsTo, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval, RuleType,
@@ -32,9 +31,6 @@ fn to_variant(rule: &dyn DynRule) -> RuleType {
     if let Some(qi) = rule.as_any().downcast_ref::<QuantizedContinuousInterval>() {
         return RuleType::QuantizedContinuous(qi.clone());
     }
-    if let Some(p) = rule.as_any().downcast_ref::<PairRule>() {
-        return RuleType::Pair(p.clone());
-    }
     panic!(
         "Unknown DynRule concrete type for serialization: {:?}",
         rule
@@ -48,7 +44,6 @@ fn from_variant(variant: RuleType) -> Box<dyn DynRule> {
         RuleType::BelongsTo(bt) => Box::new(bt),
         RuleType::Integer(ii) => Box::new(ii),
         RuleType::QuantizedContinuous(qi) => Box::new(qi),
-        RuleType::Pair(p) => Box::new(p),
     }
 }
 

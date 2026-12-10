@@ -57,13 +57,13 @@ impl BalancingHistogramCache {
         let x = x_max_bins
             .map(|max_bins| {
                 let columns = ordered_columns(dataset.feature_columns());
-                BinnedColumns::fit(dataset, &columns, max_bins, None).map(Arc::new)
+                BinnedColumns::fit(dataset, &columns, max_bins).map(Arc::new)
             })
             .transpose()?;
         let y = y_max_bins
             .map(|max_bins| {
                 let columns = ordered_columns(dataset.target_columns());
-                BinnedColumns::fit(dataset, &columns, max_bins, None).map(Arc::new)
+                BinnedColumns::fit(dataset, &columns, max_bins).map(Arc::new)
             })
             .transpose()?;
         Ok(Self { x, y })
@@ -165,14 +165,12 @@ impl BinBoundaryOp {
                 Some(Self::Continuous(ContinuousSplitOp {
                     threshold,
                     k_candidate: candidate_index,
-                    p_xy: 0,
                 }))
             }
             (BinBoundary::Integer { v_hi, .. }, BinBoundary::Integer { v_lo, .. }) => {
                 Some(Self::Integer(IntegerSplitOp {
                     threshold: crate::column_split::integer::integer_midpoint_cut(v_hi, v_lo),
                     k_candidate: candidate_index,
-                    p_xy: 0,
                 }))
             }
             (BinBoundary::Quantized { resolution, .. }, BinBoundary::Quantized { idx_lo, .. }) => {
@@ -180,7 +178,6 @@ impl BinBoundaryOp {
                     threshold_idx: idx_lo,
                     resolution,
                     k_candidate: candidate_index,
-                    p_xy: 0,
                 }))
             }
             _ => unreachable!("balancing histogram numeric boundary kind mismatch"),

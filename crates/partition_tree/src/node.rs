@@ -63,21 +63,6 @@ impl SortedIndices {
             sorted_xy: HashMap::new(),
         }
     }
-
-    /// Number of XY samples (from any column's sorted_xy list).
-    pub fn n_xy(&self) -> usize {
-        self.sorted_xy.values().next().map_or(0, |v| v.len())
-    }
-
-    /// Number of X samples.
-    pub fn n_x(&self) -> usize {
-        self.sorted_x.values().next().map_or(0, |v| v.len())
-    }
-
-    /// Number of Y samples.
-    pub fn n_y(&self) -> usize {
-        self.sorted_y.values().next().map_or(0, |v| v.len())
-    }
 }
 
 impl Default for SortedIndices {
@@ -110,12 +95,6 @@ pub struct Node {
     pub depth: usize,
     /// Presorted index lists for every column.
     pub sorted: SortedIndices,
-    /// Number of joint-space row occurrences in this cell.
-    pub n_xy: usize,
-    /// Number of feature-space row occurrences in this cell.
-    pub n_x: usize,
-    /// Number of target-space row occurrences in this cell.
-    pub n_y: usize,
 }
 
 impl Node {
@@ -156,10 +135,6 @@ impl Node {
             sorted_xy,
         };
 
-        let n_xy = sorted.n_xy();
-        let n_x = sorted.n_x();
-        let n_y = sorted.n_y();
-
         Self {
             cell,
             w_xy,
@@ -167,9 +142,6 @@ impl Node {
             w_y,
             depth: 0,
             sorted,
-            n_xy,
-            n_x,
-            n_y,
         }
     }
 
@@ -267,10 +239,6 @@ impl Node {
             sorted_xy,
         };
 
-        let n_xy = sorted.n_xy();
-        let n_x = sorted.n_x();
-        let n_y = sorted.n_y();
-
         Self {
             cell,
             w_xy,
@@ -278,9 +246,6 @@ impl Node {
             w_y,
             depth: 0,
             sorted,
-            n_xy,
-            n_x,
-            n_y,
         }
     }
 
@@ -510,9 +475,6 @@ impl Node {
             w_x: w_x_left,
             w_y: w_y_left,
             depth: self.depth + 1,
-            n_xy: left_sorted.n_xy(),
-            n_x: left_sorted.n_x(),
-            n_y: left_sorted.n_y(),
             sorted: left_sorted,
         };
 
@@ -522,9 +484,6 @@ impl Node {
             w_x: w_x_right,
             w_y: w_y_right,
             depth: self.depth + 1,
-            n_xy: right_sorted.n_xy(),
-            n_x: right_sorted.n_x(),
-            n_y: right_sorted.n_y(),
             sorted: right_sorted,
         };
 
@@ -621,10 +580,9 @@ mod tests {
         let cell = make_root_cell();
         let root = Node::root(&view, cell);
 
-        assert_eq!(root.sorted.n_xy(), 5);
-        assert_eq!(root.sorted.n_x(), 5);
-        assert_eq!(root.sorted.n_y(), 5);
-        assert_eq!((root.n_xy, root.n_x, root.n_y), (5, 5, 5));
+        assert_eq!(root.sorted.sorted_xy["x1"].len(), 5);
+        assert_eq!(root.sorted.sorted_x["x1"].len(), 5);
+        assert_eq!(root.sorted.sorted_y[&target_name("y1")].len(), 5);
         assert!((root.w_xy - 5.0).abs() < 1e-10);
         assert!((root.w_x - 5.0).abs() < 1e-10);
         assert_eq!(root.depth, 0);
@@ -640,7 +598,6 @@ mod tests {
         let op = ContinuousSplitOp {
             threshold: 2.5,
             k_candidate: 1,
-            p_xy: 2,
         };
         let split = SplitPoint {
             col_name: "x1".to_string(),
@@ -656,24 +613,22 @@ mod tests {
         let (left, right) = root.propagate_children(&split, &view, left_cell, right_cell);
 
         // Left should have 2 XY samples (x1 values 1.0 and 2.0)
-        assert_eq!(left.sorted.n_xy(), 2);
+        assert_eq!(left.sorted.sorted_xy["x1"].len(), 2);
         assert!((left.w_xy - 2.0).abs() < 1e-10);
 
         // Right should have 3 XY samples (x1 values 3.0, 4.0, 5.0)
-        assert_eq!(right.sorted.n_xy(), 3);
+        assert_eq!(right.sorted.sorted_xy["x1"].len(), 3);
         assert!((right.w_xy - 3.0).abs() < 1e-10);
 
         // XSplit: sorted_x IS partitioned
-        assert_eq!(left.sorted.n_x(), 2);
-        assert_eq!(right.sorted.n_x(), 3);
+        assert_eq!(left.sorted.sorted_x["x1"].len(), 2);
+        assert_eq!(right.sorted.sorted_x["x1"].len(), 3);
         assert!((left.w_x - 2.0).abs() < 1e-10);
         assert!((right.w_x - 3.0).abs() < 1e-10);
 
         // XSplit: sorted_y is NOT partitioned — both inherit full parent
-        assert_eq!(left.sorted.n_y(), 5);
-        assert_eq!(right.sorted.n_y(), 5);
-        assert_eq!((left.n_xy, left.n_x, left.n_y), (2, 2, 5));
-        assert_eq!((right.n_xy, right.n_x, right.n_y), (3, 3, 5));
+        assert_eq!(left.sorted.sorted_y[&target_name("y1")].len(), 5);
+        assert_eq!(right.sorted.sorted_y[&target_name("y1")].len(), 5);
         assert!((left.w_y - root.w_y).abs() < 1e-10);
         assert!((right.w_y - root.w_y).abs() < 1e-10);
 
@@ -693,7 +648,6 @@ mod tests {
         let op = ContinuousSplitOp {
             threshold: 25.0,
             k_candidate: 1,
-            p_xy: 2,
         };
         let split = SplitPoint {
             col_name: target_name("y1"),
@@ -709,22 +663,20 @@ mod tests {
         let (left, right) = root.propagate_children(&split, &view, left_cell, right_cell);
 
         // sorted_xy IS partitioned
-        assert_eq!(left.sorted.n_xy(), 2);
-        assert_eq!(right.sorted.n_xy(), 3);
+        assert_eq!(left.sorted.sorted_xy["x1"].len(), 2);
+        assert_eq!(right.sorted.sorted_xy["x1"].len(), 3);
         assert!((left.w_xy - 2.0).abs() < 1e-10);
         assert!((right.w_xy - 3.0).abs() < 1e-10);
 
         // YSplit: sorted_x is NOT partitioned — both children get FULL parent
-        assert_eq!(left.sorted.n_x(), 5);
-        assert_eq!(right.sorted.n_x(), 5);
+        assert_eq!(left.sorted.sorted_x["x1"].len(), 5);
+        assert_eq!(right.sorted.sorted_x["x1"].len(), 5);
         assert!((left.w_x - root.w_x).abs() < 1e-10);
         assert!((right.w_x - root.w_x).abs() < 1e-10);
 
         // YSplit: sorted_y IS partitioned
-        assert_eq!(left.sorted.n_y(), 2);
-        assert_eq!(right.sorted.n_y(), 3);
-        assert_eq!((left.n_xy, left.n_x, left.n_y), (2, 5, 2));
-        assert_eq!((right.n_xy, right.n_x, right.n_y), (3, 5, 3));
+        assert_eq!(left.sorted.sorted_y[&target_name("y1")].len(), 2);
+        assert_eq!(right.sorted.sorted_y[&target_name("y1")].len(), 3);
     }
 
     #[test]
@@ -773,7 +725,6 @@ mod tests {
                 op: Box::new(ContinuousSplitOp {
                     threshold,
                     k_candidate: 0,
-                    p_xy: 0,
                 }),
             };
             let (left_cell, right_cell) = root.cell.apply_split(name, split.op.as_ref(), true);
@@ -788,10 +739,7 @@ mod tests {
                     [actual.w_xy, actual.w_x, actual.w_y].map(f64::to_bits),
                     [expected.w_xy, expected.w_x, expected.w_y].map(f64::to_bits)
                 );
-                assert_eq!(
-                    (actual.n_xy, actual.n_x, actual.n_y, actual.depth),
-                    (expected.n_xy, expected.n_x, expected.n_y, expected.depth)
-                );
+                assert_eq!(actual.depth, expected.depth);
             }
             let inherited = match kind {
                 SplitKind::XSplit => &actual.1.sorted.sorted_y,
@@ -851,12 +799,12 @@ mod tests {
 
         // floor(5 * 0.6) = 3 bootstrap draws
         assert_eq!(
-            root.sorted.n_xy(),
+            root.sorted.sorted_xy["x1"].len(),
             3,
             "bootstrap should draw floor(n * row_subsampling_per_tree) samples"
         );
-        assert_eq!(root.sorted.n_x(), 3);
-        assert_eq!(root.sorted.n_y(), 3);
+        assert_eq!(root.sorted.sorted_x["x1"].len(), 3);
+        assert_eq!(root.sorted.sorted_y[&target_name("y1")].len(), 3);
         // With uniform weights, w_xy should equal the number of draws
         assert!(
             (root.w_xy - 3.0).abs() < 1e-10,
@@ -936,7 +884,7 @@ mod tests {
         let root = Node::root_bootstrap(&view, cell, 1.0, true, &mut rng);
 
         // floor(5 * 1.0) = 5 draws
-        assert_eq!(root.sorted.n_xy(), 5);
+        assert_eq!(root.sorted.sorted_xy["x1"].len(), 5);
         // Weights sum should equal 5.0 (each draw adds 1.0)
         assert!(
             (root.w_xy - 5.0).abs() < 1e-10,

@@ -38,12 +38,6 @@ impl DynRule for CountedRule {
         self.calls.fetch_add(1, Ordering::Relaxed);
         self.rule.domain_volume()
     }
-    fn relative_volume(&self) -> f64 {
-        self.rule.relative_volume()
-    }
-    fn phi_volume(&self) -> f64 {
-        self.rule.phi_volume()
-    }
     fn mean(&self) -> Vec<f64> {
         self.rule.mean()
     }
@@ -240,7 +234,6 @@ fn continuous_child_volumes_match_interval_lengths_at_boundaries() {
         let split = ContinuousSplitOp {
             threshold,
             k_candidate: 0,
-            p_xy: 0,
         };
         for none_to_left in [true, false] {
             assert_eq!(split.child_volumes(&parent, none_to_left), expected);

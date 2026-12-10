@@ -35,15 +35,7 @@ pub trait Rule<T>: Any {
     fn evaluate(&self, data: &[Option<T>]) -> Vec<bool> {
         data.iter().map(|x| self._evaluate(x)).collect()
     }
-    // Phi-transformed length metric for geometric exploration
-    fn phi_length(u: f64) -> f64 {
-        u
-    }
 
-    fn phi_volume(&self) -> f64 {
-        let raw = self.volume();
-        Self::phi_length(raw)
-    }
     // Numeric "volume" of the rule
     fn volume(&self) -> f64;
 
@@ -54,8 +46,6 @@ pub trait Rule<T>: Any {
     fn split(&self, point: T, none_to_left: Option<bool>) -> (Self, Self)
     where
         Self: Sized;
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> T;
 }
 
 /// -------------------
@@ -163,24 +153,6 @@ impl Rule<f64> for ContinuousInterval {
             accept_none: accept_none_right, // If none is accepted, it goes to the right
         };
         (left, right)
-    }
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> f64 {
-        assert!(
-            vec.len() == 1,
-            "ContinuousInterval expects a single-value vector for inverse_one_hot"
-        );
-        vec[0]
-    }
-
-    fn phi_length(u: f64) -> f64 {
-        if !u.is_finite() {
-            1.0
-        } else if u <= 0.0 {
-            0.0
-        } else {
-            u / (1.0 + u)
-        }
     }
 }
 
@@ -290,14 +262,6 @@ impl<T: RuleValue> BelongsToGeneric<T> {
         }
     }
 
-    pub fn values_as_vec(&self) -> Vec<Option<T>> {
-        self.values.iter().cloned().map(Some).collect()
-    }
-
-    pub fn domain_as_vec(&self) -> Vec<T> {
-        self.domain.as_ref().iter().cloned().collect()
-    }
-
     pub fn contains(&self, v: &T) -> bool {
         if self.domain.contains(v) {
             self.values.contains(v)
@@ -389,23 +353,6 @@ impl<T: RuleValue> Rule<T> for BelongsToGeneric<T> {
         // Single-point split: left gets the point, right gets everything else
         self.split_subset(HashSet::from([point]), none_to_left)
     }
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> T {
-        //! Get the index with the highest value in the one-hot vector
-        //! and the corresponding class value from the domain.
-        let argmax = vec
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-            .map(|(idx, _)| idx)
-            .unwrap();
-
-        self.domain[argmax].clone()
-    }
-
-    fn phi_length(u: f64) -> f64 {
-        u - 1.0
-    }
 }
 
 impl<T: RuleValue> BitAnd for BelongsToGeneric<T> {
@@ -462,27 +409,6 @@ impl fmt::Display for BelongsToGeneric<usize> {
 
 // Alias for usize-coded categories.
 pub type BelongsTo = BelongsToGeneric<usize>;
-
-pub type BelongsToU8 = BelongsToGeneric<u8>;
-pub type BelongsToU16 = BelongsToGeneric<u16>;
-pub type BelongsToU32 = BelongsToGeneric<u32>;
-pub type BelongsToU64 = BelongsToGeneric<u64>;
-pub type BelongsToI8 = BelongsToGeneric<i8>;
-pub type BelongsToI16 = BelongsToGeneric<i16>;
-pub type BelongsToI32 = BelongsToGeneric<i32>;
-pub type BelongsToI64 = BelongsToGeneric<i64>;
-pub type BelongsToBool = BelongsToGeneric<bool>;
-pub type BelongsToString = BelongsToGeneric<String>;
-
-// Specialized helpers for usize variant to keep existing API in tests
-impl BelongsToGeneric<usize> {
-    pub fn values_as_usize(&self) -> Vec<Option<usize>> {
-        self.values.iter().copied().map(Some).collect()
-    }
-    pub fn domain_as_usize(&self) -> Vec<usize> {
-        self.domain.as_ref().into_iter().copied().collect()
-    }
-}
 
 // ---------------------------------------------------------------------------
 // IntegerInterval
@@ -582,18 +508,6 @@ impl Rule<i64> for IntegerInterval {
             accept_none: accept_none_right,
         };
         (left, right)
-    }
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> i64 {
-        assert!(
-            vec.len() == 1,
-            "IntegerInterval expects a single-value vector for inverse_one_hot"
-        );
-        vec[0] as i64
-    }
-
-    fn phi_length(u: f64) -> f64 {
-        if u <= 0.0 { 0.0 } else { u / (1.0 + u) }
     }
 }
 
@@ -870,24 +784,6 @@ impl Rule<f64> for QuantizedContinuousInterval {
         });
         self.split_at_index(threshold_idx, none_to_left)
     }
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> f64 {
-        assert!(
-            vec.len() == 1,
-            "QuantizedContinuousInterval expects a single-value vector for inverse_one_hot"
-        );
-        vec[0]
-    }
-
-    fn phi_length(u: f64) -> f64 {
-        if !u.is_finite() {
-            1.0
-        } else if u <= 0.0 {
-            0.0
-        } else {
-            u / (1.0 + u)
-        }
-    }
 }
 
 impl BitAnd for QuantizedContinuousInterval {
@@ -1130,26 +1026,11 @@ mod tests {
 
 // Rule types
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum RuleType {
+pub(crate) enum RuleType {
     Continuous(ContinuousInterval),
     BelongsTo(BelongsTo),
     Integer(IntegerInterval),
     QuantizedContinuous(QuantizedContinuousInterval),
-    Pair(crate::interaction::PairRule),
-}
-
-impl RuleType {
-    pub fn is_categorical(&self) -> bool {
-        matches!(self, RuleType::BelongsTo(_))
-    }
-
-    pub fn is_integer(&self) -> bool {
-        matches!(self, RuleType::Integer(_))
-    }
-
-    pub fn is_quantized_continuous(&self) -> bool {
-        matches!(self, RuleType::QuantizedContinuous(_))
-    }
 }
 
 impl fmt::Display for RuleType {
@@ -1159,7 +1040,6 @@ impl fmt::Display for RuleType {
             RuleType::BelongsTo(belongs_to) => write!(f, "{}", belongs_to),
             RuleType::Integer(interval) => write!(f, "{}", interval),
             RuleType::QuantizedContinuous(interval) => write!(f, "{}", interval),
-            RuleType::Pair(pair) => write!(f, "{}", pair),
         }
     }
 }

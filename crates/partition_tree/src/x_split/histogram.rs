@@ -55,7 +55,7 @@ impl HistogramXSplitStrategy {
     #[allow(dead_code)]
     pub(crate) fn fit(dataset: &dyn DatasetView, max_bins: usize) -> Result<Self, String> {
         let columns = Self::binning_columns(dataset);
-        let bins = BinnedColumns::fit(dataset, &columns, max_bins, None)?;
+        let bins = BinnedColumns::fit(dataset, &columns, max_bins)?;
         Ok(Self {
             bins: Arc::new(bins),
             x_histograms: None,
@@ -68,7 +68,7 @@ impl HistogramXSplitStrategy {
         row_ids: &[usize],
     ) -> Result<Self, String> {
         let columns = Self::binning_columns(dataset);
-        let bins = BinnedColumns::fit(dataset, &columns, max_bins, None)?.take_rows(row_ids)?;
+        let bins = BinnedColumns::fit(dataset, &columns, max_bins)?.take_rows(row_ids)?;
         Ok(Self {
             bins: Arc::new(bins),
             x_histograms: None,
@@ -319,10 +319,6 @@ impl HistogramXSplitStrategy {
                     feature.boundaries[candidate.left_bin],
                     feature.boundaries[candidate.right_bin],
                     candidate.candidate_index,
-                    sxy.partition_point(|&row| {
-                        let bin = feature.bin_for_row(row);
-                        bin != MISSING_BIN && bin as usize <= candidate.left_bin
-                    }),
                 ),
             },
         )
@@ -350,7 +346,6 @@ pub(crate) fn split_op(
     left: BinBoundary,
     right: BinBoundary,
     candidate_index: usize,
-    p_xy: usize,
 ) -> Box<dyn SplitOp> {
     match (left, right) {
         (BinBoundary::Numeric { v_hi, .. }, BinBoundary::Numeric { v_lo, .. }) => {
@@ -358,14 +353,12 @@ pub(crate) fn split_op(
                 threshold: histogram_midpoint(v_hi, v_lo)
                     .expect("retained histogram cut has an interior midpoint"),
                 k_candidate: candidate_index,
-                p_xy,
             })
         }
         (BinBoundary::Integer { v_hi, .. }, BinBoundary::Integer { v_lo, .. }) => {
             Box::new(IntegerSplitOp {
                 threshold: crate::column_split::integer::integer_midpoint_cut(v_hi, v_lo),
                 k_candidate: candidate_index,
-                p_xy,
             })
         }
         (BinBoundary::Quantized { resolution, .. }, BinBoundary::Quantized { idx_lo, .. }) => {
@@ -373,7 +366,6 @@ pub(crate) fn split_op(
                 threshold_idx: idx_lo,
                 resolution,
                 k_candidate: candidate_index,
-                p_xy,
             })
         }
         _ => unreachable!("histogram numeric boundary kind mismatch"),
@@ -695,7 +687,6 @@ mod tests {
         let op = ContinuousSplitOp {
             threshold,
             k_candidate: 0,
-            p_xy: 0,
         };
         let target = dataset.column(target_name("y").as_str()).unwrap();
         let w_xy_left: f64 = root.sorted.sorted_xy[target_name("y").as_str()]
@@ -1438,7 +1429,6 @@ mod tests {
         let y_op = ContinuousSplitOp {
             threshold: 30.0,
             k_candidate: 2,
-            p_xy: 3,
         };
         let (vol_left, vol_right) =
             root.cell

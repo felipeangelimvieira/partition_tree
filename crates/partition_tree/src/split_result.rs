@@ -117,8 +117,6 @@ pub struct ContinuousSplitOp {
     pub threshold: f64,
     /// Position in presorted candidate list (debug / optional).
     pub k_candidate: usize,
-    /// Position in presorted XY list (debug / optional).
-    pub p_xy: usize,
 }
 
 impl ContinuousSplitOp {
@@ -241,8 +239,6 @@ pub struct IntegerSplitOp {
     pub threshold: i64,
     /// Position in presorted candidate list (debug / optional).
     pub k_candidate: usize,
-    /// Position in presorted XY list (debug / optional).
-    pub p_xy: usize,
 }
 
 impl SplitOp for IntegerSplitOp {
@@ -295,8 +291,6 @@ pub struct QuantizedContinuousSplitOp {
     pub resolution: f64,
     /// Position in presorted candidate list (debug / optional).
     pub k_candidate: usize,
-    /// Position in presorted XY list (debug / optional).
-    pub p_xy: usize,
 }
 
 impl SplitOp for QuantizedContinuousSplitOp {
@@ -621,7 +615,6 @@ mod tests {
                 op: Box::new(ContinuousSplitOp {
                     threshold: 0.0,
                     k_candidate: 0,
-                    p_xy: 0,
                 }),
             },
         };
@@ -647,7 +640,6 @@ mod tests {
                 op: Box::new(ContinuousSplitOp {
                     threshold: 0.0,
                     k_candidate: 0,
-                    p_xy: 0,
                 }),
             },
         };
@@ -666,7 +658,6 @@ mod tests {
             threshold_idx: 4,
             resolution: 0.5,
             k_candidate: 0,
-            p_xy: 0,
         };
         let parent = QuantizedContinuousInterval::new(2, 6, 0.5, Some((2, 6)), true);
 

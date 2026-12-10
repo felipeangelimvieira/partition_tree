@@ -70,11 +70,6 @@ impl ValidationCriterion {
             )),
         }
     }
-
-    /// True for the criteria scored from predictive quantiles in target units.
-    pub fn is_quantile_scored(self) -> bool {
-        matches!(self, Self::Mae | Self::Crps)
-    }
 }
 
 /// Fixed midpoint levels `tau_j = (j - 1/2) / 10`.

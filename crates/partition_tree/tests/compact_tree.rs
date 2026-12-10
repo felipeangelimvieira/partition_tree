@@ -2450,14 +2450,6 @@ impl DynRule for UnsupportedRule {
         1.0
     }
 
-    fn relative_volume(&self) -> f64 {
-        1.0
-    }
-
-    fn phi_volume(&self) -> f64 {
-        1.0
-    }
-
     fn mean(&self) -> Vec<f64> {
         vec![0.0]
     }

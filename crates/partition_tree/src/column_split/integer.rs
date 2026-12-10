@@ -194,7 +194,6 @@ impl super::BuiltInScanner for IntegerColumnSplitSearcher {
                 let int_op = IntegerSplitOp {
                     threshold: t,
                     k_candidate: k,
-                    p_xy,
                 };
                 let (vol_left, vol_right) = fixed_target_volumes
                     .unwrap_or_else(|| cell.child_target_volumes(col_name, &int_op, none_to_left));

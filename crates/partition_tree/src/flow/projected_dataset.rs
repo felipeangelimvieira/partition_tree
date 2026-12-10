@@ -249,9 +249,6 @@ mod tests {
             w_y: 0.0,
             depth: 0,
             sorted: SortedIndices::new(),
-            n_xy: 0,
-            n_x: 0,
-            n_y: 0,
         };
 
         let weights = dataset.node_weights(&node).unwrap();
