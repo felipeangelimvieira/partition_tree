@@ -1,11 +1,8 @@
 //! Custom serde for `HashMap<String, Box<dyn DynRule>>`.
 //!
-//! Uses [`RuleType`](crate::rules::RuleType) as a serialization surrogate.
-//! Each concrete `DynRule` implementation (`ContinuousInterval`, `BelongsTo`,
-//! `IntegerInterval`) is downcast via `as_any()`, wrapped in the
-//! corresponding `RuleType` variant, and serialized. Deserialization
-//! reconstitutes the concrete type and boxes it. Rule-map keys and categorical
-//! membership values are both serialized in deterministic sorted order.
+//! Each built-in cell rule is encoded as its corresponding `RuleType`
+//! variant and decoded as a boxed concrete rule. Rule-map keys and categorical
+//! membership values are serialized in sorted order.
 
 use std::collections::HashMap;
 

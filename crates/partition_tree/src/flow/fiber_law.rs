@@ -219,6 +219,7 @@ impl ProjectedLaw {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn segment_count(&self) -> usize {
         match self {
             Self::Atom { .. } => 0,

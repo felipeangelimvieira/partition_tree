@@ -10,10 +10,6 @@ license = "MIT"
 name = "partition_tree"
 crate-type = ["rlib"]
 
-[features]
-default = []
-flow-fit-telemetry = []
-
 [dependencies]
 arrow-select = "56"
 arrow-array = "56"

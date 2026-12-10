@@ -88,9 +88,8 @@ pub(crate) fn canonical_bipartition(left: Vec<u32>, right: Vec<u32>) -> (Vec<u32
 
 /// Route the node's joint rows and accumulate the XY masses in the same pass.
 ///
-/// The masses are accumulated in row-index order (the order of
-/// `ascending_rows`), so the routed vectors come out already sorted and
-/// [`canonical_bipartition`] no longer needs to sort them per candidate.
+/// Iterating in row-index order preserves the sorted input required by
+/// [`canonical_bipartition`].
 fn routed_joint_rows(
     ascending_rows: &[u32],
     dataset: &dyn DatasetView,

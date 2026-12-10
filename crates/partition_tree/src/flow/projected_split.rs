@@ -1,8 +1,6 @@
 //! Exact hinge-event split scan for projected target laws.
 
 use crate::api::FitError;
-#[cfg(feature = "flow-fit-telemetry")]
-use std::sync::Arc;
 
 use rand::{SeedableRng, rngs::StdRng, seq::SliceRandom};
 
@@ -15,8 +13,6 @@ use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint, SplitRestric
 use super::fiber_law::ProjectedLaw;
 use super::flow_target_name;
 use super::projected_dataset::ProjectedFlowDataset;
-#[cfg(feature = "flow-fit-telemetry")]
-use super::telemetry::RoundCounters;
 
 #[derive(Debug, Clone, Copy)]
 struct Event {
@@ -148,7 +144,6 @@ fn target_candidates(
     node_w_y: f64,
     policy: ProjectedTargetCandidatePolicy,
     cap: Option<usize>,
-    #[cfg(feature = "flow-fit-telemetry")] counters: Option<&RoundCounters>,
 ) -> Result<Vec<ProjectedTargetCandidate>, FitError> {
     let positions = all_candidate_positions(laws, row_ids_y, low, high)?;
     if positions.is_empty() {
@@ -162,15 +157,7 @@ fn target_candidates(
                 .iter()
                 .map(|&index| positions[index])
                 .collect::<Vec<_>>();
-            let scan = mass_scan_at(
-                laws,
-                row_ids_y,
-                low,
-                high,
-                &cuts,
-                #[cfg(feature = "flow-fit-telemetry")]
-                counters,
-            )?;
+            let scan = mass_scan_at(laws, row_ids_y, low, high, &cuts)?;
             let fractions = mass_fractions(&scan, node_w_y)?;
             let masses = scale_mass_fractions(&fractions, node_w_y)?;
             Ok(cuts
@@ -180,15 +167,7 @@ fn target_candidates(
                 .collect())
         }
         ProjectedTargetCandidatePolicy::RandomPairs { seed, max_pairs } => {
-            let scan = mass_scan_at(
-                laws,
-                row_ids_y,
-                low,
-                high,
-                &positions,
-                #[cfg(feature = "flow-fit-telemetry")]
-                counters,
-            )?;
+            let scan = mass_scan_at(laws, row_ids_y, low, high, &positions)?;
             let fractions = mass_fractions(&scan, node_w_y)?;
             let masses = scale_mass_fractions(&fractions, node_w_y)?;
             Ok(select_paired_positions(&positions, seed, max_pairs, cap)
@@ -210,7 +189,6 @@ fn mass_scan_at(
     low: f64,
     high: f64,
     candidates: &[f64],
-    #[cfg(feature = "flow-fit-telemetry")] counters: Option<&RoundCounters>,
 ) -> Result<ProjectedMassScan, FitError> {
     if !low.is_finite() || !high.is_finite() || high < low {
         return Err(FitError::Numerical(
@@ -244,17 +222,6 @@ fn mass_scan_at(
         }
     }
     events.sort_by(|left, right| left.position.total_cmp(&right.position));
-    #[cfg(feature = "flow-fit-telemetry")]
-    if let Some(counters) = counters {
-        let distinct_event_positions = events
-            .iter()
-            .enumerate()
-            .filter(|(index, event)| {
-                *index == 0 || events[*index - 1].position.to_bits() != event.position.to_bits()
-            })
-            .count();
-        counters.record_scan(events.len(), distinct_event_positions);
-    }
 
     let mut left_masses = Vec::with_capacity(candidates.len());
     let mut event_index = 0;
@@ -476,7 +443,6 @@ pub(super) fn select_projected_y_split(
     policy: ProjectedTargetCandidatePolicy,
     max_candidate_split_points: Option<usize>,
     context: crate::loss::ScoreContext,
-    #[cfg(feature = "flow-fit-telemetry")] counters: Arc<RoundCounters>,
 ) -> Result<crate::selection::SelectionSummary, FitError> {
     let Some(rule) = node.cell.get_rule(flow_target_name()) else {
         return Ok(Default::default());
@@ -499,8 +465,6 @@ pub(super) fn select_projected_y_split(
         node.w_y,
         policy,
         max_candidate_split_points,
-        #[cfg(feature = "flow-fit-telemetry")]
-        Some(counters.as_ref()),
     )?;
     if candidates.is_empty() {
         return Ok(Default::default());
@@ -509,15 +473,7 @@ pub(super) fn select_projected_y_split(
         .iter()
         .map(|candidate| candidate.cut)
         .collect::<Vec<_>>();
-    let joint_scan = mass_scan_at(
-        laws,
-        row_ids_xy,
-        rule.low,
-        rule.high,
-        &cuts,
-        #[cfg(feature = "flow-fit-telemetry")]
-        Some(counters.as_ref()),
-    )?;
+    let joint_scan = mass_scan_at(laws, row_ids_xy, rule.low, rule.high, &cuts)?;
     let joint_fractions = mass_fractions(&joint_scan, node.w_xy)?;
     let left_xy = scale_mass_fractions(&joint_fractions, node.w_xy)?;
     let parent_stats = CellStats::new(node.w_xy, node.w_x, node.w_y, node.cell.target_volume());
@@ -647,41 +603,12 @@ mod tests {
         ProjectedLaw::from_observation(ProjectedObservation::new(left, right).unwrap()).unwrap()
     }
 
-    #[cfg(feature = "flow-fit-telemetry")]
-    #[test]
-    fn scan_counters_group_shared_event_positions_per_call() {
-        use crate::flow::telemetry::RoundCounters;
-
-        let laws = vec![
-            projected_law(0.2, 0.8),
-            projected_law(0.2, 0.8),
-            projected_law(0.5, 0.5),
-        ];
-        let counters = RoundCounters::default();
-
-        mass_scan_at(&laws, &[0, 1, 2], 0.0, 1.0, &[0.4, 0.6], Some(&counters)).unwrap();
-
-        let snapshot = counters.snapshot();
-        assert_eq!(snapshot.y_scan_calls, 1);
-        assert_eq!(snapshot.emitted_events, 5);
-        assert_eq!(snapshot.distinct_event_positions, 3);
-    }
-
     #[test]
     fn kin8nm_scan_and_candidate_masses_use_a_consistent_scale() {
         let (laws, rows, low, high, node_w_y) =
             projected_mass_kin8nm::kin8nm_projected_mass_fixture();
         let cuts = all_candidate_positions(&laws, &rows, low, high).unwrap();
-        let scan = mass_scan_at(
-            &laws,
-            &rows,
-            low,
-            high,
-            &cuts,
-            #[cfg(feature = "flow-fit-telemetry")]
-            None,
-        )
-        .unwrap();
+        let scan = mass_scan_at(&laws, &rows, low, high, &cuts).unwrap();
         let raw = scan.left;
         let direct = cuts
             .iter()
@@ -707,8 +634,6 @@ mod tests {
                 seed: 7,
                 max_pairs: 32,
             },
-            None,
-            #[cfg(feature = "flow-fit-telemetry")]
             None,
         )
         .unwrap();
@@ -745,8 +670,6 @@ mod tests {
             5.0,
             ProjectedTargetCandidatePolicy::Exhaustive,
             Some(3),
-            #[cfg(feature = "flow-fit-telemetry")]
-            None,
         )
         .unwrap();
 
@@ -775,16 +698,7 @@ mod tests {
             projected_law(0.9, 0.9),
         ];
         let rows = [0, 1, 2, 3];
-        let scan = mass_scan_at(
-            &laws,
-            &rows,
-            0.0,
-            1.0,
-            &[0.4],
-            #[cfg(feature = "flow-fit-telemetry")]
-            None,
-        )
-        .unwrap();
+        let scan = mass_scan_at(&laws, &rows, 0.0, 1.0, &[0.4]).unwrap();
         let actual = scan.left[0];
         let left = ContinuousInterval::new(0.0, 0.4, true, false, Some((0.0, 1.0)), true);
         let expected = laws
@@ -804,16 +718,7 @@ mod tests {
             projected_law(0.9, 0.9),
         ];
         let rows = [0, 1, 2, 3];
-        let scan = mass_scan_at(
-            &laws,
-            &rows,
-            0.0,
-            1.0,
-            &[0.4],
-            #[cfg(feature = "flow-fit-telemetry")]
-            None,
-        )
-        .unwrap();
+        let scan = mass_scan_at(&laws, &rows, 0.0, 1.0, &[0.4]).unwrap();
         let left = scan.left[0];
         let total = laws
             .iter()
@@ -832,16 +737,7 @@ mod tests {
         let rows = [0, 1];
         let cuts = all_candidate_positions(&laws, &rows, 0.0, 1.0).unwrap();
 
-        let scan = mass_scan_at(
-            &laws,
-            &rows,
-            0.0,
-            1.0,
-            &cuts,
-            #[cfg(feature = "flow-fit-telemetry")]
-            None,
-        )
-        .unwrap();
+        let scan = mass_scan_at(&laws, &rows, 0.0, 1.0, &cuts).unwrap();
 
         assert_eq!(scan.total, 2.0);
         assert_eq!(scan.left.last().copied(), Some(2.0));

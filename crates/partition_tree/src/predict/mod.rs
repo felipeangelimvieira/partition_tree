@@ -1,4 +1,4 @@
-//! Prediction module for v2 partition trees.
+//! Routing and conditional distribution prediction for partition trees.
 //!
 //! This module provides the types and methods for conditional prediction
 //! from fitted partition trees:

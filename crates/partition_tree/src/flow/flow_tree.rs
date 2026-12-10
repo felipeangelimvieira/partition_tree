@@ -18,8 +18,6 @@ use crate::binning::{default_max_bins, validate_max_bins};
 use crate::conf::{original_target_name, target_name};
 use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::dtype_plugin::{ContinuousPlugin, DTypeRegistry};
-#[cfg(feature = "flow-fit-telemetry")]
-use crate::flow::FlowRoundTelemetry;
 use crate::flow::base_cdf::{BaseCdf, BaseCdfKind};
 use crate::flow::interval_state::ProjectedObservation;
 use crate::flow::member::{
@@ -346,18 +344,6 @@ impl FlowPartitionTree {
         self.members
             .iter()
             .map(|member| member.validation_losses.clone())
-            .collect()
-    }
-
-    /// Attempted projected-fit round diagnostics in member-major order.
-    ///
-    /// Unlike fitted layers and validation histories, telemetry is not rolled
-    /// back to the retained best prefix after early stopping.
-    #[cfg(feature = "flow-fit-telemetry")]
-    pub fn fit_telemetry(&self) -> Vec<Vec<FlowRoundTelemetry>> {
-        self.members
-            .iter()
-            .map(|member| member.fit_telemetry.clone())
             .collect()
     }
 
@@ -2397,44 +2383,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "flow-fit-telemetry")]
-    #[test]
-    fn quantized_fit_exposes_one_telemetry_record_per_attempted_round() {
-        let n_rows = 16;
-        let x = PTFrame::from_columns([(
-            "x",
-            floats((0..n_rows).map(|row| row as f64).collect::<Vec<_>>()),
-        )])
-        .unwrap();
-        let y = PTFrame::from_columns([(
-            "y",
-            floats((0..n_rows).map(|row| (row % 4) as f64).collect::<Vec<_>>()),
-        )])
-        .unwrap();
-        let mut estimator = FlowPartitionTree {
-            n_rounds: 2,
-            n_members: 1,
-            max_leaves: 1,
-            dtype_overrides: quantized_override(1.0),
-            seed: Some(7),
-            ..Default::default()
-        };
-
-        estimator.fit_frames(&x, &y).unwrap();
-
-        let telemetry = estimator.fit_telemetry();
-        assert_eq!(telemetry.len(), 1);
-        assert_eq!(telemetry[0].len(), 2);
-        assert!(telemetry[0].iter().all(|round| {
-            round.total_segments >= n_rows
-                && round.max_segments_per_row >= 1
-                && round.tree_seconds > 0.0
-                && round.map_seconds > 0.0
-                && round.transport_seconds > 0.0
-                && round.validation_seconds == 0.0
-        }));
-    }
-
     #[test]
     fn quantized_mae_and_crps_validation_extreme_has_finite_loss() {
         let n_rows = 40;
@@ -2835,8 +2783,6 @@ mod tests {
                 Ok(FlowMember {
                     layers: Vec::new(),
                     validation_losses: Vec::new(),
-                    #[cfg(feature = "flow-fit-telemetry")]
-                    fit_telemetry: Vec::new(),
                 })
             }
         })
@@ -2867,8 +2813,6 @@ mod tests {
             Ok(FlowMember {
                 layers: Vec::new(),
                 validation_losses: vec![index as f64],
-                #[cfg(feature = "flow-fit-telemetry")]
-                fit_telemetry: Vec::new(),
             })
         })
         .unwrap();
@@ -3167,14 +3111,10 @@ mod tests {
                 FlowMember {
                     layers: vec![hand_built_layer(0.4, 0.7)],
                     validation_losses: Vec::new(),
-                    #[cfg(feature = "flow-fit-telemetry")]
-                    fit_telemetry: Vec::new(),
                 },
                 FlowMember {
                     layers: vec![hand_built_layer(0.7, 0.2)],
                     validation_losses: Vec::new(),
-                    #[cfg(feature = "flow-fit-telemetry")]
-                    fit_telemetry: Vec::new(),
                 },
             ],
             y_col: Some("y".to_string()),
@@ -3243,14 +3183,10 @@ mod tests {
                 FlowMember {
                     layers: vec![hand_built_layer(0.5, 0.9)],
                     validation_losses: Vec::new(),
-                    #[cfg(feature = "flow-fit-telemetry")]
-                    fit_telemetry: Vec::new(),
                 },
                 FlowMember {
                     layers: vec![hand_built_layer(0.5, 0.1)],
                     validation_losses: Vec::new(),
-                    #[cfg(feature = "flow-fit-telemetry")]
-                    fit_telemetry: Vec::new(),
                 },
             ],
             y_col: Some("y".to_string()),

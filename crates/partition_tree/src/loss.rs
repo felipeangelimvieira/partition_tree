@@ -959,8 +959,7 @@ mod tests {
 
     #[test]
     fn gain_feature_split_matches_parent_minus_children() {
-        // For feature splits, w_x_left + w_x_right == parent.w_x,
-        // so the v1-compatible gain formula equals cell_loss(parent) - sum(cell_loss(children)).
+        // The children partition the parent's X-measure.
         let loss = SplitObjective::Nll;
         let d = 100.0;
         let parent = CellStats::new(100.0, 200.0, 100.0, 4.0);
@@ -983,10 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn gain_target_split_matches_v1() {
-        // For a target split on 200 samples with 50/50 categorical target:
-        // Both children carry the full X-measure.
-        // v1 gain = ln(2) ≈ 0.693147
+    fn nll_gain_is_zero_for_a_balanced_target_split() {
         let loss = SplitObjective::Nll;
         let parent = CellStats::new(200.0, 200.0, 200.0, 2.0);
         let left = CellStats::new(100.0, 200.0, 100.0, 1.0);
@@ -998,8 +994,8 @@ mod tests {
             &right,
             ReferenceMeasure::Geometric.context(200.0),
         );
-        // For a target split both children have the same w_x as parent,
-        // so cell_loss(parent) == cell_loss(left) + cell_loss(right) and gain is 0.
+        // Each child retains the same ratio of joint mass to reference mass
+        // as the parent, so the child losses sum to the parent loss.
         let expected = 0.0;
         assert!(
             approx_eq(gain, expected, 1e-6),

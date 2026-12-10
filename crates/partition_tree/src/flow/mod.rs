@@ -19,8 +19,6 @@ mod projected_split;
 mod quantized_distribution;
 mod quantized_predict;
 mod split_gain;
-#[cfg(feature = "flow-fit-telemetry")]
-mod telemetry;
 #[cfg(test)]
 #[path = "../../tests/support/flow_frame.rs"]
 mod test_frame;
@@ -49,6 +47,4 @@ pub(crate) use quantized_distribution::{
     quantized_quantile_for_runs,
 };
 pub use split_gain::FlowSplitGainMode;
-#[cfg(feature = "flow-fit-telemetry")]
-pub use telemetry::FlowRoundTelemetry;
 pub use transport::PiecewiseLinearMap;

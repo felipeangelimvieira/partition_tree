@@ -1,4 +1,4 @@
-//! Split result types for the v2 partition tree.
+//! Split result types for partition tree training.
 //!
 //! This module defines the types that describe the outcome of a split search:
 //!

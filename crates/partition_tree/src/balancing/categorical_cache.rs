@@ -1,10 +1,5 @@
 //! Dataset-level categorical level ordering, shared across nodes and forest
 //! members.
-//!
-//! `first_occurrence` depends only on the dataset, but the previous
-//! implementation rebuilt it inside `categorical_order` on every call --
-//! once per node per categorical coordinate, twice over (gain search and
-//! exploration search), each time walking every row of the dataset.
 
 use std::collections::HashMap;
 

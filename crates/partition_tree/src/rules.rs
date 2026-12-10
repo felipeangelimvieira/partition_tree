@@ -1024,7 +1024,7 @@ mod tests {
     }
 }
 
-// Rule types
+/// Built-in rule representations for raw distribution serialization.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum RuleType {
     Continuous(ContinuousInterval),

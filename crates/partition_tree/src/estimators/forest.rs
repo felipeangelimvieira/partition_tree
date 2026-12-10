@@ -112,7 +112,7 @@ impl PendingBuilderTree {
     }
 }
 
-/// Ensemble estimator wrapping multiple v2 partition trees.
+/// Ensemble estimator that combines partition trees.
 ///
 /// Trees are grown in parallel over a shared [`DatasetView`]. Each tree
 /// receives its own deterministic seed derived from `base_seed + tree_index`.

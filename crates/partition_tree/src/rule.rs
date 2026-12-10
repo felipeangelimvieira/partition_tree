@@ -1,13 +1,12 @@
-//! Rule types for v2 partition tree.
+//! Rules for partition tree cells.
 //!
 //! ## `DynRule` — dtype-erased rule trait
 //!
-//! [`DynRule`] is the trait-object interface that replaces the two-variant
-//! `RuleType` enum. Every rule stored in a [`Cell`](super::cell::Cell) is a
-//! `Box<dyn DynRule>`, so adding a new dtype never requires touching
-//! downstream match arms.
+//! A [`Cell`](super::cell::Cell) stores rules as `Box<dyn DynRule>`.
+//! The trait provides a common interface for membership, volume, and cloning
+//! across dtypes.
 //!
-//! Concrete implementations:
+//! Examples:
 //!
 //! | Type                    | Represents                                   | Volume                     |
 //! |-------------------------|----------------------------------------------|----------------------------|
@@ -20,7 +19,6 @@
 //! map-based prediction without requiring separate per-dtype maps.
 use std::fmt;
 
-// Re-export the v1 rule types unchanged
 pub use crate::rules::{
     BelongsTo, BelongsToGeneric, ContinuousInterval, IntegerInterval, QuantizedContinuousInterval,
     Rule, RuleValue,

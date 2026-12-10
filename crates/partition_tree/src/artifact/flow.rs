@@ -650,8 +650,6 @@ impl Fitted {
             members.push(FlowMember {
                 layers,
                 validation_losses: member.validation.into_inner(),
-                #[cfg(feature = "flow-fit-telemetry")]
-                fit_telemetry: Vec::new(),
             });
         }
         m.base_cdf = Some(base);

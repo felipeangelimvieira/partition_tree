@@ -32,21 +32,27 @@
 //!
 //! ## Quick Start
 //!
-//! ```rust,ignore
+//! ```rust
 //! use std::sync::Arc;
+//! use arrow_array::{ArrayRef, Float64Array};
+//! use partition_tree::conf::target_name;
 //! use partition_tree::{
-//!     TreeBuilder, TreeBuilderConfig, SplitRestrictions,
-//!     SplitObjective, DTypeRegistry, NativeDataset,
+//!     DTypeRegistry, NativeDataset, PTFrame, SplitObjective, SplitRestrictions,
+//!     TreeBuilder, TreeBuilderConfig,
 //! };
 //!
 //! // 1. Prepare the training columns
-//! let dataset = NativeDataset::training(&x, &y, None, &Default::default())?;
+//! let x = Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0, 4.0])) as ArrayRef;
+//! let y = Arc::new(Float64Array::from(vec![0.0, 0.1, 0.9, 1.0])) as ArrayRef;
+//! let frame = PTFrame::from_columns([("x".to_owned(), x), (target_name("y"), y)]).unwrap();
+//! let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
 //!
 //! // 2. Configure and build
 //! let config = TreeBuilderConfig {
 //!     max_leaves: 8,
 //!     boundaries_expansion_factor: 0.0,
 //!     restrictions: SplitRestrictions { max_depth: 5, ..Default::default() },
+//!     ..Default::default()
 //! };
 //! let loss = Box::new(SplitObjective::Nll);
 //! let registry = Arc::new(DTypeRegistry::default());

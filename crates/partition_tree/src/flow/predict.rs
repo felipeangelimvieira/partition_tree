@@ -321,8 +321,6 @@ mod tests {
         FlowMember {
             layers: Vec::new(),
             validation_losses: vec![loss],
-            #[cfg(feature = "flow-fit-telemetry")]
-            fit_telemetry: Vec::new(),
         }
     }
 

@@ -1,7 +1,5 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-#[cfg(feature = "flow-fit-telemetry")]
-use std::time::Instant;
 
 use crate::api::{FitError, PredictError};
 use serde::{Deserialize, Serialize};
@@ -9,8 +7,6 @@ use serde::{Deserialize, Serialize};
 use crate::dataset_view::DatasetView;
 use crate::dataset_view::NativeDataset;
 use crate::dtype_plugin::DTypeRegistry;
-#[cfg(feature = "flow-fit-telemetry")]
-use crate::flow::FlowRoundTelemetry;
 use crate::flow::dataset::FlowDatasetView;
 use crate::flow::fiber_law::ProjectedLaw;
 use crate::flow::flow_tree::FlowPartitionTree;
@@ -19,8 +15,6 @@ use crate::flow::layer::FlowLayer;
 use crate::flow::projected_builder::build_projected_tree;
 use crate::flow::projected_dataset::ProjectedFlowDataset;
 use crate::flow::projected_split::ProjectedTargetCandidatePolicy;
-#[cfg(feature = "flow-fit-telemetry")]
-use crate::flow::telemetry::RoundCounters;
 use crate::flow::transport::{CDF_ROUNDOFF, PiecewiseLinearMap, Wide};
 use crate::flow::validation::{
     ContinuousValidationPayload, ContinuousValidationScorer, EarlyStoppingMonitor,
@@ -37,9 +31,6 @@ pub struct FlowMember {
     /// target units for exact predictive-median MAE and the ten-midpoint-quantile
     /// CRPS approximation.
     pub validation_losses: Vec<f64>,
-    #[cfg(feature = "flow-fit-telemetry")]
-    #[serde(skip)]
-    pub fit_telemetry: Vec<FlowRoundTelemetry>,
 }
 
 impl FlowMember {
@@ -325,8 +316,6 @@ pub(super) fn fit_member(
         .transpose()?;
     let mut layers = Vec::with_capacity(estimator.n_rounds);
     let mut validation_losses = Vec::new();
-    #[cfg(feature = "flow-fit-telemetry")]
-    let fit_telemetry = Vec::new();
     for layer_index in 0..estimator.n_rounds {
         let eta = estimator
             .learning_rate
@@ -387,8 +376,6 @@ pub(super) fn fit_member(
     Ok(FlowMember {
         layers,
         validation_losses,
-        #[cfg(feature = "flow-fit-telemetry")]
-        fit_telemetry,
     })
 }
 
@@ -417,19 +404,13 @@ pub(super) fn fit_projected_member(
         .transpose()?;
     let mut layers = Vec::with_capacity(estimator.n_rounds);
     let mut validation_losses = Vec::new();
-    #[cfg(feature = "flow-fit-telemetry")]
-    let mut fit_telemetry = Vec::with_capacity(estimator.n_rounds);
     for layer_index in 0..estimator.n_rounds {
-        #[cfg(feature = "flow-fit-telemetry")]
-        let counters = Arc::new(RoundCounters::default());
         let eta = estimator
             .learning_rate
             .rate_at(layer_index, estimator.n_rounds);
         let training_dataset = ProjectedFlowDataset::new(inputs.training_features, &train)?;
         let config = estimator.layer_builder_config(inputs.resolved_seed, layer_index, eta);
         let loss = estimator.layer_loss(eta);
-        #[cfg(feature = "flow-fit-telemetry")]
-        let tree_started = Instant::now();
         let tree = build_projected_tree(
             config,
             &training_dataset,
@@ -437,38 +418,22 @@ pub(super) fn fit_projected_member(
             loss.as_ref(),
             inputs.target_policy,
             inputs.x_strategy,
-            #[cfg(feature = "flow-fit-telemetry")]
-            Arc::clone(&counters),
         )?;
-        #[cfg(feature = "flow-fit-telemetry")]
-        let tree_seconds = tree_started.elapsed().as_secs_f64();
         let layer = FlowLayer::new(
             tree,
             eta,
             estimator.leaf_smoothing_lambda,
             estimator.leaf_density_floor,
         );
-        #[cfg(feature = "flow-fit-telemetry")]
-        let map_started = Instant::now();
         let training_maps = layer
             .damped_maps(&training_dataset)
             .map_err(|error| FitError::Numerical(error.to_string()))?;
-        #[cfg(feature = "flow-fit-telemetry")]
-        let map_seconds = map_started.elapsed().as_secs_f64();
         drop(training_dataset);
-        #[cfg(feature = "flow-fit-telemetry")]
-        let transport_started = Instant::now();
         transport_projected_laws(&mut train, &training_maps, layer_index)?;
-        #[cfg(feature = "flow-fit-telemetry")]
-        let transport_seconds = transport_started.elapsed().as_secs_f64();
 
         let layer_count = layers.len() + 1;
         let mut should_stop = false;
-        #[cfg(feature = "flow-fit-telemetry")]
-        let mut validation_seconds = 0.0;
         if let Some((view, scorer, monitor)) = validation.as_mut() {
-            #[cfg(feature = "flow-fit-telemetry")]
-            let validation_started = Instant::now();
             let maps = layer
                 .damped_maps(*view)
                 .map_err(|error| FitError::Numerical(error.to_string()))?;
@@ -480,28 +445,6 @@ pub(super) fn fit_projected_member(
             }
             validation_losses.push(loss);
             should_stop = monitor.observe(loss, layer_count);
-            #[cfg(feature = "flow-fit-telemetry")]
-            {
-                validation_seconds = validation_started.elapsed().as_secs_f64();
-            }
-        }
-        #[cfg(feature = "flow-fit-telemetry")]
-        {
-            let total_segments = train.iter().map(|law| law.segment_count().max(1)).sum();
-            let max_segments_per_row = train
-                .iter()
-                .map(|law| law.segment_count().max(1))
-                .max()
-                .unwrap_or(0);
-            let mut telemetry = counters.snapshot();
-            telemetry.layer_index = layer_index;
-            telemetry.tree_seconds = tree_seconds;
-            telemetry.map_seconds = map_seconds;
-            telemetry.transport_seconds = transport_seconds;
-            telemetry.validation_seconds = validation_seconds;
-            telemetry.total_segments = total_segments;
-            telemetry.max_segments_per_row = max_segments_per_row;
-            fit_telemetry.push(telemetry);
         }
         layers.push(layer);
         if should_stop {
@@ -517,8 +460,6 @@ pub(super) fn fit_projected_member(
     Ok(FlowMember {
         layers,
         validation_losses,
-        #[cfg(feature = "flow-fit-telemetry")]
-        fit_telemetry,
     })
 }
 
@@ -784,29 +725,6 @@ mod tests {
             fitted.validation_losses[0].to_bits(),
             (-0.5_f64.ln()).to_bits()
         );
-        #[cfg(feature = "flow-fit-telemetry")]
-        {
-            assert_eq!(fitted.fit_telemetry.len(), 3);
-            assert!(fitted.fit_telemetry.len() > fitted.layers.len());
-            assert!(
-                fitted
-                    .fit_telemetry
-                    .iter()
-                    .all(|round| round.total_segments >= initial_train.len())
-            );
-            assert!(
-                fitted
-                    .fit_telemetry
-                    .iter()
-                    .all(|round| round.max_segments_per_row >= 1)
-            );
-            assert!(fitted.fit_telemetry.iter().all(|round| {
-                round.tree_seconds > 0.0
-                    && round.map_seconds > 0.0
-                    && round.transport_seconds > 0.0
-                    && round.validation_seconds > 0.0
-            }));
-        }
     }
 
     #[test]

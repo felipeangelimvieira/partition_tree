@@ -12,7 +12,7 @@ use crate::conf::TARGET_PREFIX;
 use crate::rule::DynValue;
 
 // ---------------------------------------------------------------------------
-// Logical dtype enum (shared across v2)
+// Logical data types
 // ---------------------------------------------------------------------------
 
 /// The logical data type of a column, as understood by the partition tree.

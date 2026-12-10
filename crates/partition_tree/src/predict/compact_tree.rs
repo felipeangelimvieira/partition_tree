@@ -987,9 +987,8 @@ impl<L> CompactTree<L> {
         )
     }
 
-    /// Checked construction boundary used by artifact migrations and typed
-    /// integrations. All topology, schema, reference, and caller node-limit
-    /// checks run before the value is returned.
+    /// Validates topology, schema, references, and the caller's node limit
+    /// before assembling the compact tree.
     pub fn try_from_parts(
         nodes: Vec<CompactNode>,
         leaf_payloads: Vec<L>,

@@ -21,8 +21,6 @@ use crate::tree_builder::TreeBuilderConfig;
 use super::flow_target_name;
 use super::projected_dataset::ProjectedFlowDataset;
 use super::projected_split::{ProjectedTargetCandidatePolicy, select_projected_y_split};
-#[cfg(feature = "flow-fit-telemetry")]
-use super::telemetry::RoundCounters;
 
 pub(super) fn build_projected_tree(
     config: TreeBuilderConfig,
@@ -31,7 +29,6 @@ pub(super) fn build_projected_tree(
     loss: &dyn LossFunc,
     target_policy: ProjectedTargetCandidatePolicy,
     x_strategy: Option<&dyn XSplitStrategy>,
-    #[cfg(feature = "flow-fit-telemetry")] counters: Arc<RoundCounters>,
 ) -> Result<Tree, FitError> {
     let mut split_searcher = SplitSearcher::new(Arc::clone(&registry));
     let context = config.reference.context(dataset.n_rows() as f64);
@@ -91,21 +88,11 @@ pub(super) fn build_projected_tree(
                 x_strategy,
                 kinds,
                 selection.for_index(index as u64),
-                #[cfg(feature = "flow-fit-telemetry")]
-                Arc::clone(&counters),
             )
         },
         |parent, (), split, left_cell, right_cell| {
             let (left, right) = if split.split_kind == SplitKind::YSplit {
-                propagate_projected_y(
-                    &parent,
-                    split,
-                    dataset,
-                    left_cell,
-                    right_cell,
-                    #[cfg(feature = "flow-fit-telemetry")]
-                    Arc::clone(&counters),
-                )?
+                propagate_projected_y(&parent, split, dataset, left_cell, right_cell)?
             } else {
                 let weights = dataset.node_weights(&parent)?;
                 parent.into_children(split, &weights, left_cell, right_cell)
@@ -129,7 +116,6 @@ fn candidate_for_node(
     x_strategy: Option<&dyn XSplitStrategy>,
     split_kinds: SplitKinds,
     selection: crate::selection::SelectionRequest,
-    #[cfg(feature = "flow-fit-telemetry")] counters: Arc<RoundCounters>,
 ) -> Result<Option<SplitPoint>, FitError> {
     let x = if split_kinds.allow_x {
         let weights = dataset.node_weights(node)?;
@@ -164,8 +150,6 @@ fn candidate_for_node(
             target_policy,
             config.max_candidate_split_points,
             context,
-            #[cfg(feature = "flow-fit-telemetry")]
-            counters,
         )?
     } else {
         Default::default()
@@ -179,7 +163,6 @@ fn propagate_projected_y(
     dataset: &ProjectedFlowDataset<'_>,
     left_cell: Cell,
     right_cell: Cell,
-    #[cfg(feature = "flow-fit-telemetry")] counters: Arc<RoundCounters>,
 ) -> Result<(Node, Node), FitError> {
     let left_rule = left_cell
         .get_rule(flow_target_name())
@@ -220,8 +203,6 @@ fn propagate_projected_y(
                 ))
             })?;
         *flags = u8::from(membership.left) * LEFT + u8::from(membership.right) * RIGHT;
-        #[cfg(feature = "flow-fit-telemetry")]
-        counters.record_routing(membership.left, membership.right);
         if *flags == 0 {
             return Err(FitError::Numerical(format!(
                 "projected law for parent row {row} overlaps neither target child"
@@ -333,8 +314,6 @@ mod tests {
 
     #[test]
     fn projected_y_routing_keeps_crossing_laws_in_both_children() {
-        #[cfg(feature = "flow-fit-telemetry")]
-        let counters = Arc::new(crate::flow::telemetry::RoundCounters::default());
         let x = PTFrame::from_columns([("x", floats([50.0, 10.0, 40.0, 20.0, 30.0]))]).unwrap();
         let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
         let laws = vec![
@@ -425,24 +404,8 @@ mod tests {
         assert!((direct_left - split.left_stats.w_y).abs() < 1e-12);
         assert!((direct_right - split.right_stats.w_y).abs() < 1e-12);
 
-        let (left, right) = propagate_projected_y(
-            &parent,
-            &split,
-            &dataset,
-            left_cell,
-            right_cell,
-            #[cfg(feature = "flow-fit-telemetry")]
-            Arc::clone(&counters),
-        )
-        .unwrap();
-
-        #[cfg(feature = "flow-fit-telemetry")]
-        {
-            let snapshot = counters.snapshot();
-            assert_eq!(snapshot.routed_left_only, 1);
-            assert_eq!(snapshot.routed_right_only, 2);
-            assert_eq!(snapshot.routed_crossing, 2);
-        }
+        let (left, right) =
+            propagate_projected_y(&parent, &split, &dataset, left_cell, right_cell).unwrap();
 
         assert_eq!(left.sorted.sorted_xy[flow_target_name()], vec![0, 2, 2, 3]);
         assert_eq!(
@@ -498,8 +461,6 @@ mod tests {
             &SplitObjective::Hellinger,
             ProjectedTargetCandidatePolicy::Exhaustive,
             None,
-            #[cfg(feature = "flow-fit-telemetry")]
-            Arc::new(RoundCounters::default()),
         )
         .unwrap();
         let mut found_target = false;
@@ -569,8 +530,6 @@ mod tests {
             ProjectedTargetCandidatePolicy::Exhaustive,
             None,
             crate::ReferenceMeasure::Geometric.context(2.),
-            #[cfg(feature = "flow-fit-telemetry")]
-            Arc::new(RoundCounters::default()),
         );
         assert!(matches!(result,Err(FitError::Numerical(msg)) if msg.contains("stored mass")));
     }
@@ -608,8 +567,6 @@ mod tests {
                 &ZeroGainLoss,
                 ProjectedTargetCandidatePolicy::Exhaustive,
                 None,
-                #[cfg(feature = "flow-fit-telemetry")]
-                Arc::new(RoundCounters::default()),
             )
             .unwrap();
             let split = &tree.split_history[0];
@@ -658,8 +615,6 @@ mod tests {
             &ZeroGainLoss,
             ProjectedTargetCandidatePolicy::Exhaustive,
             None,
-            #[cfg(feature = "flow-fit-telemetry")]
-            Arc::new(RoundCounters::default()),
         )
         .unwrap();
 
@@ -706,8 +661,6 @@ mod tests {
                 &SplitObjective::Nll,
                 ProjectedTargetCandidatePolicy::Exhaustive,
                 None,
-                #[cfg(feature = "flow-fit-telemetry")]
-                Arc::new(RoundCounters::default()),
             )
             .unwrap();
 
@@ -759,8 +712,6 @@ mod tests {
             &SplitObjective::Nll,
             ProjectedTargetCandidatePolicy::Exhaustive,
             None,
-            #[cfg(feature = "flow-fit-telemetry")]
-            Arc::new(RoundCounters::default()),
         )
         .unwrap();
         let x_splits = tree
