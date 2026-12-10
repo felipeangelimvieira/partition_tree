@@ -7,6 +7,25 @@ import pytest
 from pyo3_partition_tree import PTFrame
 
 
+@pytest.mark.parametrize("indices", [[], [0, 1, 0]])
+@pytest.mark.parametrize("container", ["batch", "table", "pandas"])
+@pytest.mark.parametrize("ordered", [False, True])
+def test_dictionary_schema_roundtrip(indices, container, ordered):
+    values = pa.DictionaryArray.from_arrays(
+        pa.array(indices, type=pa.int8()), pa.array(["medium", "low"]), ordered=ordered
+    )
+    source = pa.record_batch({"level": values})
+    data = source
+    if container == "table":
+        data = pa.Table.from_batches([source])
+    elif container == "pandas":
+        data = source.to_pandas()
+    frame = PTFrame.from_data(data).rename("level", "rank").select(["rank"])
+    result = frame.to_arrow()
+    assert result.schema == pa.schema([source.schema.field("level").with_name("rank")])
+    assert result.column(0).dictionary.to_pylist() == ["medium", "low"]
+
+
 @pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
 def test_sliced_nullable_float_preserves_bits_and_owns_values(dtype):
     values = np.array([3, 5, np.nan, -0.0, np.inf, 8], dtype=dtype)

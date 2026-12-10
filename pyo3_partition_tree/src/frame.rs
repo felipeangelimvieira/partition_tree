@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use arrow_array::RecordBatch;
+use arrow_array::{RecordBatch, RecordBatchOptions};
 use arrow_pyarrow::{FromPyArrow, ToPyArrow};
+use arrow_schema::{DataType, Schema};
 use partition_tree::frame::PTFrame;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -248,6 +249,31 @@ impl PyPTFrame {
             (arrow.call_method0("default_cpu_memory_manager")?,),
         )?;
         let batch = RecordBatch::from_pyarrow_bound(&snapshot)?;
+        // Arrow's FFI field importer omits dictionary ordering.
+        let fields = batch
+            .schema_ref()
+            .fields()
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                let mut field = field.as_ref().clone();
+                if matches!(field.data_type(), DataType::Dictionary(_, _)) {
+                    let ordered = snapshot
+                        .getattr("schema")?
+                        .call_method1("field", (index,))?
+                        .getattr("type")?
+                        .getattr("ordered")?
+                        .extract::<bool>()?;
+                    field = field.with_dict_is_ordered(ordered);
+                }
+                Ok(field)
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let schema = Schema::new_with_metadata(fields, batch.schema_ref().metadata().clone());
+        let options = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
+        let batch =
+            RecordBatch::try_new_with_options(Arc::new(schema), batch.columns().to_vec(), &options)
+                .map_err(|error| PyValueError::new_err(error.to_string()))?;
         PTFrame::from_batch(batch)
             .map(Self::from)
             .map_err(PyValueError::new_err)
