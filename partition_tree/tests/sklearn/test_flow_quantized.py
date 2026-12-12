@@ -102,7 +102,7 @@ def test_quantized_fit_exposes_metadata_and_vector_methods():
     np.testing.assert_allclose(pdf * 0.5, mass)
 
 
-def test_quantized_default_fits_five_members_and_exposes_diagnostics():
+def test_quantized_default_fits_nine_members_and_exposes_diagnostics():
     x, y = _data()
     model = FlowPartitionTreeRegressor(
         n_rounds=2,
@@ -111,11 +111,11 @@ def test_quantized_default_fits_five_members_and_exposes_diagnostics():
         dtype_overrides={"target": Domain.quantized_continuous(0.5)},
     ).fit(x, y)
 
-    assert model.n_members == 5
-    assert model.n_members_ == 5
-    assert len(model.member_layer_counts_) == 5
-    assert len(model.learning_rates_) == 5
-    assert len(model.validation_losses_) == 5
+    assert model.n_members == 9
+    assert model.n_members_ == 9
+    assert len(model.member_layer_counts_) == 9
+    assert len(model.learning_rates_) == 9
+    assert len(model.validation_losses_) == 9
     assert np.isfinite(model.predict_pmf(x[:3], y[:3])).all()
     assert np.isfinite(model.predict_cdf(x[:3], y[:3])).all()
     assert np.isfinite(model.predict(x[:3])).all()
@@ -137,6 +137,7 @@ def test_quantized_validation_histories_are_finite_and_member_major(criterion):
         validation_fraction=0.3,
         validation_criterion=criterion,
         early_stopping_rounds=2,
+        min_samples_split=2.0,
         random_state=2026,
         dtype_overrides={"target": Domain.quantized_continuous(0.5)},
     ).fit(x, y)
@@ -291,6 +292,7 @@ def test_sklearn_quantized_validation_extreme_is_inside_fitted_domain():
         n_rounds=1,
         n_members=1,
         validation_fraction=0.4,
+        boundaries_expansion_factor=0.0,
         random_state=31,
         dtype_overrides={"target": Domain.quantized_continuous(1.0)},
     )

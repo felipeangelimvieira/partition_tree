@@ -16,20 +16,24 @@ website:
     left:
       - text: Get started
         href: start.qmd
-      - text: Use cases
+      - text: Quick start
         menu:
           - text: Classification · sklearn
-            href: tutorials/classification.qmd
-          - text: Regression · sklearn
-            href: tutorials/regression.qmd
-          - text: Probabilistic regression · skpro
-            href: tutorials/probabilistic_regression.qmd
-          - text: Sample weighting · skcausal
-            href: tutorials/treatment.qmd
+            href: quickstart/classification.qmd
+          - text: Point regression · sklearn
+            href: quickstart/regression.qmd
+          - text: Probabilistic univariate regression · skpro
+            href: quickstart/univariate.qmd
+          - text: Probabilistic multivariate regression · skcausal
+            href: quickstart/multivariate.qmd
+          - text: Causal inference · skcausal
+            href: quickstart/causal.qmd
       - text: Practical guides
         menu:
           - text: Use your own data
             href: data.qmd
+          - text: Specify the target domain
+            href: target-domain.qmd
           - text: Predict with a subset of features
             href: marginal.qmd
       - text: Estimator Guide

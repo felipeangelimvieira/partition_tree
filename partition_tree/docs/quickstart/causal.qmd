@@ -1,0 +1,221 @@
+---
+title: "Causal inference · skcausal"
+---
+
+```sh
+python -m pip install "partition-tree[skcausal]" matplotlib
+```
+
+## Prepare data
+
+```{python}
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.calibration import calibration_curve
+from partition_tree import skcausal as pt, sklearn
+
+rng = np.random.default_rng(42)
+X = pd.DataFrame({"engaged": rng.integers(0, 2, 1000)})
+propensity = np.where(X["engaged"] == 1, 0.8, 0.2)
+t = pd.DataFrame({"treated": pd.Categorical(rng.random(len(X)) < propensity)})
+X_train, X_test, t_train, t_test = train_test_split(X, t, random_state=42)
+```
+
+## Initialize
+
+Choose one constructor; every hyperparameter is set to its default.
+
+::: {.panel-tabset}
+
+### Balancing tree
+
+```{python}
+#| eval: true
+model = pt.BalancingPartitionTreeDensity(
+    max_exploration_rounds=2,
+    min_samples_xy=0.0,
+    min_gain=0.0,
+    max_depth=None,
+    max_leaves=None,
+    min_samples_x=1.0,
+    min_samples_y=1.0,
+    min_samples_split=0.0,
+    loss=None,
+    row_subsampling_per_tree=None,
+    row_subsampling_per_tree_with_replacement=True,
+    col_subsample_per_node=None,
+    max_candidate_split_points=None,
+    random_state=None,
+    dtype_overrides=None,
+    x_max_bins=256,
+    y_max_bins=256,
+    normalization='conditional',
+    max_x_splits='sqrt2',
+    max_y_splits='sqrt4',
+    n_jobs=None,
+    split_selection='max_gain',
+)
+```
+
+### Balancing forest
+
+```{python}
+#| eval: false
+model = pt.BalancingPartitionForestDensity(
+    n_estimators=100,
+    max_exploration_rounds=2,
+    min_samples_xy=0.0,
+    min_gain=0.0,
+    max_depth=None,
+    max_leaves=None,
+    min_samples_x=1.0,
+    min_samples_y=1.0,
+    min_samples_split=0.0,
+    loss=None,
+    row_subsampling_per_tree=None,
+    row_subsampling_per_tree_with_replacement=True,
+    col_subsample_per_node=None,
+    max_candidate_split_points=None,
+    random_state=None,
+    dtype_overrides=None,
+    x_max_bins=256,
+    y_max_bins=256,
+    normalization='conditional',
+    mean='arithmetic',
+    max_x_splits='sqrt2',
+    max_y_splits='sqrt4',
+    n_jobs=None,
+    split_selection='max_gain',
+)
+```
+
+### Conditional tree
+
+```{python}
+#| eval: false
+model = pt.PartitionTreeDensity(
+    estimator=sklearn.PartitionTreeClassifier(
+        max_leaves=None,
+        boundaries_expansion_factor=0.0,
+        min_samples_xy=0.0,
+        min_samples_x=1.0,
+        min_samples_y=1.0,
+        min_gain=0.0,
+        min_volume_fraction=0.0,
+        max_depth=None,
+        min_samples_split=2.0,
+        max_candidate_split_points=None,
+        x_split_backend='histogram',
+        x_max_bins=256,
+        loss=None,
+        random_state=42,
+        dtype_overrides=None,
+        max_x_splits=None,
+        max_y_splits=None,
+        n_jobs=None,
+        col_subsample_per_node=None,
+        row_subsampling_per_tree=None,
+        row_subsampling_per_tree_with_replacement=True,
+        split_selection='max_gain',
+    ),
+)
+```
+
+### Conditional forest
+
+```{python}
+#| eval: false
+model = pt.PartitionForestDensity(
+    estimator=sklearn.PartitionForestClassifier(
+        n_estimators=100,
+        max_leaves=None,
+        boundaries_expansion_factor=0.0,
+        min_samples_xy=0.0,
+        min_samples_x=1.0,
+        min_samples_y=1.0,
+        min_gain=0.0,
+        min_volume_fraction=0,
+        max_depth=None,
+        min_samples_split=2.0,
+        row_subsampling_per_tree=0.8,
+        row_subsampling_per_tree_with_replacement=True,
+        col_subsample_per_node=0.8,
+        max_candidate_split_points=None,
+        x_split_backend='histogram',
+        x_max_bins=256,
+        loss=None,
+        random_state=None,
+        max_x_splits=None,
+        max_y_splits=None,
+        n_jobs=None,
+        dtype_overrides=None,
+        split_selection='max_gain',
+    ),
+)
+```
+
+:::
+For the conditional adapters, `estimator=` expands the default classifier’s hyperparameters. Flow supports scalar numeric treatments; this example uses a binary treatment.
+
+## Fit
+
+```{python}
+model.fit(X_train, t_train)
+```
+
+## Predict
+
+Balancing models return `p(t | X) / p(t)`; conditional models return `p(t | X)`.
+
+```{python}
+score = np.asarray(model.predict_density(X_test, t_test)).ravel()
+marginal = t_train["treated"].value_counts(normalize=True)
+observed_marginal = t_test["treated"].astype(object).map(marginal).to_numpy(dtype=float)
+is_balancing = isinstance(
+    model, (pt.BalancingPartitionTreeDensity, pt.BalancingPartitionForestDensity)
+)
+observed_probability = score * observed_marginal if is_balancing else score
+if not (np.isfinite(observed_probability) & (observed_probability > 0)).all():
+    raise ValueError("Inspect invalid treatment probabilities before weighting.")
+weights = observed_marginal / observed_probability
+all_treated = pd.DataFrame({"treated": pd.Categorical([True] * len(X_test))}, index=X_test.index)
+propensity = np.asarray(model.predict_density(X_test, all_treated)).ravel()
+if is_balancing:
+    propensity = propensity * marginal[True]
+predictions = pd.DataFrame({
+    "probability_treated": propensity,
+    "observed_treatment_probability": observed_probability,
+    "stabilized_weight": weights,
+}, index=X_test.index)
+predictions.head()
+```
+
+## Plot predictions
+
+```{python}
+fig, axes = plt.subplots(1, 2, figsize=(9, 3))
+axes[0].bar(["Control", "Treated"], [1 - propensity[0], propensity[0]])
+axes[0].set(ylim=(0, 1), ylabel="Probability", title="One test record")
+axes[1].hist(observed_probability, bins=15, range=(0, 1))
+axes[1].set(xlabel="Probability of observed treatment", ylabel="Test records")
+plt.tight_layout()
+plt.show()
+```
+
+## Calibration
+
+```{python}
+observed, predicted = calibration_curve(
+    t_test["treated"].astype(bool), propensity, n_bins=5
+)
+plt.plot(predicted, observed, "o-")
+plt.plot([0, 1], [0, 1], "k--")
+plt.xlabel("Predicted treatment probability")
+plt.ylabel("Observed treatment frequency")
+plt.tight_layout()
+plt.show()
+```
+Treatment probabilities are discrete masses. Calibration does not establish covariate balance or identify a causal effect. [Check overlap, balance, and weights](../tutorials/treatment.qmd).
+

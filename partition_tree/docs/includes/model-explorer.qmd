@@ -123,7 +123,7 @@ Combine several balancing trees that share the same treatment reference distribu
 
 Start with an outcome distribution and reshape its cumulative probabilities through a sequence of monotone maps. The maps depend on the features, so different inputs can produce different predictive distributions.
 
-[Model guide →](families/flow.qmd) · [Foundational paper](https://arxiv.org/abs/2602.04042)
+[Model guide →](families/flow.qmd) · [Foundational paper](https://arxiv.org/pdf/2611.40079)
 :::
 ::::
 :::::

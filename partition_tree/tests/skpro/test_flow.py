@@ -13,8 +13,8 @@ from partition_tree.skpro import (
 )
 
 
-def test_default_boundaries_expansion_factor_is_unpadded():
-    assert FlowPartitionTreeRegressor().boundaries_expansion_factor == 0.0
+def test_default_boundaries_expansion_factor():
+    assert FlowPartitionTreeRegressor().boundaries_expansion_factor == 0.2
 
 
 def test_existing_positional_arguments_remain_aligned_after_split_budgets():
@@ -68,6 +68,7 @@ def test_skpro_positive_density_floor_changes_fitted_predictions():
         boundaries_expansion_factor=0.0,
         learning_rate=0.5,
         min_samples_xy=0.0,
+        min_samples_split=2.0,
         max_depth=1,
         max_leaves=2,
         random_state=17,

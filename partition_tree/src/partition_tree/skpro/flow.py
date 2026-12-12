@@ -65,39 +65,39 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
 
     def __init__(
         self,
-        n_rounds: int = 10_000,
-        learning_rate: float | dict = 0.1,
-        leaf_smoothing_lambda: float = 0.0,
+        n_rounds: int = 1000,
+        learning_rate: float | dict = 0.3,
+        leaf_smoothing_lambda: float = 1.0,
         base_cdf: str = "affine",
-        base_cdf_knots: int = 64,
-        boundaries_expansion_factor: float = 0.0,
-        max_depth: int = 4,
-        max_leaves: Optional[int] = None,
+        base_cdf_knots: int = 16,
+        boundaries_expansion_factor: float = 0.2,
+        max_depth: Optional[int] = None,
+        max_leaves: Optional[int] = 32,
         min_samples_xy: float | str = 0.0,
-        min_samples_x: float | str = 1.0,
-        min_samples_y: float | str = 1.0,
-        min_gain: float = 0.0,
-        min_volume_fraction: float = 0.0,
-        validation_fraction: Optional[float | str] = 0.15,
-        early_stopping_rounds: Optional[int] = 200,
+        min_samples_x: float | str = 0.5,
+        min_samples_y: float | str = 0.0,
+        min_gain: float = 1e-9,
+        min_volume_fraction: float = 0.01,
+        validation_fraction: Optional[float | str] = 0.2,
+        early_stopping_rounds: Optional[int] = 30,
         random_state: Optional[int] = None,
-        row_subsampling_per_tree: Optional[float | str] = None,
+        row_subsampling_per_tree: Optional[float | str] = 0.8,
         row_subsampling_per_tree_with_replacement: bool = False,
-        col_subsample_per_node: Optional[float] = None,
+        col_subsample_per_node: Optional[float] = 0.8,
         max_candidate_split_points: Optional[int] = None,
-        min_samples_split: float | str = 2.0,
+        min_samples_split: float | str = 50.0,
         x_split_backend: str = "histogram",
         x_max_bins: int = 256,
-        n_members: int = 5,
+        n_members: int = 9,
         n_exhaustive_members: int = 1,
         dtype_overrides=None,
-        validation_criterion: str = "nll",
+        validation_criterion: str = "crps",
         objective="nll",
         leaf_density_floor: float = 0.0,
         split_gain_mode: str = "unconstrained",
         max_x_splits: Optional[int] = None,
         max_y_splits: Optional[int] = None,
-        member_pair_budget: Optional[int] = 32,
+        member_pair_budget: Optional[int] = 4,
         n_jobs=None,
         col_subsample_per_tree=None,
         split_selection="max_gain",
@@ -106,9 +106,9 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
 
         Parameters
         ----------
-        n_rounds : int, default=10_000
+        n_rounds : int, default=1000
             Number of stacked flow layers to fit.
-        learning_rate : float | dict, default=0.1
+        learning_rate : float | dict, default=0.3
             Positive fixed rate, or a cosine/exponential schedule dictionary.
             Cosine schedules have exactly the shape
             ``{"kind": "cosine", "initial": float, "final": float}`` and use
@@ -123,7 +123,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             Every realized rate must be at most 1.0. Any realized rate equal
             to 1.0 requires a positive ``leaf_smoothing_lambda``, a positive
             ``leaf_density_floor``, or ``min_samples_xy >= 1``.
-        leaf_smoothing_lambda : float, default=0.0
+        leaf_smoothing_lambda : float, default=1.0
             Bayesian pseudo-count added to both observed and reference leaf mass.
         leaf_density_floor : float, default=0.0
             Post-hoc lower bound on segment density, applied after Bayesian smoothing
@@ -137,18 +137,18 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             For continuous targets, ``"affine"`` uses a uniform law and the
             marginal bases use empirical CDFs. Quantized targets start from a
             uniform law on the fitted lattice.
-        base_cdf_knots : int, default=64
+        base_cdf_knots : int, default=16
             Number of knots used to represent the marginal base CDFs.
-        boundaries_expansion_factor : float, default=0.0
+        boundaries_expansion_factor : float, default=0.2
             Expansion factor for the automatic outcome domain. The continuous
             ``"affine"`` and ``"marginal_expanded"`` base CDFs expand support
             beyond the observed target range; ``"marginal"`` uses the observed
             target support. ``"marginal_expanded"`` preserves retained empirical
             quantile probability levels. For quantized targets, the factor pads
             the fitted lattice domain.
-        max_depth : int, default=4
-            Maximum tree depth per layer.
-        max_leaves : int or None, default=None
+        max_depth : int or None, default=None
+            Maximum tree depth per layer. ``None`` leaves depth unbounded.
+        max_leaves : int or None, default=32
             Maximum number of leaves per layer. ``None`` maps to an internal
             large cap.
         max_x_splits : int or None, default=None
@@ -159,21 +159,21 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             separate split-kind cap.
         min_samples_xy : float or str, default=0.0
             Lower bound on child mass in each node (joint x/y criterion).
-        min_samples_x : float or str, default=1.0
+        min_samples_x : float or str, default=0.5
             Lower bound on the x-only child mass.
-        min_samples_y : float or str, default=1.0
+        min_samples_y : float or str, default=0.0
             Lower bound on the y-only child mass.
-        min_gain : float, default=0.0
+        min_gain : float, default=1e-9
             Minimum gain required for a split, on the selected objective's
             raw scale.
-        min_volume_fraction : float, default=0.0
+        min_volume_fraction : float, default=0.01
             Minimum fraction of the working outcome-domain volume each child must cover.
-        validation_fraction : float or str or None, default=0.15
+        validation_fraction : float or str or None, default=0.2
             Fractional holdouts must be below 0.5. A nonempty holdout has at
             least one row. With patience and no explicit holdout, None reserves 15%.
             Fractional holdouts share the training outcome base and histogram
             setup. Explicit validation rows use the training-fitted setup.
-        validation_criterion : {"nll", "mae", "crps"}, default="nll"
+        validation_criterion : {"nll", "mae", "crps"}, default="crps"
             Score used for member-local validation model selection. ``"nll"`` is
             cumulative mean unit-space negative log likelihood. ``"mae"`` is exact
             median absolute error in original target units. ``"crps"`` is the fixed
@@ -182,7 +182,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             Split-gain objective. Tunable skew-KL uses exactly
             ``{"kind": "skew-kl", "weight": w}``. ``min_gain`` is measured
             on the selected objective's raw scale.
-        early_stopping_rounds : int or None, default=200
+        early_stopping_rounds : int or None, default=30
             Per-member patience. Retain the earliest best prefix when patience
             is set. Without patience, retain every fitted layer. Validation
             histories include every attempted score.
@@ -190,17 +190,17 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             Fraction of X columns sampled for each tree. Counts round up.
         random_state : int or None, default=None
             Seed for stochastic components.
-        row_subsampling_per_tree : float or str or None, default=None
+        row_subsampling_per_tree : float or str or None, default=0.8
             Fraction of training-fold rows sampled independently for each flow
             layer. ``None`` fits every layer on all training rows.
         row_subsampling_per_tree_with_replacement : bool, default=False
             Whether per-layer row sampling is performed with replacement.
-        col_subsample_per_node : float or None, default=None
+        col_subsample_per_node : float or None, default=0.8
             Fraction of feature columns considered at each split. ``None``
             considers every feature; the transformed target is always included.
         max_candidate_split_points : int or None, default=None
             Maximum number of candidate split points evaluated per column.
-        min_samples_split : float or str, default=2.0
+        min_samples_split : float or str, default=50.0
             Minimum parent mass required before attempting a split.
         split_selection : {"max_gain", "uniform"}, default="max_gain"
             Choose the largest gain or sample uniformly among admitted splits.
@@ -212,7 +212,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         x_max_bins : int, default=256
             Maximum number of bins per ordered numeric X feature when
             ``x_split_backend="histogram"``.
-        n_members : int, default=5
+        n_members : int, default=9
             Number of complete flow members. Cost grows linearly with member
             count.
         n_exhaustive_members : int, default=1
@@ -222,7 +222,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             member a random-pair member. Exhaustive members are decorrelated
             only by row or column sampling, so without sampling they are
             identical fits.
-        member_pair_budget : int or None, default=32
+        member_pair_budget : int or None, default=4
             Maximum random-pair candidates per node in random-pair members.
             A positive budget samples up to twice that many items without
             replacement, pairs them, and evaluates their midpoints. Ties, node
@@ -315,7 +315,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             base_cdf=self.base_cdf,
             base_cdf_knots=self.base_cdf_knots,
             boundaries_expansion_factor=self.boundaries_expansion_factor,
-            max_depth=self.max_depth,
+            max_depth=int(1e6) if self.max_depth is None else self.max_depth,
             max_leaves=self.max_leaves,
             split_selection=self.split_selection,
             max_x_splits=self.max_x_splits,

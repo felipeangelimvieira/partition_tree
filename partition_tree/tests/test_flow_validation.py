@@ -56,9 +56,10 @@ def test_implicit_fraction_and_earliest_best_prefix():
         max_leaves=1,
         random_state=7,
         early_stopping_rounds=2,
+        validation_criterion="nll",
     )
     model = SklearnFlow(**params).fit(X, y)
-    explicit = SklearnFlow(validation_fraction=0.15, **params).fit(X, y)
+    explicit = SklearnFlow(validation_fraction=0.2, **params).fit(X, y)
     assert model.member_layer_counts_ == explicit.member_layer_counts_ == [1]
     np.testing.assert_array_equal(model.validation_losses_, [[0.0, 0.0, 0.0]])
     np.testing.assert_array_equal(model.validation_losses_, explicit.validation_losses_)
@@ -84,6 +85,7 @@ def test_external_history_matches_attempted_prefix_predictions(criterion, quanti
         random_state=4,
         validation_criterion=criterion,
         base_cdf="affine",
+        boundaries_expansion_factor=0.0,
         dtype_overrides={"y": Domain.quantized_continuous(0.1)} if quantized else None,
     )
     stopped = SklearnFlow(n_rounds=8, early_stopping_rounds=2, **params).fit(
@@ -118,7 +120,9 @@ def test_external_history_matches_attempted_prefix_predictions(criterion, quanti
 def test_invalid_external_validation_preserves_fitted_model(cls):
     X = pd.DataFrame({"x": np.arange(100.0)})
     y = pd.DataFrame({"y": np.arange(100.0)})
-    model = cls(n_members=1, n_rounds=2, base_cdf="affine", random_state=7).fit(X, y)
+    model = cls(
+        n_members=1, n_rounds=2, base_cdf="affine", validation_criterion="nll", random_state=7
+    ).fit(X, y)
     before = model.predict(X)
     for vx, vy in [
         (None, y),

@@ -87,6 +87,8 @@ The result is a one-row, one-column table: the mass assigned to the 12-minute re
 
 Flow defaults to continuous targets (`dtype_overrides=None`). The ordinary tree and forest regressors default to `"auto"`; automatic resolution inference uses the observed numeric values and repeated occupancy. Explicit overrides are useful when the recording process is known. For a continuous law, query probabilities through CDF differences, not the height of the PDF. Flow's quantized law exposes `pmf` for the mass at a recorded value. See [probabilistic regression](tutorials/probabilistic_regression.qmd).
 
+For constructor examples across all interfaces, see [Specify the target domain](target-domain.qmd).
+
 ## Check support and generalization
 
 Record training ranges and category levels, then compare held-out and incoming rows against them. A finite prediction outside an observed feature range is not evidence of reliable extrapolation. Continuous target laws have fitted support: events outside it can receive zero density, and their negative log score can be infinite. Flow's base-CDF choice and boundary expansion affect its target support; ordinary tree/forest target boundary expansion is controlled by `boundaries_expansion_factor`.

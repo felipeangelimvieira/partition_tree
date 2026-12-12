@@ -12,8 +12,8 @@ from sklearn.base import clone
 from partition_tree.sklearn import FlowPartitionTreeRegressor
 
 
-def test_default_boundaries_expansion_factor_is_unpadded():
-    assert FlowPartitionTreeRegressor().boundaries_expansion_factor == 0.0
+def test_default_boundaries_expansion_factor():
+    assert FlowPartitionTreeRegressor().boundaries_expansion_factor == 0.2
 
 
 def test_existing_positional_arguments_remain_aligned_after_split_budgets():
@@ -52,8 +52,8 @@ def test_fit_predict_shapes():
     pred = m.predict(x)
     assert pred.shape == (x.shape[0],)
     assert np.all(np.isfinite(pred))
-    assert m.n_members_ == 5
-    assert len(m.member_layer_counts_) == 5
+    assert m.n_members_ == 9
+    assert len(m.member_layer_counts_) == 9
     assert not hasattr(m, "n_layers_")
 
 
@@ -170,6 +170,7 @@ def test_sklearn_positive_density_floor_changes_fitted_predictions():
         boundaries_expansion_factor=0.0,
         learning_rate=0.5,
         min_samples_xy=0.0,
+        min_samples_split=2.0,
         max_depth=1,
         max_leaves=2,
         random_state=17,
@@ -546,6 +547,8 @@ def test_smoothing_aware_split_gain_changes_fitted_growth():
             max_depth=1,
             max_leaves=2,
             leaf_smoothing_lambda=10.0,
+            min_samples_split=2.0,
+            row_subsampling_per_tree=None,
             split_gain_mode=split_gain_mode,
             random_state=0,
         ).fit(X, y)

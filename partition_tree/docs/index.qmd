@@ -27,26 +27,31 @@ Each leaf is a cell in the joint space of features and outcomes.
 
 ::::: {.pt-guides}
 
-## Choose a task
+## Quick start
 
 :::: {.pt-guides-grid}
 ::: {.pt-guide}
-[Classification · sklearn](tutorials/classification.qmd)
+[Classification · sklearn](quickstart/classification.qmd)
 
 Predict a label and see the probability of each class.
 :::
 ::: {.pt-guide}
-[Regression · sklearn](tutorials/regression.qmd)
+[Point regression · sklearn](quickstart/regression.qmd)
 
 Predict a number and compare errors in its original units.
 :::
 ::: {.pt-guide}
-[Probabilistic regression · skpro](tutorials/probabilistic_regression.qmd)
+[Probabilistic univariate regression · skpro](quickstart/univariate.qmd)
 
 Estimate quantiles, prediction intervals, and event probabilities.
 :::
 ::: {.pt-guide}
-[Sample weighting · skcausal](tutorials/treatment.qmd)
+[Probabilistic multivariate regression · skcausal](quickstart/multivariate.qmd)
+
+Estimate the joint conditional density of several outcomes.
+:::
+::: {.pt-guide}
+[Causal inference · skcausal](quickstart/causal.qmd)
 
 Estimate treatment weights and check the balance they achieve.
 :::

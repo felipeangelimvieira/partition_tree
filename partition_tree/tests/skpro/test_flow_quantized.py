@@ -78,7 +78,7 @@ def _quantized_model():
     )
 
 
-def test_skpro_quantized_default_fits_five_members_and_normalizes():
+def test_skpro_quantized_default_fits_nine_members_and_normalizes():
     x, y = _data()
     model = FlowPartitionTreeRegressor(
         n_rounds=2,
@@ -87,8 +87,8 @@ def test_skpro_quantized_default_fits_five_members_and_normalizes():
         dtype_overrides={"y": Domain.quantized_continuous(0.5)},
     ).fit(x, y)
 
-    assert model.n_members == 5
-    assert model.n_members_ == 5
+    assert model.n_members == 9
+    assert model.n_members_ == 9
     raw_rows = model.partition_tree_.predict_proba(model._features(x.iloc[:3]))
     for raw in raw_rows:
         total = sum(
@@ -114,6 +114,7 @@ def test_skpro_quantized_validation_histories_are_finite_and_member_major(criter
         validation_fraction=0.3,
         validation_criterion=criterion,
         early_stopping_rounds=2,
+        min_samples_split=2.0,
         random_state=2026,
         dtype_overrides={"y": Domain.quantized_continuous(0.5)},
     ).fit(x, y)
@@ -224,6 +225,7 @@ def test_skpro_quantized_validation_extreme_is_inside_fitted_domain():
         n_rounds=1,
         n_members=1,
         validation_fraction=0.4,
+        boundaries_expansion_factor=0.0,
         random_state=31,
         dtype_overrides={"y": Domain.quantized_continuous(1.0)},
     )
