@@ -138,25 +138,29 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span class="menu-text">Get started</span></a>
   </li>  
   <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-use-cases" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Use cases</span>
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-quick-start" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Quick start</span>
     </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-use-cases">    
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-quick-start">    
         <li>
-    <a class="dropdown-item" href="./tutorials/classification.html">
+    <a class="dropdown-item" href="./quickstart/classification.html">
  <span class="dropdown-text">Classification · sklearn</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/regression.html">
- <span class="dropdown-text">Regression · sklearn</span></a>
+    <a class="dropdown-item" href="./quickstart/regression.html">
+ <span class="dropdown-text">Point regression · sklearn</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/probabilistic_regression.html">
- <span class="dropdown-text">Probabilistic regression · skpro</span></a>
+    <a class="dropdown-item" href="./quickstart/univariate.html">
+ <span class="dropdown-text">Probabilistic univariate regression · skpro</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/treatment.html">
- <span class="dropdown-text">Sample weighting · skcausal</span></a>
+    <a class="dropdown-item" href="./quickstart/multivariate.html">
+ <span class="dropdown-text">Probabilistic multivariate regression · skcausal</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./quickstart/causal.html">
+ <span class="dropdown-text">Causal inference · skcausal</span></a>
   </li>  
     </ul>
   </li>
@@ -168,6 +172,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
         <li>
     <a class="dropdown-item" href="./data.html">
  <span class="dropdown-text">Use your own data</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./target-domain.html">
+ <span class="dropdown-text">Specify the target domain</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="./marginal.html">
@@ -301,20 +309,22 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>Feature and outcome names must not begin with the reserved prefix <code>__partition_tree_target__</code>. Public outcome labels are preserved in predictions. See <a href="./data.html">Use your own data</a> for preparing features and outcomes.</p>
 <p><code>from partition_tree import Domain</code> supplies <code>Domain.continuous()</code>, <code>Domain.integer()</code>, <code>Domain.categorical()</code>, and <code>Domain.quantized_continuous(resolution)</code>. For an adapter that supports the desired kind, pass an explicit mapping such as <code>dtype_overrides={"outcome": Domain.quantized_continuous(0.1)}</code>. An override does not expand an adapter’s supported outcome types. Use <code>dtype_overrides="auto"</code> to infer a grid independently for each numeric outcome, or <code>dtype_overrides={"column": "auto"}</code> for a named column. For an outcome, auto searches for a width that puts at least 95% of finite training values in bins with at least two observations. Numeric features use measurement grid inference. Categorical columns retain their type. The resulting grid is subject to the estimator’s domain constraints. Specify a width when the measurement precision is known.</p>
 <p>For a geometric law, a continuous density has units of inverse outcome volume. A probability mass is dimensionless. On a quantized coordinate, density is atom mass divided by the bin width. For Balancing laws, density is relative to the weighted empirical target marginal. Multiply it by the marginal mass of the atom to obtain the conditional probability.</p>
-<p>The sklearn Tree and Forest classifiers accept discrete class labels, including integer-valued floats. Fitting on continuous targets raises a <code>ValueError</code>. Predictions and <code>classes_</code> retain the original label values.</p>
+<p>The sklearn Tree and Forest classifiers accept discrete class labels, including integer-valued floats. Fitting on continuous targets raises a <code>ValueError</code>. Predictions and <code>classes_</code> retain the original label values. If a classifier refit fails, its previously fitted predictions, class labels, and feature metadata remain available.</p>
+<p>Native estimators provide <code>save(path)</code> and <code>load(path)</code> for model artifacts. A failed checkpoint replacement preserves the existing file.</p>
 <p>Treatment-density adapters encode Boolean treatment columns as categorical labels internally. Public piecewise laws retain the original treatment names and category values. Marginal laws accept original treatment values for <code>density</code> and <code>probability_mass</code>, including nullable Booleans. Selecting or mixing marginal laws preserves this input contract.</p>
 <p>The sklearn Flow regressor’s <code>predict_proba</code> laws use the original target label in <code>mean()</code>, including named Series and integer column labels.</p>
 </section>
 <section id="growth-and-sampling" class="level3">
 <h3 class="anchored" data-anchor-id="growth-and-sampling">Growth and sampling</h3>
 <ul>
-<li><code>max_leaves</code> and <code>max_depth</code> bound each grown tree. Separate X and Y split caps count accepted splits per tree, per forest member, or per Flow stage tree. A cap of zero disables splits on that axis. Distribution families use <code>max_x_splits</code> and <code>max_y_splits</code>. A cap of <code>None</code> leaves the corresponding axis uncapped; this is the default for Partition Tree and Partition Forest. Where exposed, <code>"sqrt2"</code> and <code>"sqrt4"</code> use the floor of the square root and fourth root of the fitting row count. For weighted sklearn Tree and Forest fits, these named split caps use the total training weight, so integer frequency weights give the same caps as repeating rows. Growth minima measure the supplied weight mass. When a metaestimator normalizes weights to sum to one, configure minima below one to allow splits.</li>
-<li><code>min_samples_xy</code> limits joint child support. <code>min_samples_x</code> and <code>min_samples_y</code> limit the marginal child support on their respective axes. <code>min_samples_split</code> limits parent support. Named sample-size rules include <code>"sqrt"</code>, <code>"log"</code> (natural logarithm), <code>"log2"</code>, and <code>"log10"</code>. Python resolves these from the fitting row count before native holdouts or tree sampling. For a sampling or validation fraction that accepts a named rule, the resolved count is divided by the row count, with a minimum of one row.</li>
-<li>The sklearn classifiers warn when the resolved <code>min_samples_y</code> exceeds the minority-class support, measured by count or supplied weight mass. This restriction can prevent separating a minority class into its own outcome cell. Fitting continues with the configured restriction.</li>
-<li><code>row_subsampling_per_tree</code> draws rows once at the root. Where supported, <code>row_subsampling_per_tree_with_replacement=True</code> allows repeated rows at a fraction of one. Ordinary Tree, Forest, Balancing, and Flow round the sample size down with a minimum of one.</li>
-<li><code>col_subsample_per_node</code> sets the share of eligible X columns searched at a node. If <code>col_subsample_per_tree</code> is also set, each node samples within that tree’s column pool. Both counts round up. The fractions lie in <code>(0, 1]</code>. Target split eligibility follows the target growth limits.</li>
-<li>Bin limits select candidate thresholds. Ordinary partitions and Flow expose <code>x_split_backend="exact"</code> for a distinct-value scan of ordered numeric features. Balancing accepts <code>None</code> on either bin axis for exact search there.</li>
-<li><code>n_jobs</code>, where exposed, scopes native tree work to a reusable Rayon pool. <code>None</code> uses the current pool, a positive integer sets its size, and <code>-1</code> uses available CPUs. Forest members and their split scans share that budget.</li>
+<li><p><code>split_selection="max_gain"</code> chooses the highest admitted gain at each leaf. <code>"uniform"</code> samples one admitted split across the eligible columns after binning, candidate clipping and feasibility checks. A column with three admitted cuts has three times the weight of a column with one. Categorical candidates are ordered prefixes. Distinct null routes count separately when a participating row has a missing value. Projected outcome cuts each have one route. Selected gains determine which leaf splits next. Balancing uses uniform sampling for exploitation and keeps its budgeted exploration schedule. With fixed data, column order, configuration and seed, uniform search replays across worker counts. When a split budget runs out, choices condition on the remaining eligible kind. Changing the native model’s <code>split_selection</code> property sets the policy for its next fit. Current predictions continue to use the fitted trees.</p></li>
+<li><p><code>max_leaves</code> and <code>max_depth</code> bound each grown tree. Separate X and Y split caps count accepted splits per tree, per forest member, or per Flow stage tree. A cap of zero disables splits on that axis. Distribution families use <code>max_x_splits</code> and <code>max_y_splits</code>. A cap of <code>None</code> leaves the corresponding axis uncapped; this is the default for Partition Tree and Partition Forest. Where exposed, <code>"sqrt2"</code> and <code>"sqrt4"</code> use the floor of the square root and fourth root of the fitting row count. For weighted sklearn Tree and Forest fits, these named split caps use the total training weight, so integer frequency weights give the same caps as repeating rows. Growth minima measure the supplied weight mass. When a metaestimator normalizes weights to sum to one, configure minima below one to allow splits.</p></li>
+<li><p><code>min_samples_xy</code> limits joint child support. <code>min_samples_x</code> and <code>min_samples_y</code> limit the marginal child support on their respective axes. <code>min_samples_split</code> limits parent support. Named sample-size rules include <code>"sqrt"</code>, <code>"log"</code> (natural logarithm), <code>"log2"</code>, and <code>"log10"</code>. Python resolves these from the fitting row count before native holdouts or tree sampling. For a sampling or validation fraction that accepts a named rule, the resolved count is divided by the row count, with a minimum of one row.</p></li>
+<li><p>The sklearn classifiers warn when the resolved <code>min_samples_y</code> exceeds the minority-class support, measured by count or supplied weight mass. This restriction can prevent separating a minority class into its own outcome cell. Fitting continues with the configured restriction.</p></li>
+<li><p><code>row_subsampling_per_tree</code> draws rows once at the root. Where supported, <code>row_subsampling_per_tree_with_replacement=True</code> allows repeated rows at a fraction of one. Ordinary Tree, Forest, Balancing, and Flow round the sample size down with a minimum of one.</p></li>
+<li><p><code>col_subsample_per_node</code> sets the share of eligible X columns searched at a node. If <code>col_subsample_per_tree</code> is also set, each node samples within that tree’s column pool. Both counts round up. The fractions lie in <code>(0, 1]</code>. Target split eligibility follows the target growth limits.</p></li>
+<li><p>Bin limits select candidate thresholds. Ordinary partitions and Flow expose <code>x_split_backend="exact"</code> for a distinct-value scan of ordered numeric features. Balancing accepts <code>None</code> on either bin axis for exact search there.</p></li>
+<li><p><code>n_jobs</code>, where exposed, scopes native tree work to a reusable Rayon pool. <code>None</code> uses the current pool, a positive integer sets its size, and <code>-1</code> uses available CPUs. Forest members and their split scans share that budget.</p></li>
 </ul>
 </section>
 <section id="validation-and-early-stopping" class="level3">
@@ -352,7 +362,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
 <p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
 <ul>
@@ -389,7 +400,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb2-24"><a href="#cb2-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb2-26"><a href="#cb2-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
 <p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
 <p>Use the skpro adapter for a labeled full-law prediction alongside the point estimate.</p>
@@ -425,7 +437,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb3-27"><a href="#cb3-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
 <p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
 <ul>
@@ -460,7 +473,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb4-27"><a href="#cb4-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
 <p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
 <p>Use the skpro adapter for a labeled full-law prediction alongside the point estimate.</p>
@@ -509,7 +523,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb5-36"><a href="#cb5-36" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">False</span><span class="pt-p">,</span></span>
 <span id="cb5-37"><a href="#cb5-37" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_candidate_split_points</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb5-38"><a href="#cb5-38" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">min_samples_split</span><span class="pt-o">=</span><span class="pt-mf">2.0</span><span class="pt-p">,</span></span>
-<span id="cb5-39"><a href="#cb5-39" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb5-39"><a href="#cb5-39" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb5-40"><a href="#cb5-40" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, *, X_val=None, y_val=None)</code>.</p>
 <p>An external holdout can also be supplied with <code>fit_with_validation(X, y, X_val, y_val)</code>.</p>
 <ul>
@@ -592,7 +607,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_node</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
-<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb6-26"><a href="#cb6-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, C=None)</code>.</p>
 <p><code>predict_proba(X)</code> returns <code>IntervalDistribution</code>. See <a href="#distribution-objects">distribution objects</a> for probability queries.</p>
 <ul>
@@ -630,7 +646,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb7-25"><a href="#cb7-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb7-26"><a href="#cb7-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb7-26"><a href="#cb7-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb7-27"><a href="#cb7-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, C=None)</code>.</p>
 <p><code>predict_proba(X)</code> returns <code>IntervalDistribution</code>. See <a href="#distribution-objects">distribution objects</a> for probability queries.</p>
 </section>
@@ -675,7 +692,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">member_pair_budget</span><span class="pt-o">=</span><span class="pt-mi">32</span><span class="pt-p">,</span></span>
 <span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">col_subsample_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb8-40"><a href="#cb8-40" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, C=None, *, X_val=None, y_val=None)</code>.</p>
 <p>An external holdout can also be supplied with <code>fit_with_validation(X, y, X_val, y_val)</code>.</p>
 <p><code>predict_proba(X)</code> returns an <code>IntervalDistribution</code> for continuous targets or a <code>QuantizedDistribution</code> for lattice targets. See <a href="#distribution-objects">distribution objects</a> for probability queries.</p>
@@ -755,7 +773,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </table>
 <p>For a self-contained example, this interval law assigns density <code>0.5</code> throughout the interval from 0 to 2.</p>
 <p>The constructor is <code>IntervalDistribution(intervals, pdf_values, scalar=False, index=None, columns=None)</code>. Use <code>scalar=True</code> for one unlabeled distribution, or <code>index</code> and <code>columns</code> to label a batch.</p>
-<div id="504bc6cf" class="cell" data-execution_count="1">
+<div id="472ea266" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">IntervalDistribution</span></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -842,7 +860,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-s2">"sqrt2"</span><span class="pt-p">,</span></span>
 <span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-s2">"sqrt4"</span><span class="pt-p">,</span></span>
 <span id="cb11-24"><a href="#cb11-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb11-26"><a href="#cb11-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Returns the stabilized ratio with respect to the empirical treatment marginal. Accepts numeric, categorical, and joint treatments.</p>
 <ul>
 <li><code>predict_proba(X)</code> returns piecewise density-ratio distributions with public treatment names and category values.</li>
@@ -878,7 +897,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_x_splits</span><span class="pt-o">=</span><span class="pt-s2">"sqrt2"</span><span class="pt-p">,</span></span>
 <span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-s2">"sqrt4"</span><span class="pt-p">,</span></span>
 <span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
-<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
+<span id="cb12-28"><a href="#cb12-28" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Returns the stabilized ratio with respect to the empirical treatment marginal. Accepts numeric, categorical, and joint treatments.</p>
 <ul>
 <li><code>predict_proba(X)</code> returns piecewise density-ratio distributions with public treatment names and category values.</li>
@@ -904,20 +924,19 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="native-conditional-laws" class="level2">
 <h2 class="anchored" data-anchor-id="native-conditional-laws">Native conditional laws</h2>
 <p>The Rust distribution estimators expose the same two query methods. Use a paired query when each feature row has one outcome to score. Keep the returned batch when evaluating several values or probabilities for the same feature rows.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">estimators::api::</span>Estimator<span class="op">;</span></span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">partition_tree::</span>PartitionTree<span class="op">;</span></span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">arrow_array::</span><span class="op">{</span>ArrayRef<span class="op">,</span> Float64Array<span class="op">};</span></span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">estimators::</span>PTFrame<span class="op">;</span></span>
-<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">std::sync::</span>Arc<span class="op">;</span></span>
-<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> column <span class="op">=</span> <span class="op">|</span>values<span class="op">|</span> <span class="pp">Arc::</span>new(<span class="pp">Float64Array::</span>from(values)) <span class="kw">as</span> ArrayRef<span class="op">;</span></span>
-<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> x <span class="op">=</span> <span class="pp">PTFrame::</span>from_columns([(<span class="st">"x"</span><span class="op">,</span> column(<span class="pp">vec!</span>[<span class="dv">0.0</span><span class="op">,</span> <span class="dv">0.0</span><span class="op">,</span> <span class="dv">1.0</span><span class="op">,</span> <span class="dv">1.0</span>]))])<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> y <span class="op">=</span> <span class="pp">PTFrame::</span>from_columns([(<span class="st">"y"</span><span class="op">,</span> column(<span class="pp">vec!</span>[<span class="dv">0.1</span><span class="op">,</span> <span class="dv">0.2</span><span class="op">,</span> <span class="dv">1.0</span><span class="op">,</span> <span class="dv">1.1</span>]))])<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> model <span class="op">=</span> <span class="pp">PartitionTree::</span>with_defaults()<span class="op">.</span>fit(<span class="op">&amp;</span>x<span class="op">,</span> <span class="op">&amp;</span>y<span class="op">,</span> <span class="cn">None</span>)<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> density <span class="op">=</span> model<span class="op">.</span>predict_density(<span class="op">&amp;</span>x<span class="op">,</span> <span class="op">&amp;</span>y)<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> laws <span class="op">=</span> model<span class="op">.</span>predict_distribution(<span class="op">&amp;</span>x)<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> medians <span class="op">=</span> laws<span class="op">.</span>quantile(<span class="op">&amp;</span>[<span class="dv">0.5</span><span class="op">;</span> <span class="dv">4</span>])<span class="op">.</span>unwrap()<span class="op">;</span></span>
-<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> cumulative <span class="op">=</span> laws<span class="op">.</span>cdf(<span class="op">&amp;</span>y)<span class="op">.</span>unwrap()<span class="op">;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">partition_tree::</span>PartitionTree<span class="op">;</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">arrow_array::</span><span class="op">{</span>ArrayRef<span class="op">,</span> Float64Array<span class="op">};</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">partition_tree::</span>PTFrame<span class="op">;</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="kw">use</span> <span class="pp">std::sync::</span>Arc<span class="op">;</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> column <span class="op">=</span> <span class="op">|</span>values<span class="op">|</span> <span class="pp">Arc::</span>new(<span class="pp">Float64Array::</span>from(values)) <span class="kw">as</span> ArrayRef<span class="op">;</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> x <span class="op">=</span> <span class="pp">PTFrame::</span>from_columns([(<span class="st">"x"</span><span class="op">,</span> column(<span class="pp">vec!</span>[<span class="dv">0.0</span><span class="op">,</span> <span class="dv">0.0</span><span class="op">,</span> <span class="dv">1.0</span><span class="op">,</span> <span class="dv">1.0</span>]))])<span class="op">.</span>unwrap()<span class="op">;</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> y <span class="op">=</span> <span class="pp">PTFrame::</span>from_columns([(<span class="st">"y"</span><span class="op">,</span> column(<span class="pp">vec!</span>[<span class="dv">0.1</span><span class="op">,</span> <span class="dv">0.2</span><span class="op">,</span> <span class="dv">1.0</span><span class="op">,</span> <span class="dv">1.1</span>]))])<span class="op">.</span>unwrap()<span class="op">;</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> model <span class="op">=</span> <span class="pp">PartitionTree::</span>with_defaults()<span class="op">.</span>fit(<span class="op">&amp;</span>x<span class="op">,</span> <span class="op">&amp;</span>y<span class="op">,</span> <span class="cn">None</span>)<span class="op">.</span>unwrap()<span class="op">;</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> density <span class="op">=</span> model<span class="op">.</span>predict_density(<span class="op">&amp;</span>x<span class="op">,</span> <span class="op">&amp;</span>y)<span class="op">.</span>unwrap()<span class="op">;</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> laws <span class="op">=</span> model<span class="op">.</span>predict_distribution(<span class="op">&amp;</span>x)<span class="op">.</span>unwrap()<span class="op">;</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> medians <span class="op">=</span> laws<span class="op">.</span>quantile(<span class="op">&amp;</span>[<span class="dv">0.5</span><span class="op">;</span> <span class="dv">4</span>])<span class="op">.</span>unwrap()<span class="op">;</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> cumulative <span class="op">=</span> laws<span class="op">.</span>cdf(<span class="op">&amp;</span>y)<span class="op">.</span>unwrap()<span class="op">;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Density uses the fitted target measure. For geometric laws this is Lebesgue measure on continuous coordinates, counting measure on integers and categories, and bin width on quantized coordinates. Use <code>probability_mass</code> for the probability of an atomic tuple. CDFs and quantiles require one ordered coordinate. Flow exposes densities and quantiles in the outcome’s original units. The native Python classes in <code>pyo3_partition_tree</code> expose the same two calls for <code>PTFrame</code> inputs.</p>
 
 

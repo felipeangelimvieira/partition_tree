@@ -100,25 +100,29 @@ ul.task-list li input[type="checkbox"] {
 <span class="menu-text">Get started</span></a>
   </li>  
   <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-use-cases" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Use cases</span>
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-quick-start" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Quick start</span>
     </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-use-cases">    
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-quick-start">    
         <li>
-    <a class="dropdown-item" href="./tutorials/classification.html">
+    <a class="dropdown-item" href="./quickstart/classification.html">
  <span class="dropdown-text">Classification · sklearn</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/regression.html">
- <span class="dropdown-text">Regression · sklearn</span></a>
+    <a class="dropdown-item" href="./quickstart/regression.html">
+ <span class="dropdown-text">Point regression · sklearn</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/probabilistic_regression.html">
- <span class="dropdown-text">Probabilistic regression · skpro</span></a>
+    <a class="dropdown-item" href="./quickstart/univariate.html">
+ <span class="dropdown-text">Probabilistic univariate regression · skpro</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/treatment.html">
- <span class="dropdown-text">Sample weighting · skcausal</span></a>
+    <a class="dropdown-item" href="./quickstart/multivariate.html">
+ <span class="dropdown-text">Probabilistic multivariate regression · skcausal</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./quickstart/causal.html">
+ <span class="dropdown-text">Causal inference · skcausal</span></a>
   </li>  
     </ul>
   </li>
@@ -130,6 +134,10 @@ ul.task-list li input[type="checkbox"] {
         <li>
     <a class="dropdown-item" href="./data.html">
  <span class="dropdown-text">Use your own data</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./target-domain.html">
+ <span class="dropdown-text">Specify the target domain</span></a>
   </li>  
         <li>
     <a class="dropdown-item" href="./marginal.html">
@@ -299,30 +307,34 @@ Partition <em class="pt-title-accent">Tree</em>
 <section id="flow-partition-tree-1" class="level4 pt-model-copy">
 <h4 class="anchored" data-anchor-id="flow-partition-tree-1">Flow Partition Tree</h4>
 <p>Start with an outcome distribution and reshape its cumulative probabilities through a sequence of monotone maps. The maps depend on the features, so different inputs can produce different predictive distributions.</p>
-<p><a href="./families/flow.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
+<p><a href="./families/flow.html">Model guide →</a> · <a href="https://arxiv.org/pdf/2611.40079">Foundational paper</a></p>
 </section>
 </div>
 </div>
 </div>
 </div>
 </section>
-<section id="choose-a-task" class="level2 pt-guides">
-<h2 class="anchored" data-anchor-id="choose-a-task">Choose a task</h2>
+<section id="quick-start" class="level2 pt-guides">
+<h2 class="anchored" data-anchor-id="quick-start">Quick start</h2>
 <div class="pt-guides-grid">
 <div class="pt-guide">
-<p><a href="./tutorials/classification.html">Classification · sklearn</a></p>
+<p><a href="./quickstart/classification.html">Classification · sklearn</a></p>
 <p>Predict a label and see the probability of each class.</p>
 </div>
 <div class="pt-guide">
-<p><a href="./tutorials/regression.html">Regression · sklearn</a></p>
+<p><a href="./quickstart/regression.html">Point regression · sklearn</a></p>
 <p>Predict a number and compare errors in its original units.</p>
 </div>
 <div class="pt-guide">
-<p><a href="./tutorials/probabilistic_regression.html">Probabilistic regression · skpro</a></p>
+<p><a href="./quickstart/univariate.html">Probabilistic univariate regression · skpro</a></p>
 <p>Estimate quantiles, prediction intervals, and event probabilities.</p>
 </div>
 <div class="pt-guide">
-<p><a href="./tutorials/treatment.html">Sample weighting · skcausal</a></p>
+<p><a href="./quickstart/multivariate.html">Probabilistic multivariate regression · skcausal</a></p>
+<p>Estimate the joint conditional density of several outcomes.</p>
+</div>
+<div class="pt-guide">
+<p><a href="./quickstart/causal.html">Causal inference · skcausal</a></p>
 <p>Estimate treatment weights and check the balance they achieve.</p>
 </div>
 </div>
