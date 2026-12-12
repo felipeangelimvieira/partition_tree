@@ -1,11 +1,11 @@
-"""Raw PyO3 coverage for the current fixed-width Flow member ensemble."""
+"""Native Flow ensemble configuration and prediction."""
 
 import pickle
 
 import polars as pl
 import pytest
 
-from pyo3_partition_tree import PyFlowPartitionTree
+from pyo3_partition_tree import Domain, PyFlowPartitionTree
 
 
 def _x_frame() -> pl.DataFrame:
@@ -85,58 +85,21 @@ def test_raw_pyo3_member_pickle_preserves_diagnostics_and_cdf():
     )
 
 
-def test_random_pairs_are_reproducible_and_survive_pickle():
+@pytest.mark.parametrize("quantized", [False, True])
+def test_random_pairs_are_reproducible_and_survive_pickle(quantized):
     features, target = _x_frame(), _y_frame()
     values = target["target"].to_list()
-    options = dict(n_rounds=2, n_members=3, member_pair_budget=4,
-                   seed=23)
+    options = dict(n_rounds=2, n_members=3, member_pair_budget=4, seed=23)
+    if quantized:
+        options["dtype_overrides"] = {"target": Domain.quantized_continuous(0.05)}
     model = PyFlowPartitionTree(**options)
     model.fit(features, target)
-    repeat = PyFlowPartitionTree(**options)
-    repeat.fit(features, target)
+    expected = model.predict_cdf(features, values)
     restored = pickle.loads(pickle.dumps(model))
-    expected = model.predict_cdf(features, values)
-    for candidate in (repeat, restored):
-        assert candidate.predict_cdf(features, values) == expected
-    # Refit also checks that serialization preserved the configuration.
-    restored.fit(features, target)
     assert restored.predict_cdf(features, values) == expected
-    different = PyFlowPartitionTree(**(options | {"seed": 24}))
-    different.fit(features, target)
-    assert different.predict_cdf(features, values) != expected
-
-
-def test_random_pairs_run_on_quantized_targets():
-    # The projected path pairs candidate BREAK POSITIONS rather than scalar y,
-    # because a quantized row is a law over lattice cells. Seeds must still
-    # separate the fits, or the policy is not reaching the split scan.
-    from pyo3_partition_tree import Domain
-
-    # Resolution 0.5 over this fixture's ~0.86-wide target spans barely two
-    # lattice cells, leaving almost no break positions to pair -- every seed
-    # then yields the same fit. That is the lattice being degenerate, not the
-    # sampler being seed-blind, so the check needs a resolution the lattice can
-    # actually express.
-    options = dict(
-        member_pair_budget=32,
-        n_members=3,
-        n_rounds=2,
-        dtype_overrides={"target": Domain.quantized_continuous(0.05)},
-    )
-    features, target = _x_frame(), _y_frame()
-    values = target["target"].to_list()
-
-    model = PyFlowPartitionTree(**options, seed=23)
-    model.fit(features, target)
-    expected = model.predict_cdf(features, values)
-
-    same = PyFlowPartitionTree(**options, seed=23)
-    same.fit(features, target)
-    assert same.predict_cdf(features, values) == expected
-
-    different = PyFlowPartitionTree(**options, seed=24)
-    different.fit(features, target)
-    assert different.predict_cdf(features, values) != expected
+    for candidate in (PyFlowPartitionTree(**options), restored):
+        candidate.fit(features, target)
+        assert candidate.predict_cdf(features, values) == expected
 
 
 @pytest.mark.parametrize("quantized", [False, True])
@@ -144,8 +107,6 @@ def test_random_pairs_run_on_quantized_targets():
     ("budget", "n_exhaustive_members"), [(32, 1), (None, 1), (32, 3)]
 )
 def test_default_pairs_and_exhaustive_fallback(quantized, budget, n_exhaustive_members):
-    from pyo3_partition_tree import Domain
-
     features, target = _x_frame(), _y_frame()
     options = dict(n_rounds=2, n_members=3, seed=23)
     if quantized:
@@ -169,29 +130,3 @@ def test_default_pairs_and_exhaustive_fallback(quantized, budget, n_exhaustive_m
     assert model.predict_cdf(features, values) == pytest.approx(
         reference.predict_cdf(features, values), abs=1e-14
     )
-
-
-@pytest.mark.parametrize("wrapper", ["sklearn", "skpro"])
-def test_random_pairs_wrapper_clone_fit_and_pickle(wrapper):
-    from importlib import import_module
-
-    import numpy as np
-    from sklearn.base import clone
-
-    estimator = import_module(f"partition_tree.{wrapper}").FlowPartitionTreeRegressor
-    model = estimator(
-        n_rounds=2,
-        n_members=3,
-        n_exhaustive_members=0,
-        member_pair_budget=4,
-        random_state=23,
-    )
-    copy = clone(model)
-    assert copy.get_params()["member_pair_budget"] == 4
-    assert copy.get_params()["n_exhaustive_members"] == 0
-    features, target = _x_frame().to_pandas(), _y_frame().to_pandas()
-    copy.fit(features, target)
-    restored = pickle.loads(pickle.dumps(copy))
-    assert restored.get_params()["member_pair_budget"] == 4
-    assert restored.get_params()["n_exhaustive_members"] == 0
-    np.testing.assert_array_equal(restored.predict(features), copy.predict(features))

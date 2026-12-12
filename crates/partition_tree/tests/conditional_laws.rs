@@ -189,24 +189,59 @@ fn atomic_queries_preserve_category_counts_and_large_integer_identity() {
 }
 
 #[test]
-fn quantized_density_times_resolution_is_point_mass() {
+fn quantized_laws_integrate_across_lattice_boundaries() {
     let x = PTFrame::from_columns([("x", Arc::new(Float64Array::from(vec![0.; 4])) as ArrayRef)])
         .unwrap();
-    let y = PTFrame::from_columns([(
-        "y",
-        Arc::new(Float64Array::from(vec![0., 0.5, 1., 1.5])) as ArrayRef,
-    )])
-    .unwrap();
-    let mut model = PartitionTree::with_defaults();
-    model.dtype_overrides.insert(
-        target_name("y"),
-        partition_tree::LogicalDType::quantized_continuous(0.5).unwrap(),
-    );
-    model.boundaries_expansion_factor = 0.;
-    model.max_leaves = 1;
-    let tree = model.fit(&x, &y, None).unwrap();
-    let laws = tree.predict_distribution(&x).unwrap();
-    assert_eq!(laws.density(&y).unwrap(), [0.5; 4]);
-    assert_eq!(laws.probability_mass(&y).unwrap(), [0.25; 4]);
-    assert_eq!(tree.predict_density(&x, &y).unwrap(), [0.5; 4]);
+    let outcomes = |values: [f64; 4]| {
+        PTFrame::from_columns([(
+            "y",
+            Arc::new(Float64Array::from(values.to_vec())) as ArrayRef,
+        )])
+        .unwrap()
+    };
+    for (offset, step) in [(0., 0.5), (-4., 2.), (2_f64.powi(40), 0.25)] {
+        let atoms = [
+            offset,
+            offset + step,
+            offset + 2. * step,
+            offset + 3. * step,
+        ];
+        let y = outcomes(atoms);
+        let mut model = PartitionTree::with_defaults();
+        model.dtype_overrides.insert(
+            target_name("y"),
+            partition_tree::LogicalDType::quantized_continuous(step).unwrap(),
+        );
+        model.boundaries_expansion_factor = 0.;
+        model.max_leaves = 1;
+        let tree = model.fit(&x, &y, None).unwrap();
+        let laws = tree.predict_distribution(&x).unwrap();
+        let expected = [0.25 / step; 4];
+        assert_eq!(laws.density(&y).unwrap(), expected);
+        assert_eq!(laws.probability_mass(&y).unwrap(), [0.25; 4]);
+        assert_eq!(tree.predict_density(&x, &y).unwrap(), expected);
+        let below = outcomes(atoms.map(f64::next_down));
+        assert_eq!(laws.cdf(&below).unwrap(), [0., 0.25, 0.5, 0.75]);
+        for query in [&y, &outcomes(atoms.map(f64::next_up))] {
+            assert_eq!(laws.cdf(query).unwrap(), [0.25, 0.5, 0.75, 1.]);
+        }
+        let q = laws
+            .quantile(&[0.25, 0.25_f64.next_up(), 0.75, 1.])
+            .unwrap();
+        assert_eq!(
+            q.batch()
+                .column(0)
+                .as_any()
+                .downcast_ref::<Float64Array>()
+                .unwrap(),
+            &Float64Array::from(atoms.to_vec())
+        );
+    }
+}
+
+#[test]
+fn lattice_spacing_must_be_positive_and_finite() {
+    for step in [0., -0.5, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert!(partition_tree::LogicalDType::quantized_continuous(step).is_err());
+    }
 }

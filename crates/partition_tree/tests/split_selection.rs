@@ -482,3 +482,109 @@ fn positive_feature_mass_can_route_zero_joint_mass() {
         assert_eq!(right.w_xy, dataset.weights_xy()[4]);
     }
 }
+
+#[test]
+fn maximum_gain_matches_exhaustive_weighted_partitions() {
+    use partition_tree::SplitObjective::*;
+
+    let values = [Some(0.), Some(1.), Some(1.), Some(2.), Some(3.), None];
+    let weights = [1., 1., 2., 4., 7., 1.];
+    let reference = [5., 2., 2., 3., 1., 3.];
+    let frame = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from(values.to_vec())) as ArrayRef,
+    )])
+    .unwrap();
+    let dataset = NativeDataset::presorted(&frame, &Default::default())
+        .unwrap()
+        .with_measure_weights([
+            Some(weights.to_vec()),
+            Some(reference.to_vec()),
+            Some(weights.to_vec()),
+        ])
+        .unwrap();
+    let registry = Arc::new(DTypeRegistry::default());
+    let node = root(&dataset, &registry);
+    let searcher = SplitSearcher::new(registry);
+    let total: f64 = weights.iter().sum();
+    let mut rng = StdRng::seed_from_u64(42);
+    for objective in [Nll, Mise, SkewKl { weight: 0.25 }, JensenShannon, Hellinger] {
+        let contribution = |p: f64, q: f64| match objective {
+            Nll => p * (p.ln() - q.ln()),
+            Mise => (p - q).powi(2) / q,
+            SkewKl { weight } => p * (p.ln() - (weight * p + (1. - weight) * q).ln()),
+            JensenShannon => {
+                let m = (p + q) / 2.;
+                (p * (p / m).ln() + q * (q / m).ln()) / 2.
+            }
+            Hellinger => (p.sqrt() - q.sqrt()).powi(2),
+        };
+        for floor in [1., 4., 7., 8., 9.] {
+            let mut candidates = Vec::new();
+            for boundary in [0.5, 1.5, 2.5] {
+                for missing in [false, true] {
+                    let routed = values.map(|v| v.map_or(missing, |x| x < boundary));
+                    let sum = |masses: [f64; 6]| {
+                        masses
+                            .into_iter()
+                            .zip(routed)
+                            .filter_map(|(mass, left)| left.then_some(mass))
+                            .sum::<f64>()
+                    };
+                    let left = sum(weights);
+                    if left.min(total - left) < floor {
+                        continue;
+                    }
+                    let p = left / total;
+                    let q = sum(reference) / total;
+                    let gain = contribution(p, q) + contribution(1. - p, 1. - q);
+                    candidates.push((routed, gain));
+                }
+            }
+            let restrictions = SplitRestrictions {
+                min_samples_xy: floor,
+                ..Default::default()
+            };
+            let context = NodeSearchContext {
+                node: &node,
+                dataset: &dataset,
+                loss: &objective,
+                restrictions: &restrictions,
+                col_subsample_per_node: None,
+                max_candidate_split_points: None,
+                context: ReferenceMeasure::Empirical.context(total),
+                x_strategy: None,
+                split_kinds: SplitKinds::ALL,
+                selection: Default::default(),
+            };
+            let result = searcher.select(context, &mut rng).split;
+            assert_eq!(
+                result.is_some(),
+                !candidates.is_empty(),
+                "{objective:?}, floor={floor}"
+            );
+            if let Some(selected) = result {
+                let col = dataset.columns()[0];
+                let actual = std::array::from_fn::<_, 6, _>(|i| {
+                    selected.op.go_left(col, i, selected.none_to_left)
+                });
+                let best = candidates
+                    .iter()
+                    .map(|(_, gain)| *gain)
+                    .reduce(f64::max)
+                    .unwrap();
+                assert!(
+                    (selected.gain - best).abs() < 1e-12,
+                    "{objective:?}, floor={floor}: {} vs {best}",
+                    selected.gain
+                );
+                assert!(
+                    candidates
+                        .iter()
+                        .any(|(route, gain)| *route == actual && (gain - best).abs() < 1e-12),
+                    "{objective:?}, floor={floor}: {actual:?}"
+                );
+            }
+        }
+    }
+}

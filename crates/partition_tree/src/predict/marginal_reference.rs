@@ -243,7 +243,7 @@ mod tests {
             &x,
             &["z".into()],
             &reference,
-            Some(&[0.0, 7.0, 1e-290, f64::MAX, f64::MAX]),
+            Some(&[f64::MAX, 7.0, 1e-290, f64::MAX, f64::MAX]),
         )
         .unwrap();
         assert_eq!(

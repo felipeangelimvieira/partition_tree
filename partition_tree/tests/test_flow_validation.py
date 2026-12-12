@@ -1,6 +1,9 @@
+import pickle
+
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.base import clone
 from partition_tree.sklearn import FlowPartitionTreeRegressor as SklearnFlow
 from partition_tree.skpro import FlowPartitionTreeRegressor as SkproFlow
 
@@ -135,3 +138,17 @@ def test_invalid_external_validation_preserves_fitted_model(cls):
         with pytest.raises(ValueError):
             model.fit(X, y, X_val=vx, y_val=vy)
         np.testing.assert_array_equal(before, model.predict(X))
+
+
+@pytest.mark.parametrize("cls", [SklearnFlow, SkproFlow])
+def test_random_pairs_wrapper_clone_fit_and_pickle(cls):
+    X = pd.DataFrame({"x": np.arange(32.0)})
+    y = pd.DataFrame({"target": np.sin(X.x)})
+    options = dict(n_exhaustive_members=0, member_pair_budget=4)
+    model = cls(n_rounds=2, n_members=3, random_state=23, **options)
+    fitted = clone(model).fit(X, y)
+    restored = pickle.loads(pickle.dumps(fitted))
+    for candidate in (fitted, restored):
+        for name, value in options.items():
+            assert candidate.get_params()[name] == value
+    np.testing.assert_array_equal(restored.predict(X), fitted.predict(X))

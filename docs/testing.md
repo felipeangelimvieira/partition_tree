@@ -128,3 +128,39 @@ python -m pytest tests/
 ```
 
 The rewrite is ready for release review when every retained contract has a passing owner, all critical faults are demonstrably killed, no previously detected valid fault is lost on the common population, and both refactor controls pass. Require no unresolved critical runs, unexplained coverage losses, new unexplained skips or hidden baseline failures. Report held-out results and investigate regressions before acceptance. Provide measured time and size changes with explanations for tradeoffs. Prefer a smaller, faster suite when detection and clarity are equal. A new correctness guarantee can justify extra cost.
+
+## Contributor commands
+
+Use a Python 3.11–3.13 environment prepared as in [AGENTS.md](../AGENTS.md). Run from the repository root with `maturin` on PATH. Use a fresh report directory for each run. The curated campaign needs temporary space for release builds. It copies source and tests, installs each built wheel into a private import directory, verifies imports and runs each layer in fresh processes. It leaves the active environment and source files alone.
+
+```sh
+# Check the locations of the 15 faults and two equivalent edits.
+python scripts/check_mutations.py --validate
+
+# Exercise the quantized-law pilot, forecast indexing and both controls.
+python scripts/check_mutations.py lattice-density forecast-index control-rust control-python --report target/pilot
+
+# Reproduce the weekly campaign.
+python scripts/check_mutations.py --report target/curated
+PT_CHECK_TIMING=1 cargo test --locked --release -p partition_tree --test accuracy_test --test estimator_performance --test search_allocations -- --test-threads=1 --nocapture
+```
+
+For a comparison, repeat with `--source /path/to/clean/checkout` and a separate `--report` path. Record each source revision and any local patches. Use the same script and dependencies in both runs. The runner checks each production edit matches once. When a refactor moves a calculation, locate the equivalent fault and review its witness before updating the campaign. Ordinary tests have no dependency on these edits.
+
+Inspect `edits.json`, `results.jsonl` and the referenced logs. A fault requires at least one reproducible failing test. The loop-to-iterator control preserves multiplication order and the pandas control selects the same integer positions, including repeated positions. Both must pass. Review failures for relevance, especially when several independent assertions share a test. Treat missing rows, baseline errors and unstable failures as unresolved. Keep separate results for independent generic or held-out campaigns. The curated cases are public development examples.
+
+To time the ordinary suite, prebuild the extension and warm the tests once. Set the same thread limits for both revisions. On an idle machine, run five fresh trials and report the median and range of the five real times. Measure the resource job separately on the same hardware. Build logs and repeat attempts in mutation reports are unsuitable as ordinary timings.
+
+```sh
+export RAYON_NUM_THREADS=2 RUST_TEST_THREADS=2
+run_partition_checks() {
+    cargo test --locked --release -p partition_tree &&
+    python -m pytest -q pyo3_partition_tree/tests/ &&
+    python -m pytest -q partition_tree/tests/ &&
+    python -m pytest -q tests/
+}
+run_partition_checks || exit 1
+for trial in 1 2 3 4 5; do
+    time run_partition_checks || exit 1
+done
+```

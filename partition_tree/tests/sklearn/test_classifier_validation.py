@@ -4,6 +4,7 @@ from decimal import Decimal
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import sparse
 
 from partition_tree.sklearn import PartitionForestClassifier, PartitionTreeClassifier
 
@@ -18,6 +19,13 @@ from partition_tree.sklearn import PartitionForestClassifier, PartitionTreeClass
 def classifier(request):
     estimator, kwargs = request.param
     return estimator(max_leaves=1, **kwargs)
+
+
+def test_sparse_features_report_unsupported_input(classifier):
+    features = sparse.csr_matrix([[0, 1], [1, 0]])
+    for X in (features, np.asarray(features)):
+        with pytest.raises(ValueError, match="(?i)sparse"):
+            classifier.fit(X, [0, 1])
 
 
 def test_failed_refit_preserves_fitted_classifier(classifier):

@@ -140,39 +140,6 @@ def test_packed_statistics_reject_wide_lattice_rows_before_geometry():
             statistic()
 
 
-class RecordingBatch:
-    """Minimal binding-shaped batch used only to observe adapter dispatch."""
-
-    resolution = 0.5
-    domain_indices = (0, 0)
-
-    def __init__(self, n_rows, calls=None):
-        self.n_rows = n_rows
-        self.calls = [] if calls is None else calls
-
-    def take(self, rows):
-        rows = np.asarray(rows)
-        self.calls.append(("take", rows.copy()))
-        return type(self)(len(rows), self.calls)
-
-    def quantized_mass(self, values):
-        return self._evaluate("quantized_mass", values)
-
-    def quantized_pdf(self, values):
-        return self._evaluate("quantized_pdf", values)
-
-    def quantized_cdf(self, values):
-        return self._evaluate("quantized_cdf", values)
-
-    def quantized_quantile(self, values):
-        return self._evaluate("quantized_quantile", values)
-
-    def _evaluate(self, name, values):
-        values = np.asarray(values)
-        self.calls.append((name, values.copy()))
-        return np.zeros(len(values), dtype=np.float64)
-
-
 def test_packed_data_releases_legacy_rows_and_uses_numeric_storage():
     """Catch retaining Python rows instead of transferring their runs to the batch."""
     first = LegacyDistribution([(0, 1, 0.25), (2, 3, 0.25)])
@@ -298,55 +265,20 @@ def test_packed_data_take_rejects_non_lossless_positions(rows):
 
 
 @pytest.mark.parametrize(
-    ("method_name", "values", "evaluator_name", "expected"),
+    ("method", "values", "expected"),
     [
-        ("mass", [np.nan, np.nan], "quantized_mass", [np.nan, np.nan]),
-        ("pdf", [np.inf, -np.inf], "quantized_pdf", [0.0, 0.0]),
-        ("cdf", [np.inf, -np.inf], "quantized_cdf", [1.0, 0.0]),
-        (
-            "quantile",
-            [np.nan, np.nan],
-            "quantized_quantile",
-            [np.nan, np.nan],
-        ),
+        ("mass", [np.nan, np.nan], [np.nan, np.nan]),
+        ("pdf", [np.inf, -np.inf], [0.0, 0.0]),
+        ("cdf", [np.inf, -np.inf], [1.0, 0.0]),
+        ("quantile", [np.nan, np.nan], [np.nan, np.nan]),
     ],
 )
-def test_packed_data_nonfinite_rows_take_once_then_evaluate_once(
-    method_name, values, evaluator_name, expected
-):
-    """Catch bypassing the binding when no row has a finite value to evaluate."""
-    batch = RecordingBatch(2)
-    packed = PackedQuantizedData(batch)
-
-    np.testing.assert_allclose(getattr(packed, method_name)(values), expected)
-    assert len(batch.calls) == 2
-    assert batch.calls[0][0] == "take"
-    assert batch.calls[0][1].dtype == np.uintp
-    assert batch.calls[0][1].flags.c_contiguous
-    assert batch.calls[0][1].tolist() == []
-    assert batch.calls[1][0] == evaluator_name
-    assert batch.calls[1][1].tolist() == []
-
-
-@pytest.mark.parametrize(
-    ("method_name", "evaluator_name"),
-    [
-        ("mass", "quantized_mass"),
-        ("pdf", "quantized_pdf"),
-        ("cdf", "quantized_cdf"),
-        ("quantile", "quantized_quantile"),
-    ],
-)
-def test_packed_data_zero_rows_evaluate_original_batch_once(
-    method_name, evaluator_name
-):
-    """Catch zero-row evaluation returning before dispatching to the binding."""
-    batch = RecordingBatch(0)
-    packed = PackedQuantizedData(batch)
-
-    result = getattr(packed, method_name)(np.asarray([], dtype=np.float64))
-
-    assert result.tolist() == []
-    assert len(batch.calls) == 1
-    assert batch.calls[0][0] == evaluator_name
-    assert batch.calls[0][1].tolist() == []
+def test_packed_queries_without_finite_values(method, values, expected):
+    packed, _ = PackedQuantizedData.from_source(
+        [LegacyDistribution([(0, 0, 1.0)]) for _ in values],
+        0.5,
+    )
+    np.testing.assert_allclose(getattr(packed, method)(values), expected)
+    empty = packed.take(np.array([], dtype=np.uintp))
+    result = getattr(empty, method)(np.array([], dtype=float))
+    assert result.shape == (0,)

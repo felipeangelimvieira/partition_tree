@@ -240,7 +240,7 @@ jobs:
             fi
             "$venv_python" -m pip install pyo3_partition_tree/dist/*.whl "$requirement"
             "$venv_python" -m pip check
-            "$venv_python" scripts/smoke_python_extras.py "$extra"
+            (cd "$RUNNER_TEMP" && "$venv_python" -I "$GITHUB_WORKSPACE/scripts/smoke_python_extras.py" "$extra")
           done
 
       - name: Install candidate Python wheel with all adapters
@@ -255,8 +255,10 @@ jobs:
       - name: Run partition_tree tests
         run: pytest partition_tree/tests/ -v
 
-      - name: Run root tests
-        run: pytest tests/ -v
+      - name: Test installed wheels outside the checkout
+        run: |
+          cd "$RUNNER_TEMP"
+          python -I -m pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests/" -v
 
   required:
     name: Integration CI required

@@ -131,3 +131,29 @@ def test_integer_laws_accept_real_thresholds_with_integer_frame_metadata(estimat
     np.testing.assert_allclose(laws.probability_mass(queries), masses)
     np.testing.assert_allclose(model.predict_density(x, queries), masses)
     assert queries.to_arrow().equals(original, check_metadata=True)
+
+
+@pytest.mark.parametrize("estimator, options", [
+    (pt.PyPartitionTree, {}),
+    (pt.PyPartitionForest, {
+        "n_estimators": 2,
+        "row_subsampling_per_tree": 1.0,
+        "row_subsampling_per_tree_with_replacement": False,
+    }),
+])
+def test_quantized_lattice_laws(estimator, options):
+    x = pl.DataFrame({"x": [0.0] * 4})
+    y = pl.DataFrame({"dose": [0.0, 0.5, 1.0, 1.5]})
+    model = estimator(
+        max_leaves=1,
+        boundaries_expansion_factor=0.0,
+        dtype_overrides={pt.TARGET_PREFIX + "dose": pt.Domain.quantized_continuous(0.5)},
+        **options,
+    )
+    model.fit(x, y, None)
+    law = model.predict_distribution(x)
+    query = pt.PTFrame.from_data(y)
+    np.testing.assert_allclose(law.probability_mass(query), [0.25] * 4)
+    np.testing.assert_allclose(law.density(query), [0.5] * 4)
+    np.testing.assert_allclose(law.cdf(query), [0.25, 0.5, 0.75, 1.0])
+    np.testing.assert_allclose(law.take([3, 0, 3]).cdf(y[[3, 0, 3]]), [1.0, 0.25, 1.0])

@@ -15,6 +15,18 @@ class _LabeledIntervalDistribution(IntervalDistribution):
     __slots__ = ("label",)
 
 
+def test_uniform_energy_is_expected_absolute_distance():
+    observed = pd.DataFrame({"y": [-1., 0., 1., 2., 3.]})
+    law = IntervalDistribution(
+        [[(0., 2.)]] * len(observed),
+        [[0.5]] * len(observed),
+        index=observed.index,
+        columns=observed.columns,
+    )
+    np.testing.assert_allclose(law.energy(observed)["y"], [2., 1., 0.5, 1., 2.])
+    np.testing.assert_allclose(law.energy()["y"], 2 / 3)
+
+
 @pytest.mark.parametrize(
     "estimator",
     [

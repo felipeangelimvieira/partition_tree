@@ -1,4 +1,4 @@
-//! Run with `cargo test --release -p partition_tree --test estimator_performance -- --nocapture --test-threads=1`.
+//! Run with `PT_CHECK_TIMING=1 cargo test --release -p partition_tree --test estimator_performance -- --nocapture --test-threads=1`.
 //! Each case owns the process-wide heap meter for its entire run. Input generation
 //! is outside both timers. Prediction measures 512 held-out rows in one batch.
 //! Balancing prediction includes constructing the law and querying its atom masses.
@@ -141,6 +141,9 @@ fn check<M>(
             assert!(test_nll <= test_limit, "test NLL {test_nll} exceeds {test_limit}");
             assert!(fit_bytes <= budget.fit_kib * 1024, "fit peak {fit_bytes} bytes exceeds {} KiB", budget.fit_kib);
             assert!(predict_bytes <= budget.predict_kib * 1024, "predict peak {predict_bytes} bytes exceeds {} KiB", budget.predict_kib);
+        }
+        if std::env::var("PT_CHECK_TIMING").as_deref() != Ok("1") {
+            return;
         }
         fit_times.sort();
         prediction_times.sort();

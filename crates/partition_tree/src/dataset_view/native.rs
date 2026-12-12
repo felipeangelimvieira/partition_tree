@@ -427,7 +427,9 @@ impl NativeDataset {
                 }
                 let sum: f64 = w.iter().sum();
                 if !sum.is_finite() || sum <= 0.0 {
-                    return Err("sample weights must have positive finite total mass".into());
+                    return Err(
+                        "sample weights must have finite total mass greater than zero".into(),
+                    );
                 }
                 Arc::from(w)
             }

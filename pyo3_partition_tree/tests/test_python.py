@@ -188,9 +188,10 @@ def test_fit_accepts_quantized_domain_override():
     assert root_partitions["x1"]["resolution"] == pytest.approx(0.5)
 
 
-def test_domain_quantized_continuous_rejects_invalid_resolution():
+@pytest.mark.parametrize("resolution", [0.0, -0.5, float("inf"), float("nan")])
+def test_domain_quantized_continuous_rejects_invalid_resolution(resolution):
     with pytest.raises(ValueError, match="resolution must be finite and positive"):
-        Domain.quantized_continuous(0.0)
+        Domain.quantized_continuous(resolution)
 
 
 def test_invalid_dtype_override_value_raises():
