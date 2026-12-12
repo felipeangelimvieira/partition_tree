@@ -20,6 +20,7 @@ def test_dictionary_schema_roundtrip(indices, container, ordered):
         data = pa.Table.from_batches([source])
     elif container == "pandas":
         data = source.to_pandas()
+        source = pa.Table.from_pandas(data, preserve_index=False)
     frame = PTFrame.from_data(data).rename("level", "rank").select(["rank"])
     result = frame.to_arrow()
     assert result.schema == pa.schema([source.schema.field("level").with_name("rank")])
