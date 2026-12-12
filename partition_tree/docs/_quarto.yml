@@ -36,6 +36,8 @@ website:
             href: target-domain.qmd
           - text: Predict with a subset of features
             href: marginal.qmd
+          - text: Estimator scaling
+            href: scaling.qmd
       - text: Estimator Guide
         href: estimators.qmd
       - text: API reference
