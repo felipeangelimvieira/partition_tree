@@ -178,7 +178,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
  <span class="dropdown-text">Specify the target domain</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./marginal.html">
+    <a class="dropdown-item" href="./marginal.qmd">
  <span class="dropdown-text">Predict with a subset of features</span></a>
   </li>  
         <li>
@@ -777,7 +777,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </table>
 <p>For a self-contained example, this interval law assigns density <code>0.5</code> throughout the interval from 0 to 2.</p>
 <p>The constructor is <code>IntervalDistribution(intervals, pdf_values, scalar=False, index=None, columns=None)</code>. Use <code>scalar=True</code> for one unlabeled distribution, or <code>index</code> and <code>columns</code> to label a batch.</p>
-<div id="11c53d49" class="cell" data-execution_count="1">
+<div id="a5f95f21" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">IntervalDistribution</span></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -923,7 +923,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="marginal-prediction" class="level2">
 <h2 class="anchored" data-anchor-id="marginal-prediction">Marginal prediction</h2>
-<p>Use <code>predict_marginal</code> to average predictions over omitted features. See <a href="./marginal.html">Predict with a subset of features</a> for reference-population requirements, return types, and a worked example.</p>
+<p>Use <code>predict_marginal</code> to average predictions over omitted features. See <a href="marginal.qmd">Predict with a subset of features</a> for reference-population requirements, return types, and a worked example.</p>
 </section>
 <section id="native-conditional-laws" class="level2">
 <h2 class="anchored" data-anchor-id="native-conditional-laws">Native conditional laws</h2>
