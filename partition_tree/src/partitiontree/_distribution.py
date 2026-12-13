@@ -2,10 +2,10 @@
 
 import polars as pl
 
-from partition_tree import PTFrame
+from partitiontree import PTFrame
 
-from partition_tree._marginal import _pandas_feature_dtype
-from partition_tree.utils import (
+from partitiontree._marginal import _pandas_feature_dtype
+from partitiontree.utils import (
     _coerce_density_treatment_dataframe,
     _density_frame,
 )

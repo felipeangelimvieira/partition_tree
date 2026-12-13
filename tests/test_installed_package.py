@@ -8,7 +8,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-from partition_tree.sklearn import PartitionTreeClassifier
+from partitiontree.sklearn import PartitionTreeClassifier
 
 
 def test_classifier_round_trip_between_processes(tmp_path):

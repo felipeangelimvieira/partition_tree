@@ -14,7 +14,7 @@ class ReferenceMarginalMixin:
         Weights are positional and default to equal mass for each reference row.
         Each observed feature tuple must match positive total reference weight.
         """
-        from partition_tree._marginal import ordered_reference, prepare_reference
+        from partitiontree._marginal import ordered_reference, prepare_reference
 
         self.check_is_fitted()
         features, groups, query_groups, index = prepare_reference(

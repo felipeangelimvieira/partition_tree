@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from sklearn.model_selection import train_test_split
 
-from partition_tree.sklearn import PartitionForestClassifier, PartitionTreeClassifier
+from partitiontree.sklearn import PartitionForestClassifier, PartitionTreeClassifier
 
 
 @pytest.fixture(params=[PartitionTreeClassifier, PartitionForestClassifier])

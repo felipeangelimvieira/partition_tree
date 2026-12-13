@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree import Domain
-from partition_tree.sklearn import (
+from partitiontree import Domain
+from partitiontree.sklearn import (
     PartitionForestClassifier, PartitionTreeClassifier,
     PartitionForestRegressor, PartitionTreeRegressor,
 )

@@ -8,7 +8,7 @@ Use named target columns so the override keys match your data.
 ## Choose a domain
 
 ```python
-from partition_tree import Domain
+from partitiontree import Domain
 ```
 
 | Target | Declaration | Example |
@@ -31,7 +31,7 @@ Pass the override to the regressor before fitting. This template works for
 
 ```{python}
 import pandas as pd
-from partition_tree import Domain, sklearn, skpro
+from partitiontree import Domain, sklearn, skpro
 
 X = pd.DataFrame({"distance": [1., 2., 3., 4., 5., 6.]})
 y = pd.DataFrame({"minutes": [10., 12., 14., 16., 18., 20.]})
@@ -71,7 +71,7 @@ Configure the underlying estimator with `estimator=`. Use the matching skpro
 regressor for numeric or joint targets:
 
 ```{python}
-from partition_tree import skcausal
+from partitiontree import skcausal
 
 density = skcausal.PartitionTreeDensity(
     estimator=skpro.PartitionTreeRegressor(dtype_overrides=domains)

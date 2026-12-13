@@ -5,7 +5,7 @@ import pytest
 from pyo3_partition_tree import PyBalancingPartitionForest, PyBalancingPartitionTree
 from sklearn.exceptions import NotFittedError
 
-from partition_tree.skcausal import (
+from partitiontree.skcausal import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
 )
@@ -213,7 +213,7 @@ def test_marginal_treatment_laws_accept_original_boolean_queries(estimators, dty
 
 
 def test_native_frames_retain_treatment_resolution_and_reference_metadata(estimators):
-    from partition_tree import PTFrame
+    from partitiontree import PTFrame
 
     model, native = estimators
     x = PTFrame.from_data({"x": [0.0, 0.0, 1.0, 1.0] * 4})
@@ -235,7 +235,7 @@ def test_native_frames_retain_treatment_resolution_and_reference_metadata(estima
 
 @pytest.mark.parametrize("native_fit", [False, True])
 def test_boolean_treatment_atoms_match_across_frame_types(estimators, native_fit):
-    from partition_tree import PTFrame
+    from partitiontree import PTFrame
 
     model, _ = estimators
     x = pd.DataFrame({"x": [1.0] * 4})
@@ -248,7 +248,7 @@ def test_boolean_treatment_atoms_match_across_frame_types(estimators, native_fit
 
 @pytest.mark.parametrize("classifier", [False, True])
 def test_class_label_extraction_checks_declared_reference_measure(classifier):
-    from partition_tree import PTFrame, skcausal, sklearn
+    from partitiontree import PTFrame, skcausal, sklearn
 
     x = PTFrame.from_data({"x": [1., 2., 3., 4.]})
     t = PTFrame.from_data({"class": ["a", "b", "a", "b"]}).with_field(

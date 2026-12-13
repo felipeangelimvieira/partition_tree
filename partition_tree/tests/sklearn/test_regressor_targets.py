@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree.sklearn import PartitionForestRegressor, PartitionTreeRegressor
+from partitiontree.sklearn import PartitionForestRegressor, PartitionTreeRegressor
 
 
 @pytest.mark.parametrize("estimator", [PartitionTreeRegressor, PartitionForestRegressor])

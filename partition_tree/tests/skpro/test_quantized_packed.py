@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from pyo3_partition_tree import PyQuantizedDistributionBatch
-from partition_tree.skpro._quantized_packed import PackedQuantizedData
-from partition_tree.skpro.quantized_distribution import QuantizedDistribution
+from partitiontree.skpro._quantized_packed import PackedQuantizedData
+from partitiontree.skpro.quantized_distribution import QuantizedDistribution
 
 
 class LegacyDistribution:

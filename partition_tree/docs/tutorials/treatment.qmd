@@ -3,7 +3,7 @@ title: "Sample weighting · skcausal"
 subtitle: "Estimate treatment weights with the skcausal interface."
 ---
 
-Use `partition_tree.skcausal` to compare observed-treatment scores and stabilized weights on held-out records for binary treatment, continuous dose, and joint treatment. Install `partitiontree[skcausal]` and `matplotlib` to run the complete walkthrough. The customers, ad assignments, and doses are simulated below; no external data are needed. The task is to assess sample weights and observed covariate balance, not estimate an ad effect.
+Use `partitiontree.skcausal` to compare observed-treatment scores and stabilized weights on held-out records for binary treatment, continuous dose, and joint treatment. Install `partitiontree[skcausal]` and `matplotlib` to run the complete walkthrough. The customers, ad assignments, and doses are simulated below; no external data are needed. The task is to assess sample weights and observed covariate balance, not estimate an ad effect.
 
 ## Binary treatment: score the actual ad assignment {#binary-exposure-score-the-actual-assignment}
 
@@ -15,7 +15,7 @@ from functools import partial
 import numpy as np
 import pandas as pd
 
-from partition_tree import skcausal, skpro
+from partitiontree import skcausal, skpro
 
 rng = np.random.default_rng(6429)
 

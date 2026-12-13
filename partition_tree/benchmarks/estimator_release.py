@@ -15,17 +15,17 @@ from time import perf_counter
 
 import numpy as np
 import pandas as pd
-from partition_tree.skcausal import (
+from partitiontree.skcausal import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
 )
-from partition_tree.sklearn import (
+from partitiontree.sklearn import (
     FlowPartitionTreeRegressor,
 )
-from partition_tree.skpro import (
+from partitiontree.skpro import (
     FlowPartitionTreeRegressor as ProbabilisticFlow,
 )
-from partition_tree.skpro import (
+from partitiontree.skpro import (
     PartitionForestRegressor,
     PartitionTreeRegressor,
 )

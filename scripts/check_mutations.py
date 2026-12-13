@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 CORE = "crates/partition_tree/src/"
-PYTHON = "partition_tree/src/partition_tree/"
+PYTHON = "partition_tree/src/partitiontree/"
 CONDITIONAL = CORE + "predict/conditional.rs"
 REFERENCE = CORE + "predict/marginal_reference.rs"
 DISTRIBUTION = PYTHON + "skpro/distribution.py"
@@ -144,10 +144,10 @@ def build(root, env):
             "-c",
             """
 from pathlib import Path
-import hashlib, partition_tree, pyo3_partition_tree.pyo3_partition_tree as native
+import hashlib, partitiontree, pyo3_partition_tree.pyo3_partition_tree as native
 path = Path(native.__file__).resolve()
 assert path.is_relative_to(Path("wheel").resolve()), path
-assert Path(partition_tree.__file__).resolve().is_relative_to(Path("partition_tree/src").resolve())
+assert Path(partitiontree.__file__).resolve().is_relative_to(Path("partition_tree/src").resolve())
 print(hashlib.sha256(path.read_bytes()).hexdigest())
 """,
         ],

@@ -3,7 +3,7 @@ from math import gcd
 from collections.abc import Mapping
 from typing import List, Optional, Tuple
 
-from partition_tree import PTFrame, TARGET_COLUMN, TARGET_PREFIX
+from partitiontree import PTFrame, TARGET_COLUMN, TARGET_PREFIX
 import numpy as np
 import pandas as pd
 import polars as pl
@@ -18,7 +18,7 @@ _MAX_AUTO_QUANTIZED_DECIMALS = 9
 def _validate_flow_dtype_overrides(overrides):
     if overrides is None or (isinstance(overrides, str) and overrides == _AUTO_DTYPE_OVERRIDE):
         return
-    from partition_tree import Domain
+    from partitiontree import Domain
 
     if not isinstance(overrides, Mapping) or any(
         not isinstance(name, str)
@@ -196,7 +196,7 @@ def _preprocess_y(y, categorical_targets=None):
 
 def _feature_domains(features, overrides):
     """Framework numeric features default to a continuous domain."""
-    from partition_tree import Domain
+    from partitiontree import Domain
 
     defaults = {
         field.name: Domain.continuous()
@@ -314,7 +314,7 @@ def _auto_dtype_override(series, *, outcome):
         ):
             return None
         values = series.to_numpy(dtype=np.float64, na_value=np.nan)
-    from partition_tree import Domain
+    from partitiontree import Domain
 
     resolution = _infer_quantized_resolution(values)
     if outcome:

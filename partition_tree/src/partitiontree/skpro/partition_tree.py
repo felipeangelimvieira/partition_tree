@@ -1,11 +1,11 @@
 import numpy as np
 import pandas as pd
 from pyo3_partition_tree import PTFrame, PyPartitionForest, PyPartitionTree
-from partition_tree.skpro._frame import FrameRegressor
+from partitiontree.skpro._frame import FrameRegressor
 
-from partition_tree._sample_sizes import resolve_sample_size, resolve_split_limit
-from partition_tree._partition_pickle import PartitionArtifactMixin
-from partition_tree.utils import (
+from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
+from partitiontree._partition_pickle import PartitionArtifactMixin
+from partitiontree.utils import (
     _in_fitted_column_order,
     _prepare_marginal_features,
     _call_with_pyo3_panic_translation,
@@ -15,8 +15,8 @@ from partition_tree.utils import (
     _preprocess_X,
     _preprocess_y,
 )
-from partition_tree.skpro._marginal import ReferenceMarginalMixin
-from partition_tree.skpro.distribution import IntervalDistribution
+from partitiontree.skpro._marginal import ReferenceMarginalMixin
+from partitiontree.skpro.distribution import IntervalDistribution
 
 
 class _OrdinaryRegressor(
@@ -55,7 +55,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
     Examples
     --------
     >>> import pandas as pd
-    >>> from partition_tree.skpro import PartitionTreeRegressor
+    >>> from partitiontree.skpro import PartitionTreeRegressor
     >>> x = pd.DataFrame({"x": [0., 1., 2., 3.]})
     >>> y = pd.DataFrame({"y": [0., 0.5, 1., 1.5]})
     >>> law = PartitionTreeRegressor(max_leaves=1).fit(x, y).predict_proba(x)
@@ -359,7 +359,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
     Examples
     --------
     >>> import pandas as pd
-    >>> from partition_tree.skpro import PartitionForestRegressor
+    >>> from partitiontree.skpro import PartitionForestRegressor
     >>> x = pd.DataFrame({"x": [0., 1., 2., 3.]})
     >>> y = pd.DataFrame({"y": [0., 0.5, 1., 1.5]})
     >>> law = PartitionForestRegressor(max_leaves=1).fit(x, y).predict_proba(x)

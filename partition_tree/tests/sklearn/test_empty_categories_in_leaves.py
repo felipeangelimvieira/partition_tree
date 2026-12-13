@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 from sklearn.datasets import make_classification
 
-from partition_tree import TARGET_PREFIX
-from partition_tree.sklearn import PartitionTreeClassifier
+from partitiontree import TARGET_PREFIX
+from partitiontree.sklearn import PartitionTreeClassifier
 
 
 def test_leaves_have_nonempty_target_categories():

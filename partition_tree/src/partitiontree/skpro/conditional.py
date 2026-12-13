@@ -2,7 +2,7 @@
 
 import numpy as np
 import pandas as pd
-from partition_tree import PTFrame
+from partitiontree import PTFrame
 from skpro.distributions.base import BaseDistribution
 
 

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from partition_tree import PTFrame, sklearn
+from partitiontree import PTFrame, sklearn
 
 
 @pytest.mark.parametrize("cls", [sklearn.PartitionTreeRegressor, sklearn.PartitionForestRegressor])
@@ -27,7 +27,7 @@ def test_classifier_accepts_native_targets_and_automatic_feature_resolution():
 
 def test_integer_feature_domain_preserves_adjacent_large_labels():
     import pandas as pd
-    from partition_tree import Domain
+    from partitiontree import Domain
 
     values = [2**53, 2**53 + 1] * 16
     x = pd.DataFrame({"value": values})

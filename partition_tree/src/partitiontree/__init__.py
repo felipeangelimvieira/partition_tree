@@ -27,7 +27,7 @@ def _restore_estimator(version, adapter, metadata, artifact):
     if adapter not in adapters:
         raise ValueError(f"Unknown partition estimator adapter {adapter!r}")
     framework, name, backend = adapters[adapter]
-    cls = getattr(import_module(f"partition_tree.{framework}"), name)
+    cls = getattr(import_module(f"partitiontree.{framework}"), name)
     obj = cls.__new__(cls)
     obj.__dict__.update(metadata)
     if artifact is not None:

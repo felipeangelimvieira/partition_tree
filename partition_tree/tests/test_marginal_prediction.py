@@ -6,7 +6,7 @@ import polars as pl
 import pytest
 from pyo3_partition_tree import Domain, PyPartitionForest, PyPartitionTree
 
-from partition_tree import sklearn, skpro
+from partitiontree import sklearn, skpro
 
 
 def model_parameters(cls):

@@ -7,7 +7,7 @@ import pytest
 from pyo3_partition_tree import TARGET_PREFIX, Domain
 from sklearn.base import clone
 
-from partition_tree.sklearn import FlowPartitionTreeRegressor
+from partitiontree.sklearn import FlowPartitionTreeRegressor
 
 
 def estimator():

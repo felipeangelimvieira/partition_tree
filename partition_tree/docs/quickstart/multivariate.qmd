@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from partition_tree import skcausal as pt, skpro
+from partitiontree import skcausal as pt, skpro
 
 rng = np.random.default_rng(42)
 X = pd.DataFrame({"distance": rng.uniform(1, 10, 600)})

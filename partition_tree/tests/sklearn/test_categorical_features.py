@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from partition_tree.utils import (
+from partitiontree.utils import (
     _prepare_regression_features,
     _prepare_regression_training_data,
 )

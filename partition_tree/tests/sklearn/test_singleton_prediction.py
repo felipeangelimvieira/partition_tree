@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree.sklearn import (
+from partitiontree.sklearn import (
     FlowPartitionTreeRegressor,
     PartitionForestRegressor,
     PartitionTreeClassifier,

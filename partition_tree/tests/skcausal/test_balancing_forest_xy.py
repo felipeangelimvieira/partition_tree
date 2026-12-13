@@ -6,7 +6,7 @@ import polars as pl
 import pytest
 from sklearn.base import clone
 
-from partition_tree.skcausal import BalancingPartitionForestDensity
+from partitiontree.skcausal import BalancingPartitionForestDensity
 from test_balancing_normalization import membership
 
 

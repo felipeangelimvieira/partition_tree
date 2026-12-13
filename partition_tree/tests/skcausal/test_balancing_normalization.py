@@ -5,8 +5,8 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
-from partition_tree import TARGET_PREFIX
-from partition_tree.skcausal import (
+from partitiontree import TARGET_PREFIX
+from partitiontree.skcausal import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
 )

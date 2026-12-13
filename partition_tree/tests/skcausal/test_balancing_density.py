@@ -14,11 +14,11 @@ from pyo3_partition_tree import (
 )
 from sklearn.exceptions import NotFittedError
 
-from partition_tree.skcausal import (
+from partitiontree.skcausal import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
 )
-from partition_tree.utils import (
+from partitiontree.utils import (
     _prepare_density_feature_prediction_data,
     _prepare_density_prediction_data,
     _prepare_density_training_data,

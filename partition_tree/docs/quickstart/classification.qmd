@@ -15,7 +15,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.datasets import load_iris
 from sklearn.calibration import calibration_curve
-from partition_tree import sklearn as pt
+from partitiontree import sklearn as pt
 
 X, y = load_iris(return_X_y=True, as_frame=True)
 X_train, X_test, y_train, y_test = train_test_split(

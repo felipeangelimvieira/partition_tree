@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.base import clone
-from partition_tree.sklearn import FlowPartitionTreeRegressor as SklearnFlow
-from partition_tree.skpro import FlowPartitionTreeRegressor as SkproFlow
+from partitiontree.sklearn import FlowPartitionTreeRegressor as SklearnFlow
+from partitiontree.skpro import FlowPartitionTreeRegressor as SkproFlow
 
 from pyo3_partition_tree import Domain
 

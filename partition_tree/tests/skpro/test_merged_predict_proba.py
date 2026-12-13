@@ -7,8 +7,8 @@ from pyo3_partition_tree import Domain
 from sklearn.datasets import make_regression
 from sklearn.model_selection import train_test_split
 
-from partition_tree.skpro.distribution import IntervalDistribution
-from partition_tree.skpro.partition_tree import PartitionForestRegressor
+from partitiontree.skpro.distribution import IntervalDistribution
+from partitiontree.skpro.partition_tree import PartitionForestRegressor
 
 
 @pytest.fixture(scope="module")

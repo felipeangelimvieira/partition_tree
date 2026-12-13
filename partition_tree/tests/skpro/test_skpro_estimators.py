@@ -7,11 +7,11 @@ from sklearn.datasets import make_regression
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import train_test_split
 
-from partition_tree.skpro import (
+from partitiontree.skpro import (
     PartitionForestRegressor,
     PartitionTreeRegressor,
 )
-from partition_tree.skpro.distribution import IntervalDistribution
+from partitiontree.skpro.distribution import IntervalDistribution
 
 # ---------------------------------------------------------------------------
 # Fixtures

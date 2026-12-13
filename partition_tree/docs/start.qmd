@@ -19,7 +19,7 @@ Run this complete example to generate deliveries, reserve a test set, and estima
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from partition_tree.skpro import PartitionTreeRegressor
+from partitiontree.skpro import PartitionTreeRegressor
 
 rng = np.random.default_rng(42)
 X = pd.DataFrame({"regional": rng.integers(0, 2, 1200)})

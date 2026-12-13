@@ -3,7 +3,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from partition_tree import sklearn, skpro
+from partitiontree import sklearn, skpro
 
 
 @pytest.mark.parametrize(
@@ -62,7 +62,7 @@ def test_regression_preserves_public_outcome_labels(label):
 
 def test_binding_and_adapter_use_the_same_target_namespace():
     import pyo3_partition_tree as native
-    from partition_tree import TARGET_PREFIX
+    from partitiontree import TARGET_PREFIX
 
     X = pd.DataFrame({"x": np.arange(8.0)})
     y = pd.DataFrame({"decision": np.tile(["yes", "no"], 4)})

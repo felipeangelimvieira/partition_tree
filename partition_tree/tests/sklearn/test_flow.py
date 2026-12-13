@@ -9,7 +9,7 @@ import pytest
 from pyo3_partition_tree import PyFlowPartitionTree
 from sklearn.base import clone
 
-from partition_tree.sklearn import FlowPartitionTreeRegressor
+from partitiontree.sklearn import FlowPartitionTreeRegressor
 
 
 def test_default_boundaries_expansion_factor():

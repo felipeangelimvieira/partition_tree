@@ -1,13 +1,13 @@
 """Stabilized treatment-density estimators backed by balancing trees and forests."""
 
 import sys
-from partition_tree import PTFrame, TARGET_PREFIX
-from partition_tree.skcausal._native_input import NativeDensityInputs
-from partition_tree._distribution import PiecewiseDistribution, TreatmentDistributions
-from partition_tree._marginal import prepare_reference
-from partition_tree._sample_sizes import resolve_sample_size, resolve_split_limit
-from partition_tree._partition_pickle import PartitionArtifactMixin
-from partition_tree._balancing import (
+from partitiontree import PTFrame, TARGET_PREFIX
+from partitiontree.skcausal._native_input import NativeDensityInputs
+from partitiontree._distribution import PiecewiseDistribution, TreatmentDistributions
+from partitiontree._marginal import prepare_reference
+from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
+from partitiontree._partition_pickle import PartitionArtifactMixin
+from partitiontree._balancing import (
     _canonicalize_dtype_overrides,
     _materialize_dtype_overrides,
 )
@@ -23,7 +23,7 @@ from pyo3_partition_tree import (
 )
 from skcausal.density.base import BaseDensityEstimator
 
-from partition_tree.utils import (
+from partitiontree.utils import (
     _prepare_density_feature_prediction_data,
     _prepare_density_prediction_data,
     _prepare_density_training_data,

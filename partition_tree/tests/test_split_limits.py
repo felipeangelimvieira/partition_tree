@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
-from partition_tree import TARGET_PREFIX, sklearn, skpro
+from partitiontree import TARGET_PREFIX, sklearn, skpro
 
 
 @pytest.mark.parametrize(

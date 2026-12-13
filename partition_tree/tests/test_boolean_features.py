@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree import skcausal, sklearn, skpro
+from partitiontree import skcausal, sklearn, skpro
 
 
 ESTIMATORS = [

@@ -47,7 +47,7 @@ Feature and outcome names must not begin with the reserved prefix
 `__partition_tree_target__`. Public outcome labels are preserved in predictions.
 See [Use your own data](data.qmd) for preparing features and outcomes.
 
-`from partition_tree import Domain` supplies `Domain.continuous()`,
+`from partitiontree import Domain` supplies `Domain.continuous()`,
 `Domain.integer()`, `Domain.categorical()`, and
 `Domain.quantized_continuous(resolution)`. For an adapter that supports the
 desired kind, pass an explicit mapping such as
@@ -151,7 +151,7 @@ When configured, `early_stopping_rounds` counts patience in Flow layers. Flow re
 scores in `validation_losses_`. Read the family pages for support and
 criterion details.
 
-## `partition_tree.sklearn`
+## `partitiontree.sklearn`
 
 Use the [classification tutorial](tutorials/classification.qmd) for labels
 and class probabilities and the [point regression tutorial](tutorials/regression.qmd)
@@ -167,7 +167,7 @@ array of conditional means with shape `(n_queries,)` for a scalar target and
 [Partition Tree guide](families/partition-tree.qmd) · [Classification tutorial](tutorials/classification.qmd)
 
 ```python
-from partition_tree.sklearn import PartitionTreeClassifier
+from partitiontree.sklearn import PartitionTreeClassifier
 
 PartitionTreeClassifier(
     max_leaves=None,
@@ -211,7 +211,7 @@ of the two arguments.
 [Partition Tree guide](families/partition-tree.qmd) · [Regression tutorial](tutorials/regression.qmd)
 
 ```python
-from partition_tree.sklearn import PartitionTreeRegressor
+from partitiontree.sklearn import PartitionTreeRegressor
 
 PartitionTreeRegressor(
     max_leaves=None,
@@ -254,7 +254,7 @@ Use the skpro adapter for a labeled full-law prediction alongside the point esti
 [Partition Forest guide](families/partition-forest.qmd) · [Classification tutorial](tutorials/classification.qmd)
 
 ```python
-from partition_tree.sklearn import PartitionForestClassifier
+from partitiontree.sklearn import PartitionForestClassifier
 
 PartitionForestClassifier(
     n_estimators=100,
@@ -296,7 +296,7 @@ of the two arguments.
 [Partition Forest guide](families/partition-forest.qmd) · [Regression tutorial](tutorials/regression.qmd)
 
 ```python
-from partition_tree.sklearn import PartitionForestRegressor
+from partitiontree.sklearn import PartitionForestRegressor
 
 PartitionForestRegressor(
     n_estimators=100,
@@ -340,7 +340,7 @@ Use the skpro adapter for a labeled full-law prediction alongside the point esti
 [Flow Partition Tree guide](families/flow.qmd) · [Regression tutorial](tutorials/regression.qmd)
 
 ```python
-from partition_tree.sklearn import FlowPartitionTreeRegressor
+from partitiontree.sklearn import FlowPartitionTreeRegressor
 
 FlowPartitionTreeRegressor(
     n_rounds=10000,
@@ -396,7 +396,7 @@ An external holdout can also be supplied with `fit_with_validation(X, y, X_val, 
 
 Fitted diagnostics include `member_layer_counts_`, `split_counts_`, and `validation_losses_`.
 
-## `partition_tree.skpro`
+## `partitiontree.skpro`
 
 Keep the forecast from `predict_proba(X)` to query several outcomes or
 probability levels for the same feature rows. See the
@@ -416,7 +416,7 @@ probability levels for the same feature rows. See the
 [Partition Tree guide](families/partition-tree.qmd) · [Probabilistic regression tutorial](tutorials/probabilistic_regression.qmd)
 
 ```python
-from partition_tree.skpro import PartitionTreeRegressor
+from partitiontree.skpro import PartitionTreeRegressor
 
 PartitionTreeRegressor(
     max_leaves=None,
@@ -458,7 +458,7 @@ Fit with `fit(X, y, C=None)`.
 [Partition Forest guide](families/partition-forest.qmd) · [Probabilistic regression tutorial](tutorials/probabilistic_regression.qmd)
 
 ```python
-from partition_tree.skpro import PartitionForestRegressor
+from partitiontree.skpro import PartitionForestRegressor
 
 PartitionForestRegressor(
     n_estimators=100,
@@ -496,7 +496,7 @@ Fit with `fit(X, y, C=None)`.
 [Flow Partition Tree guide](families/flow.qmd) · [Probabilistic regression tutorial](tutorials/probabilistic_regression.qmd)
 
 ```python
-from partition_tree.skpro import FlowPartitionTreeRegressor
+from partitiontree.skpro import FlowPartitionTreeRegressor
 
 FlowPartitionTreeRegressor(
     n_rounds=10000,
@@ -582,7 +582,7 @@ or `index` and `columns` to label a batch.
 
 ```{python}
 import pandas as pd
-from partition_tree.skpro import IntervalDistribution
+from partitiontree.skpro import IntervalDistribution
 
 law = IntervalDistribution(
     [[(0.0, 2.0)]], [[0.5]],
@@ -593,7 +593,7 @@ pd.concat({"P(days <= 1)": law.cdf(1.0), "75% quantile": law.ppf(0.75)}, axis=1)
 
 Both queries return a DataFrame indexed by `order-1`, with target column `days`. The probability is `0.5` (unitless); the 75% quantile is `1.5` days. See the [delivery tutorial](tutorials/probabilistic_regression.qmd) to obtain and evaluate a forecast from a fitted estimator.
 
-## `partition_tree.skcausal`
+## `partitiontree.skcausal`
 
 Follow the [treatment tutorial](tutorials/treatment.qmd) for a direct
 comparison of conditional treatment probabilities and stabilized ratios.
@@ -620,7 +620,7 @@ mass when the fitted law is quantized.
 [Partition Tree guide](families/partition-tree.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
 
 ```python
-from partition_tree.skcausal import PartitionTreeDensity
+from partitiontree.skcausal import PartitionTreeDensity
 
 PartitionTreeDensity(estimator=None)
 ```
@@ -640,7 +640,7 @@ Supports scalar numerical or categorical treatment, and joint treatment with num
 [Balancing Partition Tree guide](families/balancing-partition-tree.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
 
 ```python
-from partition_tree.skcausal import BalancingPartitionTreeDensity
+from partitiontree.skcausal import BalancingPartitionTreeDensity
 
 BalancingPartitionTreeDensity(
     max_exploration_rounds=2,
@@ -678,7 +678,7 @@ Returns the stabilized ratio with respect to the empirical treatment marginal. A
 [Balancing Partition Forest guide](families/balancing-partition-forest.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
 
 ```python
-from partition_tree.skcausal import BalancingPartitionForestDensity
+from partitiontree.skcausal import BalancingPartitionForestDensity
 
 BalancingPartitionForestDensity(
     n_estimators=100,

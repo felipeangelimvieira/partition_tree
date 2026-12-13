@@ -6,8 +6,8 @@ import pytest
 from skpro.regression.base import BaseProbaRegressor
 from skpro.utils.estimator_checks import check_estimator
 
-from partition_tree import skpro
-from partition_tree.skpro.distribution import IntervalDistribution
+from partitiontree import skpro
+from partitiontree.skpro.distribution import IntervalDistribution
 
 
 @pytest.mark.parametrize(
@@ -17,7 +17,7 @@ from partition_tree.skpro.distribution import IntervalDistribution
         for name, cls in inspect.getmembers(skpro, inspect.isclass)
         if not name.startswith("_")
         and issubclass(cls, BaseProbaRegressor)
-        and cls.__module__.startswith("partition_tree.skpro.")
+        and cls.__module__.startswith("partitiontree.skpro.")
     ],
     ids=lambda cls: cls.__name__,
 )

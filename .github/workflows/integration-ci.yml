@@ -278,7 +278,7 @@ jobs:
         run: |
           python -m pytest partition_tree/benchmarks/
           python partition_tree/benchmarks/scaling.py --output candidate.csv
-          if [[ ! -d baseline/partition_tree/src/partition_tree/skcausal ]]; then
+          if [[ ! -d baseline/partition_tree/src/partitiontree/skcausal ]]; then
             echo "::notice::No base with all five estimator families. Publishing candidate timings only."
             exit 0
           fi

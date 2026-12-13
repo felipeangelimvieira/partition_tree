@@ -4,9 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree import skpro
-from partition_tree.skpro.distribution import IntervalDistribution
-from partition_tree.skpro.quantized_distribution import QuantizedDistribution
+from partitiontree import skpro
+from partitiontree.skpro.distribution import IntervalDistribution
+from partitiontree.skpro.quantized_distribution import QuantizedDistribution
 from pyo3_partition_tree import PyQuantizedDistributionBatch
 
 

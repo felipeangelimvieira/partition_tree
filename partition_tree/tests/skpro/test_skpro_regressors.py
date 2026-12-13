@@ -8,9 +8,9 @@ from sklearn.datasets import make_regression, load_diabetes
 from sklearn.model_selection import train_test_split
 from skpro.metrics import CRPS
 
-from partition_tree import Domain
-from partition_tree.skpro import PartitionForestRegressor, PartitionTreeRegressor
-from partition_tree.skpro.distribution import IntervalDistribution
+from partitiontree import Domain
+from partitiontree.skpro import PartitionForestRegressor, PartitionTreeRegressor
+from partitiontree.skpro.distribution import IntervalDistribution
 
 
 def test_tree_predict_proba_matches_mean():
@@ -136,7 +136,7 @@ def test_interval_boundary_open_closed():
     - Right interval [split, b] includes split point
     - No gaps exist at split boundaries
     """
-    from partition_tree.skpro.distribution import Interval
+    from partitiontree.skpro.distribution import Interval
 
     # Test half-open interval [0, 1)
     left_interval = Interval(0.0, 1.0, lower_closed=True, upper_closed=False)

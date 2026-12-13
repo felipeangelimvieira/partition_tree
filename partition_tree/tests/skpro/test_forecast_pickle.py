@@ -6,9 +6,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree import Domain, skpro
-from partition_tree.skpro._quantized_packed import PackedQuantizedData
-from partition_tree.skpro.quantized_distribution import QuantizedDistribution
+from partitiontree import Domain, skpro
+from partitiontree.skpro._quantized_packed import PackedQuantizedData
+from partitiontree.skpro.quantized_distribution import QuantizedDistribution
 from pyo3_partition_tree import PyQuantizedDistributionBatch
 
 

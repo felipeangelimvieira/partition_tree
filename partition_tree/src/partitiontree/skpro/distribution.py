@@ -399,7 +399,7 @@ class IntervalDistribution(BaseDistribution):
 
     Examples
     --------
-    >>> from partition_tree.skpro.distribution import IntervalDistribution
+    >>> from partitiontree.skpro.distribution import IntervalDistribution
     >>> law = IntervalDistribution([[(0.0, 2.0)]], [[0.5]])
     >>> float(law.mean().iloc[0, 0])
     1.0

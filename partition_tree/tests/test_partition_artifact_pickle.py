@@ -8,7 +8,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from partition_tree.sklearn import (
+from partitiontree.sklearn import (
     PartitionForestRegressor,
     PartitionTreeClassifier,
 )
@@ -276,7 +276,7 @@ def test_flow_pickle_rebuilds_quantized_diagnostics_from_native_artifact(framewo
     import pandas as pd
     from pyo3_partition_tree import Domain
 
-    cls = import_module(f"partition_tree.{framework}").FlowPartitionTreeRegressor
+    cls = import_module(f"partitiontree.{framework}").FlowPartitionTreeRegressor
 
     X = pd.DataFrame({"x": np.arange(16, dtype=float)})
     y = pd.DataFrame({"out": np.tile([0., 0.5, 1., 1.5], 4)})
@@ -369,7 +369,7 @@ def test_adapter_split_selection_clone(framework, name):
 
     import pandas as pd
 
-    cls = getattr(import_module(f"partition_tree.{framework}"), name)
+    cls = getattr(import_module(f"partitiontree.{framework}"), name)
     options = {"n_jobs": 1, "max_leaves": 4}
     if "Forest" in name:
         options["n_estimators"] = 2

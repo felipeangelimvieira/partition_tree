@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
-from partition_tree.sklearn import PartitionForestClassifier, PartitionTreeClassifier
+from partitiontree.sklearn import PartitionForestClassifier, PartitionTreeClassifier
 
 
 @pytest.fixture(

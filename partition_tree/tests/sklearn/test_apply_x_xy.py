@@ -13,8 +13,8 @@ from pyo3_partition_tree import (
     PyPartitionTree,
 )
 
-from partition_tree.sklearn import PartitionTreeClassifier
-from partition_tree.skpro import PartitionTreeRegressor
+from partitiontree.sklearn import PartitionTreeClassifier
+from partitiontree.skpro import PartitionTreeRegressor
 
 
 # ---------------------------------------------------------------------------

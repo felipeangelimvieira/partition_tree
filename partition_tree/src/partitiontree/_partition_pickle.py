@@ -1,4 +1,4 @@
-from partition_tree import _restore_estimator
+from partitiontree import _restore_estimator
 
 
 class PartitionArtifactMixin:
