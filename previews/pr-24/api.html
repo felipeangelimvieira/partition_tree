@@ -244,7 +244,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#growth-and-sampling" id="toc-growth-and-sampling" class="nav-link" data-scroll-target="#growth-and-sampling">Growth and sampling</a></li>
   <li><a href="#validation-and-early-stopping" id="toc-validation-and-early-stopping" class="nav-link" data-scroll-target="#validation-and-early-stopping">Validation and early stopping</a></li>
   </ul></li>
-  <li><a href="#partition_tree.sklearn" id="toc-partition_tree.sklearn" class="nav-link" data-scroll-target="#partition_tree.sklearn"><code>partition_tree.sklearn</code></a>
+  <li><a href="#partitiontree.sklearn" id="toc-partitiontree.sklearn" class="nav-link" data-scroll-target="#partitiontree.sklearn"><code>partitiontree.sklearn</code></a>
   <ul class="collapse">
   <li><a href="#sklearn-partitiontreeclassifier" id="toc-sklearn-partitiontreeclassifier" class="nav-link" data-scroll-target="#sklearn-partitiontreeclassifier">PartitionTreeClassifier</a></li>
   <li><a href="#sklearn-partitiontreeregressor" id="toc-sklearn-partitiontreeregressor" class="nav-link" data-scroll-target="#sklearn-partitiontreeregressor">PartitionTreeRegressor</a></li>
@@ -252,14 +252,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#sklearn-partitionforestregressor" id="toc-sklearn-partitionforestregressor" class="nav-link" data-scroll-target="#sklearn-partitionforestregressor">PartitionForestRegressor</a></li>
   <li><a href="#sklearn-flowpartitiontreeregressor" id="toc-sklearn-flowpartitiontreeregressor" class="nav-link" data-scroll-target="#sklearn-flowpartitiontreeregressor">FlowPartitionTreeRegressor</a></li>
   </ul></li>
-  <li><a href="#partition_tree.skpro" id="toc-partition_tree.skpro" class="nav-link" data-scroll-target="#partition_tree.skpro"><code>partition_tree.skpro</code></a>
+  <li><a href="#partitiontree.skpro" id="toc-partitiontree.skpro" class="nav-link" data-scroll-target="#partitiontree.skpro"><code>partitiontree.skpro</code></a>
   <ul class="collapse">
   <li><a href="#skpro-partitiontreeregressor" id="toc-skpro-partitiontreeregressor" class="nav-link" data-scroll-target="#skpro-partitiontreeregressor">PartitionTreeRegressor</a></li>
   <li><a href="#skpro-partitionforestregressor" id="toc-skpro-partitionforestregressor" class="nav-link" data-scroll-target="#skpro-partitionforestregressor">PartitionForestRegressor</a></li>
   <li><a href="#skpro-flowpartitiontreeregressor" id="toc-skpro-flowpartitiontreeregressor" class="nav-link" data-scroll-target="#skpro-flowpartitiontreeregressor">FlowPartitionTreeRegressor</a></li>
   <li><a href="#distribution-objects" id="toc-distribution-objects" class="nav-link" data-scroll-target="#distribution-objects">Distribution objects</a></li>
   </ul></li>
-  <li><a href="#partition_tree.skcausal" id="toc-partition_tree.skcausal" class="nav-link" data-scroll-target="#partition_tree.skcausal"><code>partition_tree.skcausal</code></a>
+  <li><a href="#partitiontree.skcausal" id="toc-partitiontree.skcausal" class="nav-link" data-scroll-target="#partitiontree.skcausal"><code>partitiontree.skcausal</code></a>
   <ul class="collapse">
   <li><a href="#skcausal-partitiontreedensity" id="toc-skcausal-partitiontreedensity" class="nav-link" data-scroll-target="#skcausal-partitiontreedensity">PartitionTreeDensity</a></li>
   <li><a href="#skcausal-partitionforestdensity" id="toc-skcausal-partitionforestdensity" class="nav-link" data-scroll-target="#skcausal-partitionforestdensity">PartitionForestDensity</a></li>
@@ -311,7 +311,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="outcome-types-and-support" class="level3">
 <h3 class="anchored" data-anchor-id="outcome-types-and-support">Outcome types and support</h3>
 <p>Feature and outcome names must not begin with the reserved prefix <code>__partition_tree_target__</code>. Public outcome labels are preserved in predictions. See <a href="./data.html">Use your own data</a> for preparing features and outcomes.</p>
-<p><code>from partition_tree import Domain</code> supplies <code>Domain.continuous()</code>, <code>Domain.integer()</code>, <code>Domain.categorical()</code>, and <code>Domain.quantized_continuous(resolution)</code>. For an adapter that supports the desired kind, pass an explicit mapping such as <code>dtype_overrides={"outcome": Domain.quantized_continuous(0.1)}</code>. An override does not expand an adapter’s supported outcome types. Use <code>dtype_overrides="auto"</code> to infer a grid independently for each numeric outcome, or <code>dtype_overrides={"column": "auto"}</code> for a named column. For an outcome, auto searches for a width that puts at least 95% of finite training values in bins with at least two observations. Numeric features use measurement grid inference. Categorical columns retain their type. The resulting grid is subject to the estimator’s domain constraints. Specify a width when the measurement precision is known.</p>
+<p><code>from partitiontree import Domain</code> supplies <code>Domain.continuous()</code>, <code>Domain.integer()</code>, <code>Domain.categorical()</code>, and <code>Domain.quantized_continuous(resolution)</code>. For an adapter that supports the desired kind, pass an explicit mapping such as <code>dtype_overrides={"outcome": Domain.quantized_continuous(0.1)}</code>. An override does not expand an adapter’s supported outcome types. Use <code>dtype_overrides="auto"</code> to infer a grid independently for each numeric outcome, or <code>dtype_overrides={"column": "auto"}</code> for a named column. For an outcome, auto searches for a width that puts at least 95% of finite training values in bins with at least two observations. Numeric features use measurement grid inference. Categorical columns retain their type. The resulting grid is subject to the estimator’s domain constraints. Specify a width when the measurement precision is known.</p>
 <p>For a geometric law, a continuous density has units of inverse outcome volume. A probability mass is dimensionless. On a quantized coordinate, density is atom mass divided by the bin width. For Balancing laws, density is relative to the weighted empirical target marginal. Multiply it by the marginal mass of the atom to obtain the conditional probability.</p>
 <p>The sklearn Tree and Forest classifiers accept discrete class labels, including integer-valued floats. Fitting on continuous targets raises a <code>ValueError</code>. Predictions and <code>classes_</code> retain the original label values. If a classifier refit fails, its previously fitted predictions, class labels, and feature metadata remain available.</p>
 <p>Native estimators provide <code>save(path)</code> and <code>load(path)</code> for model artifacts. A failed checkpoint replacement preserves the existing file.</p>
@@ -336,13 +336,13 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>Flow adapters accept the external pair <code>X_val</code> and <code>y_val</code> in <code>fit</code>. Both Flow adapters also provide <code>fit_with_validation</code>. An explicit holdout takes precedence over the configured <code>validation_fraction</code>. When configured, <code>early_stopping_rounds</code> counts patience in Flow layers. Flow retains a prefix for each member and records attempted scores in <code>validation_losses_</code>. Read the family pages for support and criterion details.</p>
 </section>
 </section>
-<section id="partition_tree.sklearn" class="level2">
-<h2 class="anchored" data-anchor-id="partition_tree.sklearn"><code>partition_tree.sklearn</code></h2>
+<section id="partitiontree.sklearn" class="level2">
+<h2 class="anchored" data-anchor-id="partitiontree.sklearn"><code>partitiontree.sklearn</code></h2>
 <p>Use the <a href="./tutorials/classification.html">classification tutorial</a> for labels and class probabilities and the <a href="./tutorials/regression.html">point regression tutorial</a> for conditional means. Classifier <code>predict_proba(X)</code> returns a NumPy array of shape <code>(n_queries, n_classes)</code> in <code>classes_</code> order. Classifier <code>predict(X)</code> returns one original label per row. Regressor <code>predict(X)</code> returns a NumPy array of conditional means with shape <code>(n_queries,)</code> for a scalar target and <code>(n_queries, n_outputs)</code> for supported multi-output fits. <code>fit</code> and <code>fit_with_validation</code> return the estimator.</p>
 <section id="sklearn-partitiontreeclassifier" class="level3">
 <h3 class="anchored" data-anchor-id="sklearn-partitiontreeclassifier">PartitionTreeClassifier</h3>
 <p><a href="./families/partition-tree.html">Partition Tree guide</a> · <a href="./tutorials/classification.html">Classification tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeClassifier</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeClassifier</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionTreeClassifier</span><span class="pt-p">(</span></span>
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
@@ -380,7 +380,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="sklearn-partitiontreeregressor" class="level3">
 <h3 class="anchored" data-anchor-id="sklearn-partitiontreeregressor">PartitionTreeRegressor</h3>
 <p><a href="./families/partition-tree.html">Partition Tree guide</a> · <a href="./tutorials/regression.html">Regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeRegressor</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeRegressor</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionTreeRegressor</span><span class="pt-p">(</span></span>
 <span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
@@ -416,7 +416,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="sklearn-partitionforestclassifier" class="level3">
 <h3 class="anchored" data-anchor-id="sklearn-partitionforestclassifier">PartitionForestClassifier</h3>
 <p><a href="./families/partition-forest.html">Partition Forest guide</a> · <a href="./tutorials/classification.html">Classification tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestClassifier</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestClassifier</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionForestClassifier</span><span class="pt-p">(</span></span>
 <span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
@@ -452,7 +452,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="sklearn-partitionforestregressor" class="level3">
 <h3 class="anchored" data-anchor-id="sklearn-partitionforestregressor">PartitionForestRegressor</h3>
 <p><a href="./families/partition-forest.html">Partition Forest guide</a> · <a href="./tutorials/regression.html">Regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestRegressor</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestRegressor</span></span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionForestRegressor</span><span class="pt-p">(</span></span>
 <span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
@@ -489,7 +489,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="sklearn-flowpartitiontreeregressor" class="level3">
 <h3 class="anchored" data-anchor-id="sklearn-flowpartitiontreeregressor">FlowPartitionTreeRegressor</h3>
 <p><a href="./families/flow.html">Flow Partition Tree guide</a> · <a href="./tutorials/regression.html">Regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">FlowPartitionTreeRegressor</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">FlowPartitionTreeRegressor</span></span>
 <span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">FlowPartitionTreeRegressor</span><span class="pt-p">(</span></span>
 <span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_rounds</span><span class="pt-o">=</span><span class="pt-mi">10000</span><span class="pt-p">,</span></span>
@@ -543,8 +543,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>Fitted diagnostics include <code>member_layer_counts_</code>, <code>split_counts_</code>, and <code>validation_losses_</code>.</p>
 </section>
 </section>
-<section id="partition_tree.skpro" class="level2">
-<h2 class="anchored" data-anchor-id="partition_tree.skpro"><code>partition_tree.skpro</code></h2>
+<section id="partitiontree.skpro" class="level2">
+<h2 class="anchored" data-anchor-id="partitiontree.skpro"><code>partitiontree.skpro</code></h2>
 <p>Keep the forecast from <code>predict_proba(X)</code> to query several outcomes or probability levels for the same feature rows. See the <a href="./tutorials/probabilistic_regression.html">probabilistic regression tutorial</a>.</p>
 <table class="caption-top table">
 <colgroup>
@@ -587,7 +587,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="skpro-partitiontreeregressor" class="level3">
 <h3 class="anchored" data-anchor-id="skpro-partitiontreeregressor">PartitionTreeRegressor</h3>
 <p><a href="./families/partition-tree.html">Partition Tree guide</a> · <a href="./tutorials/probabilistic_regression.html">Probabilistic regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeRegressor</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeRegressor</span></span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionTreeRegressor</span><span class="pt-p">(</span></span>
 <span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
@@ -625,7 +625,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="skpro-partitionforestregressor" class="level3">
 <h3 class="anchored" data-anchor-id="skpro-partitionforestregressor">PartitionForestRegressor</h3>
 <p><a href="./families/partition-forest.html">Partition Forest guide</a> · <a href="./tutorials/probabilistic_regression.html">Probabilistic regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestRegressor</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionForestRegressor</span></span>
 <span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionForestRegressor</span><span class="pt-p">(</span></span>
 <span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
@@ -658,7 +658,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="skpro-flowpartitiontreeregressor" class="level3">
 <h3 class="anchored" data-anchor-id="skpro-flowpartitiontreeregressor">FlowPartitionTreeRegressor</h3>
 <p><a href="./families/flow.html">Flow Partition Tree guide</a> · <a href="./tutorials/probabilistic_regression.html">Probabilistic regression tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">FlowPartitionTreeRegressor</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">FlowPartitionTreeRegressor</span></span>
 <span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">FlowPartitionTreeRegressor</span><span class="pt-p">(</span></span>
 <span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_rounds</span><span class="pt-o">=</span><span class="pt-mi">10000</span><span class="pt-p">,</span></span>
@@ -777,9 +777,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </table>
 <p>For a self-contained example, this interval law assigns density <code>0.5</code> throughout the interval from 0 to 2.</p>
 <p>The constructor is <code>IntervalDistribution(intervals, pdf_values, scalar=False, index=None, columns=None)</code>. Use <code>scalar=True</code> for one unlabeled distribution, or <code>index</code> and <code>columns</code> to label a batch.</p>
-<div id="559ad9ba" class="cell" data-execution_count="1">
+<div id="a8888114" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">IntervalDistribution</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">IntervalDistribution</span></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="pt-n">law</span> <span class="pt-o">=</span> <span class="pt-nf">IntervalDistribution</span><span class="pt-p">(</span></span>
 <span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">[[(</span><span class="pt-mf">0.0</span><span class="pt-p">,</span> <span class="pt-mf">2.0</span><span class="pt-p">)]],</span> <span class="pt-p">[[</span><span class="pt-mf">0.5</span><span class="pt-p">]],</span></span>
@@ -818,15 +818,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>Both queries return a DataFrame indexed by <code>order-1</code>, with target column <code>days</code>. The probability is <code>0.5</code> (unitless); the 75% quantile is <code>1.5</code> days. See the <a href="./tutorials/probabilistic_regression.html">delivery tutorial</a> to obtain and evaluate a forecast from a fitted estimator.</p>
 </section>
 </section>
-<section id="partition_tree.skcausal" class="level2">
-<h2 class="anchored" data-anchor-id="partition_tree.skcausal"><code>partition_tree.skcausal</code></h2>
+<section id="partitiontree.skcausal" class="level2">
+<h2 class="anchored" data-anchor-id="partitiontree.skcausal"><code>partitiontree.skcausal</code></h2>
 <p>Follow the <a href="./tutorials/treatment.html">treatment tutorial</a> for a direct comparison of conditional treatment probabilities and stabilized ratios. <code>fit(X, t)</code> returns the fitted estimator. <code>predict_density(X, t)</code> returns a NumPy array of shape <code>(n_queries, 1)</code> with one score per paired row. For a joint treatment, the score is for the full treatment tuple.</p>
 <p>For a conditional adapter, pass an unfitted <code>estimator</code> to configure the underlying model. Use the corresponding skpro regressor for numeric treatment and the sklearn classifier for categorical treatment. For a joint fit, use the corresponding skpro regressor even when the tuple contains categorical coordinates. The two Balancing adapters accept their model parameters directly.</p>
 <p>Categorical treatment scores are class probabilities. Numeric Tree and Forest adapters evaluate interval densities per unit of treatment, including when the underlying model is fit on a quantized lattice. This convention applies to both scalar and joint treatments; categorical coordinates in a joint treatment use probability mass. The scalar Flow adapter evaluates bin mass when the fitted law is quantized.</p>
 <section id="skcausal-partitiontreedensity" class="level3">
 <h3 class="anchored" data-anchor-id="skcausal-partitiontreedensity">PartitionTreeDensity</h3>
 <p><a href="./families/partition-tree.html">Partition Tree guide</a> · <a href="./tutorials/treatment.html">Treatment tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeDensity</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeDensity</span></span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">PartitionTreeDensity</span><span class="pt-p">(</span><span class="pt-n">estimator</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Supports scalar numerical or categorical treatment, and joint treatment with numeric and categorical coordinates. See the framework methods above.</p>
@@ -840,7 +840,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="skcausal-balancingpartitiontreedensity" class="level3">
 <h3 class="anchored" data-anchor-id="skcausal-balancingpartitiontreedensity">BalancingPartitionTreeDensity</h3>
 <p><a href="./families/balancing-partition-tree.html">Balancing Partition Tree guide</a> · <a href="./tutorials/treatment.html">Treatment tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">BalancingPartitionTreeDensity</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">BalancingPartitionTreeDensity</span></span>
 <span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">BalancingPartitionTreeDensity</span><span class="pt-p">(</span></span>
 <span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_exploration_rounds</span><span class="pt-o">=</span><span class="pt-mi">2</span><span class="pt-p">,</span></span>
@@ -875,7 +875,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="skcausal-balancingpartitionforestdensity" class="level3">
 <h3 class="anchored" data-anchor-id="skcausal-balancingpartitionforestdensity">BalancingPartitionForestDensity</h3>
 <p><a href="./families/balancing-partition-forest.html">Balancing Partition Forest guide</a> · <a href="./tutorials/treatment.html">Treatment tutorial</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">BalancingPartitionForestDensity</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.skcausal</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">BalancingPartitionForestDensity</span></span>
 <span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nf">BalancingPartitionForestDensity</span><span class="pt-p">(</span></span>
 <span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
