@@ -4,7 +4,7 @@ subtitle: "Predict distributions, intervals, and event probabilities with the sk
 aliases: [/tutorials/skpro.html, /tutorials/quantized_target_skpro.html]
 ---
 
-How likely is each shipment to miss a **35-minute deadline**? Use `partition_tree.skpro` to fit conditional distributions, select a shipment by ID, and query its arrival time. Install `partition-tree[skpro]` and `matplotlib` to run the complete walkthrough. The shipments below are simulated independently with a fixed seed; they are not recorded operational deliveries. Route distance shifts the mean and rain increases the spread, giving us a known distribution for checking the forecasts.
+How likely is each shipment to miss a **35-minute deadline**? Use `partition_tree.skpro` to fit conditional distributions, select a shipment by ID, and query its arrival time. Install `partitiontree[skpro]` and `matplotlib` to run the complete walkthrough. The shipments below are simulated independently with a fixed seed; they are not recorded operational deliveries. Route distance shifts the mean and rain increases the spread, giving us a known distribution for checking the forecasts.
 
 ```{python}
 import numpy as np

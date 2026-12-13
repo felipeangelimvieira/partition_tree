@@ -1365,7 +1365,7 @@ wheels = [
 ]
 
 [[package]]
-name = "partition-tree"
+name = "partitiontree"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
@@ -1460,12 +1460,12 @@ requires-dist = [
     { name = "nbformat", marker = "extra == 'dev'", specifier = ">=5.10.0" },
     { name = "numpy", specifier = ">=2.0,<3.0" },
     { name = "pandas", marker = "extra == 'sklearn'", specifier = ">=2.2.3,<3.0.0" },
-    { name = "partition-tree", extras = ["all"], marker = "extra == 'benchmarks'" },
-    { name = "partition-tree", extras = ["all"], marker = "extra == 'dev'" },
-    { name = "partition-tree", extras = ["all"], marker = "extra == 'docs'" },
-    { name = "partition-tree", extras = ["sklearn"], marker = "extra == 'skpro'" },
-    { name = "partition-tree", extras = ["sklearn", "skpro", "skcausal"], marker = "extra == 'all'" },
-    { name = "partition-tree", extras = ["skpro"], marker = "extra == 'skcausal'" },
+    { name = "partitiontree", extras = ["all"], marker = "extra == 'benchmarks'" },
+    { name = "partitiontree", extras = ["all"], marker = "extra == 'dev'" },
+    { name = "partitiontree", extras = ["all"], marker = "extra == 'docs'" },
+    { name = "partitiontree", extras = ["sklearn"], marker = "extra == 'skpro'" },
+    { name = "partitiontree", extras = ["sklearn", "skpro", "skcausal"], marker = "extra == 'all'" },
+    { name = "partitiontree", extras = ["skpro"], marker = "extra == 'skcausal'" },
     { name = "polars", specifier = ">=1.33.1,<2.0.0" },
     { name = "pyarrow", specifier = ">=21.0.0" },
     { name = "pygments", marker = "extra == 'docs'", specifier = ">=2.19,<3" },

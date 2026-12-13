@@ -3,7 +3,7 @@ title: "Classification · sklearn"
 ---
 
 ```sh
-python -m pip install "partition-tree[sklearn]" matplotlib
+python -m pip install "partitiontree[sklearn]" matplotlib
 ```
 
 ## Prepare data

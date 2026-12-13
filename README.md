@@ -11,10 +11,10 @@ The estimators are implemented in Rust and available in Python through scikit-le
 For the quick start, install the skpro interface with Python 3.11–3.13.
 
 ```sh
-python -m pip install "partition-tree[skpro]"
+python -m pip install "partitiontree[skpro]"
 ```
 
-Choose the extra that matches your task, or install `partition-tree[all]` for all three interfaces.
+Choose the extra that matches your task, or install `partitiontree[all]` for all three interfaces.
 
 | Task | Python interface | Install extra |
 | --- | --- | --- |

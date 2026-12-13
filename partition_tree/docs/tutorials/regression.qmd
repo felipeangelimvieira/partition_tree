@@ -3,7 +3,7 @@ title: "Regression · sklearn"
 subtitle: "Predict numeric outcomes with the scikit-learn interface."
 ---
 
-Use `partition_tree.sklearn` to compare observed and predicted disease progression, then inspect three patients. Install `partition-tree[sklearn]` and `matplotlib` for the complete walkthrough. The dataset is bundled with scikit-learn; no download is needed. This example teaches prediction and evaluation on benchmark data, not clinical decision-making.
+Use `partition_tree.sklearn` to compare observed and predicted disease progression, then inspect three patients. Install `partitiontree[sklearn]` and `matplotlib` for the complete walkthrough. The dataset is bundled with scikit-learn; no download is needed. This example teaches prediction and evaluation on benchmark data, not clinical decision-making.
 
 ## Predict one patient’s outcome {#read-the-prediction-for-one-row}
 

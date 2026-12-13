@@ -8,7 +8,7 @@ subtitle: "Two routes average 2.5 days. Which one is more likely to miss a three
 Use Python 3.11–3.13 and install the probabilistic regression interface:
 
 ```sh
-python -m pip install "partition-tree[skpro]"
+python -m pip install "partitiontree[skpro]"
 ```
 
 ## Fit, predict, and inspect

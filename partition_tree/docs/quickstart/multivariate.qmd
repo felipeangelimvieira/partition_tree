@@ -3,7 +3,7 @@ title: "Probabilistic multivariate regression · skcausal"
 ---
 
 ```sh
-python -m pip install "partition-tree[skcausal]" matplotlib
+python -m pip install "partitiontree[skcausal]" matplotlib
 ```
 
 ## Prepare data
