@@ -115,8 +115,6 @@ jobs:
       version: ${{ needs.plan.outputs.python }}
       source_sha: ${{ needs.plan.outputs.source }}
       prerelease: ${{ needs.plan.outputs.python_prerelease == 'true' }}
-    secrets:
-      PYPI_API_TOKEN_PARTITION_TREE: ${{ secrets.PYPI_API_TOKEN_PARTITION_TREE }}
 
   record:
     needs: [plan, rust, native, python]

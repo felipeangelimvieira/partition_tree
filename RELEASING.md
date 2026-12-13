@@ -82,7 +82,7 @@ predictions against stored fixture outputs.
 
 ## Required credentials
 
-The release automation uses two different credential scopes:
+The release automation uses these credentials:
 
 - Local notebook or terminal authentication for `gh release create`. Run `gh auth login`
     first, or provide a `GH_TOKEN` with repository write access.
@@ -92,7 +92,19 @@ Configure these repository secrets in Settings > Secrets and variables > Actions
 
 - `CRATES_IO_TOKEN` for publishing the Rust crates.
 - `PYPI_API_TOKEN` for publishing `pyo3_partition_tree`.
-- `PYPI_API_TOKEN_PARTITION_TREE` for publishing `partition_tree`.
+
+The `partition_tree` Python package uses PyPI trusted publishing through GitHub
+Actions OIDC. In the PyPI project's **Publishing** settings, add a GitHub publisher:
+
+- Owner: `felipeangelimvieira`
+- Repository: `partition_tree`
+- Workflow filename: `python-package-ci.yml`
+- Environment: `pypi`
+
+The publishing job uses the GitHub Actions environment `pypi`; configure its
+deployment rules in repository Settings > Environments. The same publisher
+configuration covers GitHub releases and the local reusable workflow called by
+`release-on-version-change.yml`.
 
 ## Releasing from package version bumps
 
