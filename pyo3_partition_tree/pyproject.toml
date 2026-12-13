@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pyo3_partition_tree"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.15"
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",
