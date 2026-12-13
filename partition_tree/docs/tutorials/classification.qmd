@@ -3,7 +3,7 @@ title: "Classification · sklearn"
 subtitle: "Predict labels and class probabilities with the scikit-learn interface."
 ---
 
-Use `partition_tree.sklearn` to follow the same held-out specimens through two classifiers. Install `partition-tree[sklearn]` and `matplotlib` to run the complete walkthrough. The datasets are bundled with scikit-learn; no download is needed. This is a benchmark-data demonstration of prediction and evaluation, not a clinical decision study.
+Use `partitiontree.sklearn` to follow the same held-out specimens through two classifiers. Install `partitiontree[sklearn]` and `matplotlib` to run the complete walkthrough. The datasets are bundled with scikit-learn; no download is needed. This is a benchmark-data demonstration of prediction and evaluation, not a clinical decision study.
 
 ## Read the prediction for one specimen {#read-the-prediction-for-one-row}
 
@@ -18,7 +18,7 @@ from matplotlib.patches import Rectangle
 from sklearn.metrics import confusion_matrix
 from sklearn.datasets import load_breast_cancer, load_iris
 from sklearn.model_selection import train_test_split
-from partition_tree import sklearn as pt
+from partitiontree import sklearn as pt
 
 seed = 42
 

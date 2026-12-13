@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree import Domain, skcausal, sklearn, skpro
+from partitiontree import Domain, skcausal, sklearn, skpro
 
 
 REGRESSORS = [
@@ -123,7 +123,7 @@ def test_treatment_density_preserves_measure_under_constant_categories(
     ("FlowPartitionTree", {"n_rounds": 2, "max_leaves": 2}),
 ])
 def test_native_conditional_predictions_keep_treatment_resolution(family, params):
-    from partition_tree import PTFrame
+    from partitiontree import PTFrame
 
     features = PTFrame.from_data({"x": [0., 1., 2., 3.] * 8})
     targets = PTFrame.from_data({"dose": [0., .5, 1., 1.5] * 8}).with_field(

@@ -3,7 +3,7 @@
 import numpy as np
 from skpro.regression.base import BaseProbaRegressor
 
-from partition_tree import PTFrame
+from partitiontree import PTFrame
 
 
 class FrameRegressor(BaseProbaRegressor):

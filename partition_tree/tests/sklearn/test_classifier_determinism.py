@@ -1,7 +1,7 @@
 import numpy as np
 from sklearn.datasets import load_digits, load_iris
 
-from partition_tree.sklearn import PartitionTreeClassifier
+from partitiontree.sklearn import PartitionTreeClassifier
 
 
 def test_intervening_fit_preserves_seeded_class_probabilities():

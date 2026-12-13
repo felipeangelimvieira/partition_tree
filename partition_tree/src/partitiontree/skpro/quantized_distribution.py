@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 from skpro.distributions.base import BaseDistribution
 
-from partition_tree.skpro._quantized_packed import PackedQuantizedData
-from partition_tree.skpro.distribution import _coerce_1d_per_instance
+from partitiontree.skpro._quantized_packed import PackedQuantizedData
+from partitiontree.skpro.distribution import _coerce_1d_per_instance
 
 
 class QuantizedDistribution(BaseDistribution):

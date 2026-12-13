@@ -4,7 +4,7 @@ import polars as pl
 import pyarrow as pa
 import pytest
 
-from partition_tree import PTFrame, sklearn
+from partitiontree import PTFrame, sklearn
 
 
 @pytest.fixture

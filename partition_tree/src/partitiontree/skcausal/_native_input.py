@@ -1,8 +1,8 @@
 """Preserve native buffers while applying skcausal treatment schema checks."""
 import pandas as pd
 
-from partition_tree import PTFrame
-from partition_tree.utils import _scalar_target_batch
+from partitiontree import PTFrame
+from partitiontree.utils import _scalar_target_batch
 
 
 def treatment_dataframe(frame, *, schema_only=False):

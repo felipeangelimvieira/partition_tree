@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree.skpro import (
+from partitiontree.skpro import (
     IntervalDistribution,
     PartitionForestRegressor,
     PartitionTreeRegressor,

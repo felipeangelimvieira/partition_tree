@@ -8,7 +8,7 @@ subtitle: "Two routes average 2.5 days. Which one is more likely to miss a three
 Use Python 3.11–3.13 and install the probabilistic regression interface:
 
 ```sh
-python -m pip install "partition-tree[skpro]"
+python -m pip install "partitiontree[skpro]"
 ```
 
 ## Fit, predict, and inspect
@@ -19,7 +19,7 @@ Run this complete example to generate deliveries, reserve a test set, and estima
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from partition_tree.skpro import PartitionTreeRegressor
+from partitiontree.skpro import PartitionTreeRegressor
 
 rng = np.random.default_rng(42)
 X = pd.DataFrame({"regional": rng.integers(0, 2, 1200)})

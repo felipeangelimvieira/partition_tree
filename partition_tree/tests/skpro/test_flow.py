@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 skpro = pytest.importorskip("skpro")
-from partition_tree.skpro import (
+from partitiontree.skpro import (
     FlowPartitionTreeRegressor,
     IntervalDistribution,
 )

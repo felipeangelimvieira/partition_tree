@@ -2,10 +2,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree import Domain
-from partition_tree import skcausal as pt_skcausal
-from partition_tree import sklearn as pt_sklearn
-from partition_tree import skpro as pt_skpro
+from partitiontree import Domain
+from partitiontree import skcausal as pt_skcausal
+from partitiontree import sklearn as pt_sklearn
+from partitiontree import skpro as pt_skpro
 
 
 def test_auto_resolution_keeps_at_least_95_percent_in_populated_bins():

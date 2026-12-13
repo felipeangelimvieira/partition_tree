@@ -3,7 +3,7 @@ title: "Causal inference · skcausal"
 ---
 
 ```sh
-python -m pip install "partition-tree[skcausal]" matplotlib
+python -m pip install "partitiontree[skcausal]" matplotlib
 ```
 
 ## Prepare data
@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.calibration import calibration_curve
-from partition_tree import skcausal as pt, sklearn
+from partitiontree import skcausal as pt, sklearn
 
 rng = np.random.default_rng(42)
 X = pd.DataFrame({"engaged": rng.integers(0, 2, 1000)})

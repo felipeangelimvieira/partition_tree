@@ -5,9 +5,9 @@ from sklearn.base import clone
 from skcausal.density.base import BaseDensityEstimator
 from skcausal.density.sklearn import SklearnCategoricalDensity
 
-from partition_tree import PTFrame, sklearn, skpro
-from partition_tree.skcausal._native_input import NativeDensityInputs, treatment_dataframe
-from partition_tree.utils import (
+from partitiontree import PTFrame, sklearn, skpro
+from partitiontree.skcausal._native_input import NativeDensityInputs, treatment_dataframe
+from partitiontree.utils import (
     _prepare_density_prediction_data,
     _prepare_density_training_data,
 )

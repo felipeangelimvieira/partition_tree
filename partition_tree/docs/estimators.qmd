@@ -11,10 +11,10 @@ same family through different prediction interfaces.
 
 | Use case | Interface | Output | Worked example |
 |---|---|---|---|
-| Class labels | `partition_tree.sklearn` classifiers | Predicted labels and probabilities for each class | [Classification](tutorials/classification.qmd) |
-| Numeric point predictions | `partition_tree.sklearn` regressors | Conditional mean for each row | [Regression](tutorials/regression.qmd) |
-| Uncertainty and event probabilities | `partition_tree.skpro` regressors | Predictive distributions, quantiles, and intervals | [Probabilistic regression](tutorials/probabilistic_regression.qmd) |
-| Treatment density and sample weighting | `partition_tree.skcausal` density estimators | Density, mass, or a stabilized density ratio at supplied treatments, depending on family | [Sample weighting](tutorials/treatment.qmd) |
+| Class labels | `partitiontree.sklearn` classifiers | Predicted labels and probabilities for each class | [Classification](tutorials/classification.qmd) |
+| Numeric point predictions | `partitiontree.sklearn` regressors | Conditional mean for each row | [Regression](tutorials/regression.qmd) |
+| Uncertainty and event probabilities | `partitiontree.skpro` regressors | Predictive distributions, quantiles, and intervals | [Probabilistic regression](tutorials/probabilistic_regression.qmd) |
+| Treatment density and sample weighting | `partitiontree.skcausal` density estimators | Density, mass, or a stabilized density ratio at supplied treatments, depending on family | [Sample weighting](tutorials/treatment.qmd) |
 
 For fitting your own table, see [Use your own data](data.qmd). The
 [API reference](api.qmd) gives constructor defaults and method signatures.

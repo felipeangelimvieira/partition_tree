@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from partition_tree.sklearn.partition_tree import (
+from partitiontree.sklearn.partition_tree import (
     PartitionForestClassifier,
     PartitionForestRegressor,
     PartitionTreeClassifier,

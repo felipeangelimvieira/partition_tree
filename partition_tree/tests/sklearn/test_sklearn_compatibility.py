@@ -1,7 +1,7 @@
 """Test sklearn compatibility of PartitionTreeRegressor."""
 
 from sklearn.utils.estimator_checks import check_estimator
-from partition_tree.sklearn import PartitionTreeRegressor
+from partitiontree.sklearn import PartitionTreeRegressor
 
 
 def test_sklearn_compatibility():

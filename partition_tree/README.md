@@ -11,16 +11,16 @@ The estimators are implemented in Rust and available in Python through scikit-le
 For the quick start, install the skpro interface with Python 3.11–3.13.
 
 ```sh
-python -m pip install "partition-tree[skpro]"
+python -m pip install "partitiontree[skpro]"
 ```
 
-Choose the extra that matches your task, or install `partition-tree[all]` for all three interfaces.
+Choose the extra that matches your task, or install `partitiontree[all]` for all three interfaces.
 
 | Task | Python interface | Install extra |
 | --- | --- | --- |
-| [Classification](https://partitiontree.com/tutorials/classification.html) and [point regression](https://partitiontree.com/tutorials/regression.html) | `partition_tree.sklearn` | `sklearn` |
-| [Predictive distributions, quantiles, and intervals](https://partitiontree.com/tutorials/probabilistic_regression.html) | `partition_tree.skpro` | `skpro` |
-| [Treatment densities and balancing weights](https://partitiontree.com/tutorials/treatment.html) | `partition_tree.skcausal` | `skcausal` |
+| [Classification](https://partitiontree.com/tutorials/classification.html) and [point regression](https://partitiontree.com/tutorials/regression.html) | `partitiontree.sklearn` | `sklearn` |
+| [Predictive distributions, quantiles, and intervals](https://partitiontree.com/tutorials/probabilistic_regression.html) | `partitiontree.skpro` | `skpro` |
+| [Treatment densities and balancing weights](https://partitiontree.com/tutorials/treatment.html) | `partitiontree.skcausal` | `skcausal` |
 
 ## Quick start
 
@@ -29,7 +29,7 @@ Two routes average 2.5 days per delivery, but regional delivery times vary more.
 ```python
 import numpy as np
 import pandas as pd
-from partition_tree.skpro import PartitionTreeRegressor
+from partitiontree.skpro import PartitionTreeRegressor
 
 rng = np.random.default_rng(42)
 X = pd.DataFrame({"regional": rng.integers(0, 2, 1200)})

@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from pyo3_partition_tree import Domain
 
-from partition_tree.skpro import (
+from partitiontree.skpro import (
     FlowPartitionTreeRegressor,
     IntervalDistribution,
     QuantizedDistribution,

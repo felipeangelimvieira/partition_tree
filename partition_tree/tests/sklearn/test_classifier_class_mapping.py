@@ -25,7 +25,7 @@ from sklearn.datasets import load_iris, load_wine
 from sklearn.metrics import accuracy_score
 from sklearn.model_selection import cross_val_score, train_test_split
 
-from partition_tree.sklearn import (
+from partitiontree.sklearn import (
     PartitionForestClassifier,
     PartitionTreeClassifier,
 )

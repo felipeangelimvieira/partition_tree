@@ -5,7 +5,7 @@ import pandas as pd
 import polars as pl
 import pyarrow as pa
 
-from partition_tree import PTFrame
+from partitiontree import PTFrame
 
 
 def _column_names(frame, name):

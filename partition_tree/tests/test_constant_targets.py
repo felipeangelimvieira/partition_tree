@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree import Domain, sklearn, skpro
+from partitiontree import Domain, sklearn, skpro
 
 
 @pytest.mark.parametrize(

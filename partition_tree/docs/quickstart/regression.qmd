@@ -3,7 +3,7 @@ title: "Point regression · sklearn"
 ---
 
 ```sh
-python -m pip install "partition-tree[skpro]" matplotlib
+python -m pip install "partitiontree[skpro]" matplotlib
 ```
 
 ## Prepare data
@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
-from partition_tree import sklearn as pt, skpro
+from partitiontree import sklearn as pt, skpro
 
 rng = np.random.default_rng(42)
 X = pd.DataFrame({"distance": rng.uniform(1, 10, 600)})

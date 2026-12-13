@@ -12,10 +12,10 @@ from sklearn.preprocessing import LabelEncoder
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from partition_tree._marginal import ReferenceClassifierMixin, ReferenceRegressorMixin
-from partition_tree._sample_sizes import resolve_sample_size, resolve_split_limit
-from partition_tree._partition_pickle import PartitionArtifactMixin
-from partition_tree.utils import (
+from partitiontree._marginal import ReferenceClassifierMixin, ReferenceRegressorMixin
+from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
+from partitiontree._partition_pickle import PartitionArtifactMixin
+from partitiontree.utils import (
     _named_features,
     _in_fitted_column_order,
     _prepare_marginal_features,

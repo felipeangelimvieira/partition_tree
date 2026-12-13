@@ -34,10 +34,10 @@ For sklearn classification, pass a one-dimensional vector of class labels. For n
 
 ## Reuse a native frame
 
-`partition_tree.PTFrame` holds immutable, named Arrow columns in Rust. Construct one from pandas, NumPy, Polars, an Arrow table or record batch, or a mapping of names to columns. Construction snapshots external buffers. Passing the frame to another native call shares the snapshot. Arrow inputs preserve validity and physical widths, including the distinction between a valid NaN and a null. Categorical columns retain unused dictionary levels, including in empty frames. Pandas inputs follow pandas missing-value conventions. Nonstandard NumPy floating-point formats retain their source bytes and dtype in Arrow. Estimators can use them when every observed value converts exactly to binary64. A value that would lose precision produces an error identifying its field and row.
+`partitiontree.PTFrame` holds immutable, named Arrow columns in Rust. Construct one from pandas, NumPy, Polars, an Arrow table or record batch, or a mapping of names to columns. Construction snapshots external buffers. Passing the frame to another native call shares the snapshot. Arrow inputs preserve validity and physical widths, including the distinction between a valid NaN and a null. Categorical columns retain unused dictionary levels, including in empty frames. Pandas inputs follow pandas missing-value conventions. Nonstandard NumPy floating-point formats retain their source bytes and dtype in Arrow. Estimators can use them when every observed value converts exactly to binary64. A value that would lose precision produces an error identifying its field and row.
 
 ```python
-from partition_tree import PTFrame
+from partitiontree import PTFrame
 from pyo3_partition_tree import PyPartitionTree
 
 features = PTFrame.from_data({"dose": [0.0, 0.5, None, 1.5]})
@@ -71,7 +71,7 @@ Check missingness before and after splitting, keep outcomes and treatments obser
 A continuously measured target and a value recorded on a grid define different laws. For a two-minute recording interval, specify the grid explicitly:
 
 ```{python}
-from partition_tree import Domain, skpro
+from partitiontree import Domain, skpro
 
 X_train = pd.DataFrame({"route_km": [2.0, 4.0, 6.0, 8.0, 10.0, 12.0]})
 y_train = pd.DataFrame({"minutes": [12.0, 16.0, 18.0, 22.0, 26.0, 28.0]})

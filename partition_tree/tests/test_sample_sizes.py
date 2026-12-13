@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from partition_tree._sample_sizes import resolve_sample_size, resolve_split_limit
+from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
 
 
 @pytest.mark.parametrize(
@@ -48,7 +48,7 @@ def test_unknown_sample_size_expression_names_parameter():
     ],
 )
 def test_sample_size_strings_reach_native_fit(framework, name, options):
-    cls = getattr(import_module(f"partition_tree.{framework}"), name)
+    cls = getattr(import_module(f"partitiontree.{framework}"), name)
     X = pd.DataFrame({"x": np.linspace(0, 1, 100)})
     y = pd.DataFrame({"y": np.sin(X["x"])})
     model = cls(

@@ -4,7 +4,7 @@ import sys
 from importlib import import_module
 from importlib.util import find_spec
 
-from partition_tree import Domain
+from partitiontree import Domain
 from pyo3_partition_tree import Domain as NativeDomain
 
 assert Domain is NativeDomain
@@ -20,4 +20,4 @@ expected = {
 for framework in ("sklearn", "skpro", "skcausal"):
     assert (find_spec(framework) is not None) == (framework in expected), framework
     if framework in expected:
-        import_module(f"partition_tree.{framework}")
+        import_module(f"partitiontree.{framework}")

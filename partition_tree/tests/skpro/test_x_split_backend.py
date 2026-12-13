@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 pytest.importorskip("skpro")
-from partition_tree.skpro import PartitionForestRegressor, PartitionTreeRegressor
+from partitiontree.skpro import PartitionForestRegressor, PartitionTreeRegressor
 
 ESTIMATORS = [PartitionTreeRegressor, PartitionForestRegressor]
 

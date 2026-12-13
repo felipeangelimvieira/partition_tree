@@ -5,7 +5,7 @@ import numpy as np
 from sklearn.utils.estimator_checks import check_estimator, parametrize_with_checks
 from sklearn.base import clone
 
-from partition_tree.sklearn import (
+from partitiontree.sklearn import (
     PartitionTreeClassifier,
     PartitionTreeRegressor,
     PartitionForestClassifier,

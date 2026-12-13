@@ -1,8 +1,8 @@
 import pandas as pd
 import pytest
 
-from partition_tree import PTFrame
-from partition_tree.skpro import PartitionForestRegressor, PartitionTreeRegressor, FlowPartitionTreeRegressor
+from partitiontree import PTFrame
+from partitiontree.skpro import PartitionForestRegressor, PartitionTreeRegressor, FlowPartitionTreeRegressor
 
 
 @pytest.mark.parametrize("model", [

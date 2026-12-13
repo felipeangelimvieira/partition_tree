@@ -6,7 +6,7 @@ import polars as pl
 import pytest
 from pyo3_partition_tree import PyBalancingPartitionForest, PyBalancingPartitionTree
 
-from partition_tree.skpro import ConditionalDistribution
+from partitiontree.skpro import ConditionalDistribution
 
 
 @pytest.mark.parametrize(
@@ -37,7 +37,7 @@ def test_weighted_empirical_laws_preserve_labels_and_indexing(estimator, options
 
 @pytest.mark.parametrize("forest", [False, True], ids=["tree", "forest"])
 def test_quantized_lattice_laws(forest):
-    from partition_tree import Domain, sklearn
+    from partitiontree import Domain, sklearn
 
     X = pd.DataFrame({"x": [0.0] * 4}, index=[91, 15, 8, 2])
     y = pd.DataFrame({"dose": [0.0, 0.5, 1.0, 1.5]}, index=X.index)
