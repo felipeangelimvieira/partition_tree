@@ -1,0 +1,142 @@
+---
+title: "Classification · sklearn"
+---
+
+```sh
+python -m pip install "partition-tree[sklearn]" matplotlib
+```
+
+## Prepare data
+
+```{python}
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.datasets import load_iris
+from sklearn.calibration import calibration_curve
+from partition_tree import sklearn as pt
+
+X, y = load_iris(return_X_y=True, as_frame=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, stratify=y, random_state=42
+)
+```
+
+## Initialize
+
+Choose one constructor; every hyperparameter is set to its default.
+
+::: {.panel-tabset}
+
+### Tree
+
+```{python}
+#| eval: true
+model = pt.PartitionTreeClassifier(
+    max_leaves=None,
+    boundaries_expansion_factor=0.0,
+    min_samples_xy=0.0,
+    min_samples_x=1.0,
+    min_samples_y=1.0,
+    min_gain=0.0,
+    min_volume_fraction=0.0,
+    max_depth=None,
+    min_samples_split=2.0,
+    max_candidate_split_points=None,
+    x_split_backend='histogram',
+    x_max_bins=256,
+    loss=None,
+    random_state=42,
+    dtype_overrides=None,
+    max_x_splits=None,
+    max_y_splits=None,
+    n_jobs=None,
+    col_subsample_per_node=None,
+    row_subsampling_per_tree=None,
+    row_subsampling_per_tree_with_replacement=True,
+    split_selection='max_gain',
+)
+```
+
+### Forest
+
+```{python}
+#| eval: false
+model = pt.PartitionForestClassifier(
+    n_estimators=100,
+    max_leaves=None,
+    boundaries_expansion_factor=0.0,
+    min_samples_xy=0.0,
+    min_samples_x=1.0,
+    min_samples_y=1.0,
+    min_gain=0.0,
+    min_volume_fraction=0,
+    max_depth=None,
+    min_samples_split=2.0,
+    row_subsampling_per_tree=0.8,
+    row_subsampling_per_tree_with_replacement=True,
+    col_subsample_per_node=0.8,
+    max_candidate_split_points=None,
+    x_split_backend='histogram',
+    x_max_bins=256,
+    loss=None,
+    random_state=None,
+    max_x_splits=None,
+    max_y_splits=None,
+    n_jobs=None,
+    dtype_overrides=None,
+    split_selection='max_gain',
+)
+```
+
+:::
+
+## Fit
+
+```{python}
+model.fit(X_train, y_train)
+```
+
+## Predict
+
+```{python}
+labels = model.predict(X_test)
+probabilities = pd.DataFrame(
+    model.predict_proba(X_test), index=X_test.index, columns=model.classes_
+)
+predictions = probabilities.assign(predicted=labels, observed=y_test)
+predictions.head()
+```
+
+## Plot predictions
+
+```{python}
+fig, axes = plt.subplots(1, 2, figsize=(9, 3))
+probabilities.iloc[0].plot.bar(ax=axes[0], ylim=(0, 1), title="One test flower")
+axes[0].set_ylabel("Class probability")
+class_index = pd.Index(model.classes_).get_indexer(y_test)
+observed_mass = probabilities.to_numpy()[np.arange(len(y_test)), class_index]
+axes[1].hist(observed_mass, bins=15, range=(0, 1))
+axes[1].set(xlabel="Probability of observed class", ylabel="Test flowers")
+plt.tight_layout()
+plt.show()
+```
+
+## Calibration
+
+```{python}
+for j, label in enumerate(model.classes_):
+    observed, predicted = calibration_curve(
+        y_test == label, probabilities.iloc[:, j], n_bins=5
+    )
+    plt.plot(predicted, observed, "o-", label=str(label))
+plt.plot([0, 1], [0, 1], "k--")
+plt.xlabel("Predicted class probability")
+plt.ylabel("Observed class frequency")
+plt.legend(title="Class")
+plt.tight_layout()
+plt.show()
+```
+Class probabilities are probability masses, rather than continuous densities.
+

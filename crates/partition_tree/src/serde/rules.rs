@@ -1,14 +1,13 @@
 //! Custom serde for `HashMap<String, Box<dyn DynRule>>`.
 //!
-//! Uses [`RuleType`](crate::rules::RuleType) as a serialization surrogate.
-//! Each concrete `DynRule` implementation (`ContinuousInterval`, `BelongsTo`,
-//! `IntegerInterval`) is downcast via `as_any()`, wrapped in the
-//! corresponding `RuleType` variant, and serialized. Deserialization
-//! reconstitutes the concrete type and boxes it.
+//! Each built-in cell rule is encoded as its corresponding `RuleType`
+//! variant and decoded as a boxed concrete rule. Rule-map keys and categorical
+//! membership values are serialized in sorted order.
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serializer};
 
 use crate::rule::DynRule;
 use crate::rules::{
@@ -52,11 +51,17 @@ pub fn serialize<S>(
 where
     S: Serializer,
 {
-    let variants: HashMap<&str, RuleType> = rules
+    let mut variants: Vec<(&str, RuleType)> = rules
         .iter()
         .map(|(k, v)| (k.as_str(), to_variant(v.as_ref())))
         .collect();
-    variants.serialize(serializer)
+    variants.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+
+    let mut map = serializer.serialize_map(Some(variants.len()))?;
+    for (key, variant) in variants {
+        map.serialize_entry(key, &variant)?;
+    }
+    map.end()
 }
 
 pub fn deserialize<'de, D>(deserializer: D) -> Result<HashMap<String, Box<dyn DynRule>>, D::Error>

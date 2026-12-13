@@ -8,11 +8,11 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   docs-latest:
-    name: Build and Publish Latest Docs
+    name: Build Latest Docs
     runs-on: ubuntu-latest
     steps:
       - name: Checkout main
@@ -46,7 +46,7 @@ jobs:
 
       - name: Build pyo3_partition_tree wheel from source
         working-directory: pyo3_partition_tree
-        run: maturin build --release --out dist
+        run: maturin build --locked --release --out dist
 
       - name: Install documentation dependencies
         run: |
@@ -67,17 +67,37 @@ jobs:
         working-directory: partition_tree
         run: quarto render docs
 
+      - name: Upload rendered site
+        uses: actions/upload-artifact@v5
+        with:
+          name: docs-latest
+          path: partition_tree/docs/_site
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish-latest:
+    name: Publish Latest Docs
+    needs: docs-latest
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: docs-latest
+          path: site
+
       - name: Publish Latest Alias
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./partition_tree/docs/_site
+          publish_dir: site
           destination_dir: latest
 
       - name: Publish Production Site
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./partition_tree/docs/_site
+          publish_dir: site
           keep_files: true
           cname: partitiontree.com

@@ -1,4 +1,4 @@
-//! Split result types for the v2 partition tree.
+//! Split result types for partition tree training.
 //!
 //! This module defines the types that describe the outcome of a split search:
 //!
@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::dataset_view::ColumnView;
 use crate::loss::CellStats;
 use crate::rule::DynRule;
+use crate::rules::ContinuousInterval;
 
 /// Whether a split refines the feature space (X) or the target space (Y).
 ///
@@ -116,8 +117,20 @@ pub struct ContinuousSplitOp {
     pub threshold: f64,
     /// Position in presorted candidate list (debug / optional).
     pub k_candidate: usize,
-    /// Position in presorted XY list (debug / optional).
-    pub p_xy: usize,
+}
+
+impl ContinuousSplitOp {
+    fn intervals(
+        &self,
+        rule: &dyn DynRule,
+        none_to_left: bool,
+    ) -> (ContinuousInterval, ContinuousInterval) {
+        let parent = rule
+            .as_any()
+            .downcast_ref::<ContinuousInterval>()
+            .expect("ContinuousSplitOp requires a ContinuousInterval rule");
+        crate::rules::Rule::split(parent, self.threshold, Some(none_to_left))
+    }
 }
 
 impl SplitOp for ContinuousSplitOp {
@@ -133,17 +146,16 @@ impl SplitOp for ContinuousSplitOp {
         parent_rule: &dyn DynRule,
         none_to_left: bool,
     ) -> (Box<dyn DynRule>, Box<dyn DynRule>) {
-        let ci = parent_rule
-            .as_any()
-            .downcast_ref::<crate::rules::ContinuousInterval>()
-            .expect("ContinuousSplitOp requires a ContinuousInterval rule");
-
-        let (left, right) = <crate::rules::ContinuousInterval as crate::rules::Rule<f64>>::split(
-            ci,
-            self.threshold,
-            Some(none_to_left),
-        );
+        let (left, right) = self.intervals(parent_rule, none_to_left);
         (Box::new(left), Box::new(right))
+    }
+
+    fn child_volumes(&self, parent_rule: &dyn DynRule, none_to_left: bool) -> (f64, f64) {
+        let (left, right) = self.intervals(parent_rule, none_to_left);
+        (
+            crate::rules::Rule::volume(&left),
+            crate::rules::Rule::volume(&right),
+        )
     }
 
     fn clone_box(&self) -> Box<dyn SplitOp> {
@@ -190,6 +202,18 @@ impl SplitOp for CategoricalSplitOp {
         (Box::new(left), Box::new(right))
     }
 
+    fn child_volumes(&self, parent_rule: &dyn DynRule, _: bool) -> (f64, f64) {
+        let parent = parent_rule
+            .as_any()
+            .downcast_ref::<crate::rules::BelongsTo>()
+            .expect("categorical split requires a BelongsTo rule");
+        let intersection = self.subset_left.intersection(&parent.values).count();
+        (
+            self.subset_left.len() as f64,
+            (parent.values.len() - intersection) as f64,
+        )
+    }
+
     fn clone_box(&self) -> Box<dyn SplitOp> {
         Box::new(self.clone())
     }
@@ -215,8 +239,6 @@ pub struct IntegerSplitOp {
     pub threshold: i64,
     /// Position in presorted candidate list (debug / optional).
     pub k_candidate: usize,
-    /// Position in presorted XY list (debug / optional).
-    pub p_xy: usize,
 }
 
 impl SplitOp for IntegerSplitOp {
@@ -269,8 +291,6 @@ pub struct QuantizedContinuousSplitOp {
     pub resolution: f64,
     /// Position in presorted candidate list (debug / optional).
     pub k_candidate: usize,
-    /// Position in presorted XY list (debug / optional).
-    pub p_xy: usize,
 }
 
 impl SplitOp for QuantizedContinuousSplitOp {
@@ -378,20 +398,26 @@ impl fmt::Display for SplitPoint {
 ///
 /// | Field               | Default         |
 /// |---------------------|-----------------|
-/// | `min_samples_xy`    | 1.0             |
+/// | `min_samples_xy`    | 0.0             |
 /// | `min_samples_x`     | 1.0             |
 /// | `min_samples_y`     | 1.0             |
 /// | `min_gain`              | 0.0             |
 /// | `min_volume_fraction`   | 0.0             |
 /// | `max_depth`             | `usize::MAX`    |
 /// | `min_samples_split`     | 2.0             |
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SplitRestrictions {
     /// Minimum w_xy in each child.
     pub min_samples_xy: f64,
     /// Minimum w_x in each child.
     pub min_samples_x: f64,
     /// Minimum w_y in each child.
+    ///
+    /// `w_y` is always the **empirical** target-marginal sample weight
+    /// (`Σ weights_y`), never the geometric target measure — use
+    /// [`min_volume_fraction`](Self::min_volume_fraction) to constrain
+    /// target volume. In particular, on a categorical target this counts
+    /// samples, not categories.
     pub min_samples_y: f64,
     /// Minimum information gain.
     pub min_gain: f64,
@@ -410,7 +436,7 @@ pub struct SplitRestrictions {
 impl Default for SplitRestrictions {
     fn default() -> Self {
         Self {
-            min_samples_xy: 1.0,
+            min_samples_xy: 0.0,
             min_samples_x: 1.0,
             min_samples_y: 1.0,
             min_gain: 0.0,
@@ -589,7 +615,6 @@ mod tests {
                 op: Box::new(ContinuousSplitOp {
                     threshold: 0.0,
                     k_candidate: 0,
-                    p_xy: 0,
                 }),
             },
         };
@@ -615,7 +640,6 @@ mod tests {
                 op: Box::new(ContinuousSplitOp {
                     threshold: 0.0,
                     k_candidate: 0,
-                    p_xy: 0,
                 }),
             },
         };
@@ -634,7 +658,6 @@ mod tests {
             threshold_idx: 4,
             resolution: 0.5,
             k_candidate: 0,
-            p_xy: 0,
         };
         let parent = QuantizedContinuousInterval::new(2, 6, 0.5, Some((2, 6)), true);
 

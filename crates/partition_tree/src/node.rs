@@ -16,10 +16,10 @@
 //! | `XSplit`   | partitioned | partitioned| **inherited**  |
 //! | `YSplit`   | partitioned | **inherited**  | partitioned|
 //!
-//! “Inherited” means both children receive a **clone** of the parent’s
-//! list, ensuring that target splits do not restrict the feature marginal
-//! and vice-versa. This is implemented in
-//! [`Node::propagate_children`].
+//! “Inherited” means both children receive the parent’s full list, ensuring
+//! that target splits do not restrict the feature marginal and vice-versa.
+//! Borrowed propagation clones both lists; consuming propagation transfers
+//! one list and clones it for the other child.
 //!
 //! ## Lifecycle
 //!
@@ -63,21 +63,6 @@ impl SortedIndices {
             sorted_xy: HashMap::new(),
         }
     }
-
-    /// Number of XY samples (from any column's sorted_xy list).
-    pub fn n_xy(&self) -> usize {
-        self.sorted_xy.values().next().map_or(0, |v| v.len())
-    }
-
-    /// Number of X samples.
-    pub fn n_x(&self) -> usize {
-        self.sorted_x.values().next().map_or(0, |v| v.len())
-    }
-
-    /// Number of Y samples.
-    pub fn n_y(&self) -> usize {
-        self.sorted_y.values().next().map_or(0, |v| v.len())
-    }
 }
 
 impl Default for SortedIndices {
@@ -113,6 +98,12 @@ pub struct Node {
 }
 
 impl Node {
+    pub(crate) fn fitted(&self, parent: Option<usize>) -> crate::tree::FittedNode {
+        crate::tree::FittedNode::leaf(
+            &self.cell, self.w_xy, self.w_x, self.w_y, self.depth, parent,
+        )
+    }
+
     /// Create the root node from a dataset view with uniform index sets.
     ///
     /// All rows belong to the root node's X, Y, and XY sets.
@@ -156,9 +147,9 @@ impl Node {
 
     /// Create the root node with bootstrap sampling.
     ///
-    /// Instead of using all rows, a fraction `max_samples` of the dataset's
-    /// rows is sampled. When `replace` is `true`, sampling is done **with
-    /// replacement** (each row may appear more than once). When `replace` is
+    /// Instead of using all rows, a fraction `row_subsampling_per_tree` of the dataset's
+    /// rows is sampled. When `row_subsampling_per_tree_with_replacement` is `true`, sampling is done **with
+    /// replacement** (each row may appear more than once). When `row_subsampling_per_tree_with_replacement` is
     /// `false`, sampling is done **without replacement** (each row appears at
     /// most once).
     ///
@@ -168,23 +159,20 @@ impl Node {
     pub fn root_bootstrap(
         dataset: &dyn DatasetView,
         cell: Cell,
-        max_samples: f64,
-        replace: bool,
+        row_subsampling_per_tree: f64,
+        row_subsampling_per_tree_with_replacement: bool,
         rng: &mut StdRng,
     ) -> Self {
         let n = dataset.n_rows();
-        let n_bootstrap = (n as f64 * max_samples).floor().max(1.0) as usize;
-
+        let n_bootstrap = (n as f64 * row_subsampling_per_tree).floor().max(1.0) as usize;
         let mut counts: HashMap<u32, u32> = HashMap::new();
 
-        if replace {
-            // Sample with replacement: count how many times each row is drawn.
+        if row_subsampling_per_tree_with_replacement {
             for _ in 0..n_bootstrap {
                 let idx = rng.random_range(0..n as u32);
                 *counts.entry(idx).or_insert(0) += 1;
             }
         } else {
-            // Sample without replacement via partial Fisher-Yates shuffle.
             let k = n_bootstrap.min(n);
             if k >= n {
                 return Self::root(dataset, cell);
@@ -199,6 +187,15 @@ impl Node {
             }
         }
 
+        Self::root_from_counts(dataset, cell, &counts, n_bootstrap)
+    }
+
+    fn root_from_counts(
+        dataset: &dyn DatasetView,
+        cell: Cell,
+        counts: &HashMap<u32, u32>,
+        sample_count: usize,
+    ) -> Self {
         let col_names = dataset.column_names();
         let weights_xy = dataset.weights_xy();
         let weights_x = dataset.weights_x();
@@ -215,7 +212,7 @@ impl Node {
 
         for &col_name in &col_names {
             let global_sorted = dataset.sorted_indices(col_name);
-            let mut col_sorted: Vec<u32> = Vec::with_capacity(n_bootstrap);
+            let mut col_sorted: Vec<u32> = Vec::with_capacity(sample_count);
 
             for &idx in global_sorted {
                 if let Some(&count) = counts.get(&idx) {
@@ -271,6 +268,27 @@ impl Node {
         }
     }
 
+    /// Consume the parent so one child can retain the unchanged family's buffers.
+    pub(crate) fn into_children(
+        mut self,
+        split: &SplitPoint,
+        dataset: &dyn DatasetView,
+        left_cell: Cell,
+        right_cell: Cell,
+    ) -> (Node, Node) {
+        let inherited = match split.split_kind {
+            SplitKind::XSplit => std::mem::take(&mut self.sorted.sorted_y),
+            SplitKind::YSplit => std::mem::take(&mut self.sorted.sorted_x),
+        };
+        self.propagate_children_with_inherited(
+            split,
+            dataset,
+            left_cell,
+            right_cell,
+            Some(inherited),
+        )
+    }
+
     /// Propagate presorted indices from this (parent) node to left and right
     /// children after a split has been chosen.
     ///
@@ -301,6 +319,17 @@ impl Node {
         dataset: &dyn DatasetView,
         left_cell: Cell,
         right_cell: Cell,
+    ) -> (Node, Node) {
+        self.propagate_children_with_inherited(split, dataset, left_cell, right_cell, None)
+    }
+
+    fn propagate_children_with_inherited(
+        &self,
+        split: &SplitPoint,
+        dataset: &dyn DatasetView,
+        left_cell: Cell,
+        right_cell: Cell,
+        mut inherited: Option<HashMap<String, Vec<u32>>>,
     ) -> (Node, Node) {
         let col_view = dataset
             .column(&split.col_name)
@@ -377,13 +406,14 @@ impl Node {
             if is_y_split {
                 // YSplit: sorted_x is NOT partitioned — both children
                 // inherit the full parent sorted_x.
-                let parent_x = &self.sorted.sorted_x[col_name];
+                let parent_x = inherited.as_mut().map_or_else(
+                    || self.sorted.sorted_x[col_name].clone(),
+                    |rows| rows.remove(col_name).expect("inherited column must exist"),
+                );
                 left_sorted
                     .sorted_x
                     .insert(col_name.clone(), parent_x.clone());
-                right_sorted
-                    .sorted_x
-                    .insert(col_name.clone(), parent_x.clone());
+                right_sorted.sorted_x.insert(col_name.clone(), parent_x);
 
                 // sorted_y IS partitioned
                 let parent_y = &self.sorted.sorted_y[col_name];
@@ -421,13 +451,14 @@ impl Node {
 
                 // sorted_y is NOT partitioned — both children inherit
                 // the full parent sorted_y.
-                let parent_y = &self.sorted.sorted_y[col_name];
+                let parent_y = inherited.as_mut().map_or_else(
+                    || self.sorted.sorted_y[col_name].clone(),
+                    |rows| rows.remove(col_name).expect("inherited column must exist"),
+                );
                 left_sorted
                     .sorted_y
                     .insert(col_name.clone(), parent_y.clone());
-                right_sorted
-                    .sorted_y
-                    .insert(col_name.clone(), parent_y.clone());
+                right_sorted.sorted_y.insert(col_name.clone(), parent_y);
 
                 if first_col {
                     w_y_left = self.w_y;
@@ -476,6 +507,11 @@ fn stable_partition(list: &[u32], predicate: &dyn Fn(u32) -> bool) -> (Vec<u32>,
             right.push(idx);
         }
     }
+    for child in [&mut left, &mut right] {
+        if child.capacity() > child.len().saturating_mul(2) {
+            child.shrink_to_fit();
+        }
+    }
     (left, right)
 }
 
@@ -486,20 +522,29 @@ fn stable_partition(list: &[u32], predicate: &dyn Fn(u32) -> bool) -> (Vec<u32>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset_view::PolarsDatasetView;
+    use crate::PTFrame;
+    use crate::conf::target_name;
+    use crate::dataset_view::NativeDataset;
     use crate::loss::CellStats;
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
     use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint};
-    use polars::prelude::*;
+    use arrow_array::{ArrayRef, Float64Array};
+    use std::sync::Arc;
 
-    fn make_simple_dataset() -> (DataFrame, PolarsDatasetView) {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[1.0_f64, 3.0, 2.0, 5.0, 4.0]),
-            Column::new("target__y1".into(), &[10.0_f64, 30.0, 20.0, 50.0, 40.0]),
+    fn make_simple_dataset() -> (PTFrame, NativeDataset) {
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![1.0_f64, 3.0, 2.0, 5.0, 4.0])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![10.0_f64, 30.0, 20.0, 50.0, 40.0])) as ArrayRef,
+            ),
         ])
         .unwrap();
-        let view = PolarsDatasetView::new(&df);
+        let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
         (df, view)
     }
 
@@ -517,7 +562,7 @@ mod tests {
                 )) as Box<dyn DynRule>,
             )
             .with_rule(
-                "target__y1",
+                target_name("y1").as_str(),
                 Box::new(ContinuousInterval::new(
                     0.0,
                     60.0,
@@ -535,9 +580,9 @@ mod tests {
         let cell = make_root_cell();
         let root = Node::root(&view, cell);
 
-        assert_eq!(root.sorted.n_xy(), 5);
-        assert_eq!(root.sorted.n_x(), 5);
-        assert_eq!(root.sorted.n_y(), 5);
+        assert_eq!(root.sorted.sorted_xy["x1"].len(), 5);
+        assert_eq!(root.sorted.sorted_x["x1"].len(), 5);
+        assert_eq!(root.sorted.sorted_y[&target_name("y1")].len(), 5);
         assert!((root.w_xy - 5.0).abs() < 1e-10);
         assert!((root.w_x - 5.0).abs() < 1e-10);
         assert_eq!(root.depth, 0);
@@ -553,7 +598,6 @@ mod tests {
         let op = ContinuousSplitOp {
             threshold: 2.5,
             k_candidate: 1,
-            p_xy: 2,
         };
         let split = SplitPoint {
             col_name: "x1".to_string(),
@@ -569,22 +613,22 @@ mod tests {
         let (left, right) = root.propagate_children(&split, &view, left_cell, right_cell);
 
         // Left should have 2 XY samples (x1 values 1.0 and 2.0)
-        assert_eq!(left.sorted.n_xy(), 2);
+        assert_eq!(left.sorted.sorted_xy["x1"].len(), 2);
         assert!((left.w_xy - 2.0).abs() < 1e-10);
 
         // Right should have 3 XY samples (x1 values 3.0, 4.0, 5.0)
-        assert_eq!(right.sorted.n_xy(), 3);
+        assert_eq!(right.sorted.sorted_xy["x1"].len(), 3);
         assert!((right.w_xy - 3.0).abs() < 1e-10);
 
         // XSplit: sorted_x IS partitioned
-        assert_eq!(left.sorted.n_x(), 2);
-        assert_eq!(right.sorted.n_x(), 3);
+        assert_eq!(left.sorted.sorted_x["x1"].len(), 2);
+        assert_eq!(right.sorted.sorted_x["x1"].len(), 3);
         assert!((left.w_x - 2.0).abs() < 1e-10);
         assert!((right.w_x - 3.0).abs() < 1e-10);
 
         // XSplit: sorted_y is NOT partitioned — both inherit full parent
-        assert_eq!(left.sorted.n_y(), 5);
-        assert_eq!(right.sorted.n_y(), 5);
+        assert_eq!(left.sorted.sorted_y[&target_name("y1")].len(), 5);
+        assert_eq!(right.sorted.sorted_y[&target_name("y1")].len(), 5);
         assert!((left.w_y - root.w_y).abs() < 1e-10);
         assert!((right.w_y - root.w_y).abs() < 1e-10);
 
@@ -599,15 +643,14 @@ mod tests {
         let cell = make_root_cell();
         let root = Node::root(&view, cell);
 
-        // YSplit on target__y1 at 25.0: left gets rows with target__y1 < 25
+        // YSplit on target y1 at 25.0: left gets rows with target y1 < 25
         // (rows 0, 2 with values 10.0, 20.0)
         let op = ContinuousSplitOp {
             threshold: 25.0,
             k_candidate: 1,
-            p_xy: 2,
         };
         let split = SplitPoint {
-            col_name: "target__y1".to_string(),
+            col_name: target_name("y1"),
             split_kind: SplitKind::YSplit,
             none_to_left: true,
             gain: 1.0,
@@ -616,24 +659,24 @@ mod tests {
             op: Box::new(op.clone()),
         };
 
-        let (left_cell, right_cell) = root.cell.apply_split("target__y1", &op, true);
+        let (left_cell, right_cell) = root.cell.apply_split(target_name("y1").as_str(), &op, true);
         let (left, right) = root.propagate_children(&split, &view, left_cell, right_cell);
 
         // sorted_xy IS partitioned
-        assert_eq!(left.sorted.n_xy(), 2);
-        assert_eq!(right.sorted.n_xy(), 3);
+        assert_eq!(left.sorted.sorted_xy["x1"].len(), 2);
+        assert_eq!(right.sorted.sorted_xy["x1"].len(), 3);
         assert!((left.w_xy - 2.0).abs() < 1e-10);
         assert!((right.w_xy - 3.0).abs() < 1e-10);
 
         // YSplit: sorted_x is NOT partitioned — both children get FULL parent
-        assert_eq!(left.sorted.n_x(), 5);
-        assert_eq!(right.sorted.n_x(), 5);
+        assert_eq!(left.sorted.sorted_x["x1"].len(), 5);
+        assert_eq!(right.sorted.sorted_x["x1"].len(), 5);
         assert!((left.w_x - root.w_x).abs() < 1e-10);
         assert!((right.w_x - root.w_x).abs() < 1e-10);
 
         // YSplit: sorted_y IS partitioned
-        assert_eq!(left.sorted.n_y(), 2);
-        assert_eq!(right.sorted.n_y(), 3);
+        assert_eq!(left.sorted.sorted_y[&target_name("y1")].len(), 2);
+        assert_eq!(right.sorted.sorted_y[&target_name("y1")].len(), 3);
     }
 
     #[test]
@@ -642,6 +685,104 @@ mod tests {
         let (left, right) = super::stable_partition(&list, &|idx| idx < 3);
         assert_eq!(left, vec![0, 2, 1]);
         assert_eq!(right, vec![4, 3]);
+    }
+
+    #[test]
+    fn consumed_parent_transfers_inherited_buffers() {
+        use rand::SeedableRng;
+        let (frame, _) = make_simple_dataset();
+        let weights = vec![0.25, 1.0 / 3.0, 0.75, 1.25, 2.0];
+        let view = NativeDataset::presorted(&frame, &Default::default())
+            .unwrap()
+            .with_measure_weights([Some(weights.clone()), Some(weights.clone()), Some(weights)])
+            .unwrap();
+        for (kind, name, threshold) in [
+            (SplitKind::XSplit, "x1", 2.5),
+            (SplitKind::YSplit, target_name("y1").as_str(), 25.0),
+        ] {
+            let root = Node::root_bootstrap(
+                &view,
+                make_root_cell(),
+                1.4,
+                true,
+                &mut StdRng::seed_from_u64(7),
+            );
+            let inherited = match kind {
+                SplitKind::XSplit => &root.sorted.sorted_y,
+                SplitKind::YSplit => &root.sorted.sorted_x,
+            };
+            let pointers: HashMap<_, _> = inherited
+                .iter()
+                .map(|(name, rows)| (name.clone(), rows.as_ptr()))
+                .collect();
+            let split = SplitPoint {
+                col_name: name.into(),
+                split_kind: kind,
+                none_to_left: true,
+                gain: 1.0,
+                left_stats: CellStats::new(0.0, 0.0, 0.0, 0.0),
+                right_stats: CellStats::new(0.0, 0.0, 0.0, 0.0),
+                op: Box::new(ContinuousSplitOp {
+                    threshold,
+                    k_candidate: 0,
+                }),
+            };
+            let (left_cell, right_cell) = root.cell.apply_split(name, split.op.as_ref(), true);
+            let expected =
+                root.propagate_children(&split, &view, left_cell.clone(), right_cell.clone());
+            let actual = root.into_children(&split, &view, left_cell, right_cell);
+            for (actual, expected) in [(&actual.0, &expected.0), (&actual.1, &expected.1)] {
+                assert_eq!(actual.sorted.sorted_xy, expected.sorted.sorted_xy);
+                assert_eq!(actual.sorted.sorted_x, expected.sorted.sorted_x);
+                assert_eq!(actual.sorted.sorted_y, expected.sorted.sorted_y);
+                assert_eq!(
+                    [actual.w_xy, actual.w_x, actual.w_y].map(f64::to_bits),
+                    [expected.w_xy, expected.w_x, expected.w_y].map(f64::to_bits)
+                );
+                assert_eq!(actual.depth, expected.depth);
+            }
+            let inherited = match kind {
+                SplitKind::XSplit => &actual.1.sorted.sorted_y,
+                SplitKind::YSplit => &actual.1.sorted.sorted_x,
+            };
+            for (name, rows) in inherited {
+                assert_eq!(
+                    rows.as_ptr(),
+                    pointers[name],
+                    "{kind:?} should transfer {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stable_partition_bounds_retained_capacity() {
+        let rows: Vec<u32> = (0..4096).rev().collect();
+        for cutoff in [0, 1, 31, 2048, 4095, 4096] {
+            let (left, right) = super::stable_partition(&rows, &|row| row < cutoff);
+            assert_eq!(
+                left,
+                rows.iter()
+                    .copied()
+                    .filter(|&r| r < cutoff)
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                right,
+                rows.iter()
+                    .copied()
+                    .filter(|&r| r >= cutoff)
+                    .collect::<Vec<_>>()
+            );
+            for child in [&left, &right] {
+                assert!(
+                    child.capacity() <= 2 * child.len(),
+                    "{} rows retain {} slots",
+                    child.len(),
+                    child.capacity()
+                );
+            }
+        }
     }
 
     // ── root_bootstrap tests ──────────────────────────────────────────
@@ -658,12 +799,12 @@ mod tests {
 
         // floor(5 * 0.6) = 3 bootstrap draws
         assert_eq!(
-            root.sorted.n_xy(),
+            root.sorted.sorted_xy["x1"].len(),
             3,
-            "bootstrap should draw floor(n * max_samples) samples"
+            "bootstrap should draw floor(n * row_subsampling_per_tree) samples"
         );
-        assert_eq!(root.sorted.n_x(), 3);
-        assert_eq!(root.sorted.n_y(), 3);
+        assert_eq!(root.sorted.sorted_x["x1"].len(), 3);
+        assert_eq!(root.sorted.sorted_y[&target_name("y1")].len(), 3);
         // With uniform weights, w_xy should equal the number of draws
         assert!(
             (root.w_xy - 3.0).abs() < 1e-10,
@@ -680,7 +821,7 @@ mod tests {
 
         let (_df, view) = make_simple_dataset();
         let cell = make_root_cell();
-        // max_samples=0.8 draws floor(5*0.8)=4 samples with replacement from 5 rows.
+        // row_subsampling_per_tree=0.8 draws floor(5*0.8)=4 samples with replacement from 5 rows.
         // With a fixed seed, some indices may repeat.
         let mut rng = StdRng::seed_from_u64(123);
         let root = Node::root_bootstrap(&view, cell, 0.8, true, &mut rng);
@@ -743,7 +884,7 @@ mod tests {
         let root = Node::root_bootstrap(&view, cell, 1.0, true, &mut rng);
 
         // floor(5 * 1.0) = 5 draws
-        assert_eq!(root.sorted.n_xy(), 5);
+        assert_eq!(root.sorted.sorted_xy["x1"].len(), 5);
         // Weights sum should equal 5.0 (each draw adds 1.0)
         assert!(
             (root.w_xy - 5.0).abs() < 1e-10,

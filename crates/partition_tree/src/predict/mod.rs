@@ -1,4 +1,4 @@
-//! Prediction module for v2 partition trees.
+//! Routing and conditional distribution prediction for partition trees.
 //!
 //! This module provides the types and methods for conditional prediction
 //! from fitted partition trees:
@@ -21,8 +21,27 @@
 //! let ens = PiecewiseConstantDistribution::ensemble(&[&d1, &d2]);
 //! let ens_mean = ens.mean_vector();
 //! ```
+pub mod compact_tree;
+pub mod conditional;
 pub mod conditioned_cell;
+pub mod density_ratio_distribution;
+pub mod geometric;
 pub mod piecewise_distribution;
 
+pub use compact_tree::{
+    AxisId, AxisRole, AxisSpec, CompactNode, CompactRule, CompactTree, LeafId, NodeId,
+    OutcomeRegion, PredictionSchema,
+};
+mod interval_batch;
+pub use interval_batch::IntervalBatch;
+mod marginal_reference;
+pub use marginal_reference::MarginalReference;
+mod mixture;
+pub use conditional::ConditionalDistributions;
 pub use conditioned_cell::ConditionedCell;
+pub use density_ratio_distribution::{
+    DensityRatioCell, DensityRatioNormalization, PiecewiseDensityRatioDistribution,
+    TargetReferenceSummary,
+};
+pub use mixture::MarginalPredict;
 pub use piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};

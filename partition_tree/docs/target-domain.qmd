@@ -1,0 +1,129 @@
+---
+title: "Specify the target domain"
+---
+
+Tell the model how a target is measured with `Domain` and `dtype_overrides`.
+Use named target columns so the override keys match your data.
+
+## Choose a domain
+
+```python
+from partition_tree import Domain
+```
+
+| Target | Declaration | Example |
+|---|---|---|
+| Continuous measurement | `Domain.continuous()` | Elapsed time |
+| Measurement recorded at a fixed resolution | `Domain.quantized_continuous(0.5)` | Dose recorded in steps of 0.5 units |
+| Integer lattice | `Domain.integer()` | Counts with unit spacing |
+| Unordered categories | `Domain.categorical()` | Treatment groups |
+
+Resolution must be positive and uses the target's units. These declarations
+specify the kind of domain; they do not supply a minimum, maximum, or a list of
+allowed categories. Numeric support and category levels come from the training
+data. See [support and generalization](data.qmd#check-support-and-generalization).
+
+## sklearn and skpro regressors
+
+Pass the override to the regressor before fitting. This template works for
+`PartitionTreeRegressor`, `PartitionForestRegressor`, and
+`FlowPartitionTreeRegressor` in either interface:
+
+```{python}
+import pandas as pd
+from partition_tree import Domain, sklearn, skpro
+
+X = pd.DataFrame({"distance": [1., 2., 3., 4., 5., 6.]})
+y = pd.DataFrame({"minutes": [10., 12., 14., 16., 18., 20.]})
+domains = {"minutes": Domain.quantized_continuous(2.0)}
+
+model = skpro.PartitionTreeRegressor(dtype_overrides=domains)
+model.fit(X, y)
+```
+
+Choose any of these constructors with the same `dtype_overrides=domains`:
+
+| Interface | Constructors |
+|---|---|
+| `sklearn` | `PartitionTreeRegressor`, `PartitionForestRegressor`, `FlowPartitionTreeRegressor` |
+| `skpro` | `PartitionTreeRegressor`, `PartitionForestRegressor`, `FlowPartitionTreeRegressor` |
+
+Use `Domain.continuous()` for a continuous target. Flow supports one numeric
+target, declared continuous or quantized continuous; use
+`Domain.quantized_continuous(1.0)` for unit-spaced measurements with Flow.
+
+## sklearn classifiers
+
+Pass class labels to `PartitionTreeClassifier` or `PartitionForestClassifier`.
+The classifier treats the target as categorical, including numeric class labels.
+An explicit target-domain override is unnecessary.
+
+```{python}
+labels = pd.Series(["local", "local", "regional", "regional", "express", "express"],
+                   name="service")
+classifier = sklearn.PartitionTreeClassifier()
+classifier.fit(X, labels)
+```
+
+## skcausal conditional densities
+
+Configure the underlying estimator with `estimator=`. Use the matching skpro
+regressor for numeric or joint targets:
+
+```{python}
+from partition_tree import skcausal
+
+density = skcausal.PartitionTreeDensity(
+    estimator=skpro.PartitionTreeRegressor(dtype_overrides=domains)
+)
+density.fit(X, y)
+```
+
+| Density adapter | Pass through `estimator=` |
+|---|---|
+| `PartitionTreeDensity` | `skpro.PartitionTreeRegressor(dtype_overrides=domains)` |
+| `PartitionForestDensity` | `skpro.PartitionForestRegressor(dtype_overrides=domains)` |
+| `FlowPartitionTreeDensity` | `skpro.FlowPartitionTreeRegressor(dtype_overrides=domains)` |
+
+For a scalar categorical treatment, pass a categorical pandas column and use
+the matching sklearn classifier through `estimator=` (tree or forest).
+For joint targets, specify each column's domain in the same mapping:
+
+```{python}
+t = pd.DataFrame({
+    "dose": [0., 0.5, 1., 1.5, 2., 2.5],
+    "group": pd.Categorical(["A", "B", "A", "B", "A", "B"]),
+})
+joint_domains = {
+    "dose": Domain.quantized_continuous(0.5),
+    "group": Domain.categorical(),
+}
+joint = skcausal.PartitionTreeDensity(
+    estimator=skpro.PartitionTreeRegressor(dtype_overrides=joint_domains)
+)
+joint.fit(X, t)
+```
+
+Tree and forest densities support joint targets. Flow requires a scalar numeric
+target. Give features and targets distinct column names.
+
+## skcausal balancing models
+
+Pass the mapping directly to `BalancingPartitionTreeDensity` or
+`BalancingPartitionForestDensity`:
+
+```{python}
+balancing = skcausal.BalancingPartitionTreeDensity(dtype_overrides=joint_domains)
+balancing.fit(X, t)
+# Or: skcausal.BalancingPartitionForestDensity(dtype_overrides=joint_domains)
+```
+
+## Automatic inference
+
+Ordinary tree and forest regressors default to `dtype_overrides="auto"`, which
+infers numeric target resolution from observed values and repeated occupancy.
+Flow and balancing models default to `None`. To request inference for a
+particular column, use `dtype_overrides={"minutes": "auto"}`. Prefer an explicit
+resolution when you know how the target was recorded.
+
+[Return to Quick start](quickstart/univariate.qmd) · [API reference](api.qmd)

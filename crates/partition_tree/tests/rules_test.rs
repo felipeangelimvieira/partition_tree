@@ -3,7 +3,6 @@
 //! These tests exercise the public API of rules:
 //! - ContinuousInterval (continuous rule)
 //! - BelongsTo (categorical rule)
-//! - RuleType (enum wrapper)
 //! - Rule trait default behavior (vector evaluation)
 //!
 //! The tests focus on correctness for evaluation semantics, handling of None,
@@ -13,7 +12,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use partition_tree::rules::{BelongsTo, ContinuousInterval, Rule, RuleType};
+use partition_tree::rules::{BelongsTo, ContinuousInterval, Rule};
 
 // ---------------------------
 // ContinuousInterval tests
@@ -160,15 +159,7 @@ fn belongs_to_new_order_and_dedup() {
         b.values,
         [2usize, 0, 3].into_iter().collect::<HashSet<usize>>()
     );
-    let vals_set: HashSet<_> = b.values_as_usize().into_iter().collect();
-    assert_eq!(
-        vals_set,
-        [Some(0usize), Some(2usize), Some(3usize)]
-            .into_iter()
-            .collect::<HashSet<Option<usize>>>()
-    );
-    let domain_set: HashSet<_> = b.domain_as_usize().into_iter().collect();
-    assert_eq!(domain_set, (0..4).collect::<HashSet<usize>>());
+    assert_eq!(b.domain.as_slice(), &[0, 1, 2, 3]);
 }
 
 /// Membership evaluation and None handling.
@@ -304,29 +295,13 @@ fn belongs_to_bitand_and_order() {
 }
 
 // ---------------------------
-// RuleType and Display tests
+// Display
 // ---------------------------
 
 #[test]
-fn rule_type_and_display() {
+fn continuous_interval_display() {
     // ContinuousInterval Display
     let ci = ContinuousInterval::new(0.0, 10.0, true, true, Some((0.0, 10.0)), false);
     let s = format!("{}", ci);
     assert_eq!(s, "ContinuousInterval(0, 10, true, true, (0, 10))");
-
-    // RuleType::is_categorical
-    let domain: Arc<Vec<usize>> = Arc::new((0..3).collect());
-    let names: Arc<Vec<String>> = Arc::new(["x", "y", "z"].iter().map(|s| s.to_string()).collect());
-    let b = BelongsTo::new(
-        [0usize, 2].into_iter().collect::<HashSet<usize>>(),
-        Arc::clone(&domain),
-        Arc::clone(&names),
-        false,
-    );
-
-    let rt_cont = RuleType::Continuous(ci);
-    let rt_cat = RuleType::BelongsTo(b);
-
-    assert_eq!(rt_cont.is_categorical(), false);
-    assert_eq!(rt_cat.is_categorical(), true);
 }

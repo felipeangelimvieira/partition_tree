@@ -5,30 +5,6 @@ Rust-backend category codes (cat_0, cat_1, …) back to the original class
 labels, regardless of label dtype, class ordering in the data, or number
 of classes.
 
-Background
-----------
-These tests guard against a subtle bug in the Python ↔ Rust FFI boundary.
-
-During classification, the Python layer converts target labels to a Polars
-``Enum`` column (lexicographically ordered categories) before passing data
-to the Rust backend via **pyo3-polars**.  However, pyo3-polars silently
-converts ``Enum`` to ``Categorical`` at the FFI boundary, and ``Categorical``
-assigns **physical integer codes by insertion order** (i.e. the order rows
-appear in the data), not by the lexicographic order of the ``Enum``.
-
-The Rust backend then builds a probability domain with names ``cat_0``,
-``cat_1``, … corresponding to the *sorted physical codes* it receives.
-If the Python layer naively assumes ``cat_N`` maps to the N-th category
-in the original ``Enum`` ordering, the mapping is wrong whenever the
-insertion order differs from lexicographic order — which is almost always
-the case in practice (e.g. Iris, where class ``1`` is the first sample
-seen in most train splits, so physical code 0 → class ``'1'``, not
-class ``'0'``).
-
-The fix captures the actual ``Categorical`` physical-to-logical mapping
-*before* casting to ``Enum``, so ``cat_N`` is resolved to the correct
-original class label.
-
 Test organisation
 -----------------
 - **TestClassMapping**: Predicted labels are a subset of the training labels
@@ -90,7 +66,7 @@ def binary_data():
 # Helpers
 # ---------------------------------------------------------------------------
 
-TREE_PARAMS = dict(max_leaves=20, max_depth=5)
+TREE_PARAMS = dict(max_leaves=20, max_depth=5, min_samples_xy=1.0)
 FOREST_PARAMS = dict(n_estimators=30, max_leaves=20, max_depth=5, random_state=42)
 
 

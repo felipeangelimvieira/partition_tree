@@ -1,0 +1,48 @@
+name: Behavioral checks
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/behavioral-checks.yml'
+      - 'scripts/check_mutations.py'
+  schedule:
+    - cron: '21 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  curated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Validate curated edits
+        run: python scripts/check_mutations.py --validate
+      - name: Install test dependencies
+        if: github.event_name != 'pull_request'
+        run: |
+          python -m pip install maturin pytest ml_dtypes
+          python -m pip install ./pyo3_partition_tree
+          python -m pip install './partition_tree[all]'
+      - name: Evaluate curated faults and refactor controls
+        if: github.event_name != 'pull_request'
+        run: python scripts/check_mutations.py
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'pull_request'
+        with:
+          name: mutation-evidence
+          path: target/mutations/
+
+  quality:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Evaluate held-out accuracy and resource budgets
+        run: |
+          PT_CHECK_TIMING=1 cargo test --locked --release -p partition_tree --test accuracy_test --test estimator_performance --test search_allocations -- --test-threads=1 --nocapture

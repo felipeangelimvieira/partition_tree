@@ -17,7 +17,7 @@ use crate::tree::FittedNode;
 
 /// A leaf cell projected to the target space with its conditional mass.
 ///
-/// Constructed from a [`FittedNode`] by extracting only the `target__`-prefixed
+/// Constructed from a [`FittedNode`] by extracting only the target-prefixed
 /// rules and computing $m = w_{xy} / w_x$.
 ///
 /// # Examples
@@ -28,9 +28,10 @@ use crate::tree::FittedNode;
 /// let density = cell.conditional_density();
 /// let means = cell.mean_map();
 /// ```
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct ConditionedCell {
     /// Target rules only (column name → DynRule).
+    #[serde(with = "crate::serde::rules")]
     pub target_rules: HashMap<String, Box<dyn DynRule>>,
     /// Conditional mass: $w_{xy} / w_x$ for this cell.
     pub mass: f64,
@@ -39,7 +40,7 @@ pub struct ConditionedCell {
 impl ConditionedCell {
     /// Create a conditioned cell from a fitted tree node.
     ///
-    /// Extracts only `target__`-prefixed rules and computes the
+    /// Extracts only target-prefixed rules and computes the
     /// conditional mass. If `w_x` is zero or negative, mass is set to `0.0`.
     pub fn from_fitted_node(node: &FittedNode) -> Self {
         let target_rules: HashMap<String, Box<dyn DynRule>> = node
@@ -64,14 +65,17 @@ impl ConditionedCell {
 
     /// Product of target rule volumes.
     ///
-    /// Returns at least `1.0` when no target rules exist (unconstrained
-    /// target space has unit measure by convention).
+    /// Returns 1.0 when no target rules exist (unconstrained target space has
+    /// unit measure by convention) — this is the natural empty product, so no
+    /// clamp is applied. A genuine target volume below 1.0 (a narrow target
+    /// sub-interval) is returned as-is: clamping it to 1.0 would understate the
+    /// conditional density (`mass / V`) for sub-unit target volumes, mirroring
+    /// the bug fixed in [`Cell::target_volume`](crate::cell::Cell::target_volume).
     pub fn target_volume(&self) -> f64 {
         self.target_rules
             .values()
             .map(|r| r.volume())
             .product::<f64>()
-            .max(1.0)
     }
 
     /// Conditional density: $m / V_{\text{target}}$.
@@ -106,6 +110,23 @@ impl ConditionedCell {
                 Some(c) => c,
                 None => continue,
             };
+            if let Some(interval) = rule
+                .as_any()
+                .downcast_ref::<crate::rules::QuantizedContinuousInterval>()
+            {
+                let matches = match col.get_f64(row_idx) {
+                    Some(value) => crate::rules::QuantizedContinuousInterval::quantize_value(
+                        value,
+                        interval.resolution,
+                    )
+                    .is_ok_and(|index| interval.contains_index(index)),
+                    None => interval.accept_none,
+                };
+                if !matches {
+                    return false;
+                }
+                continue;
+            }
             let value = col.get_dyn_value(row_idx);
             if !rule.contains(value.as_ref()) {
                 return false;
@@ -128,6 +149,7 @@ impl ConditionedCell {
 mod tests {
     use super::*;
     use crate::cell::Cell;
+    use crate::conf::target_name;
     use crate::rule::DynRule;
     use crate::rules::ContinuousInterval;
     use crate::tree::FittedNode;
@@ -146,7 +168,7 @@ mod tests {
                 )) as Box<dyn DynRule>,
             )
             .with_rule(
-                "target__y1",
+                target_name("y1").as_str(),
                 Box::new(ContinuousInterval::new(
                     2.0,
                     6.0,
@@ -179,7 +201,7 @@ mod tests {
 
         // Only target rules retained
         assert_eq!(cc.n_target_dims(), 1);
-        assert!(cc.target_rules.contains_key("target__y1"));
+        assert!(cc.target_rules.contains_key(target_name("y1").as_str()));
         assert!(!cc.target_rules.contains_key("x1"));
     }
 
@@ -210,7 +232,7 @@ mod tests {
         let node = make_fitted_node_with_target();
         let cc = ConditionedCell::from_fitted_node(&node);
         let means = cc.mean_map();
-        let y1_mean = &means["target__y1"];
+        let y1_mean = &means[target_name("y1").as_str()];
         assert_eq!(y1_mean.len(), 1);
         assert!((y1_mean[0] - 4.0).abs() < 1e-10); // (2+6)/2
     }
@@ -221,5 +243,38 @@ mod tests {
         node.w_x = 0.0;
         let cc = ConditionedCell::from_fitted_node(&node);
         assert!((cc.mass - 0.0).abs() < 1e-10);
+    }
+
+    /// A sub-unit target volume must be returned as-is (not clamped to 1.0),
+    /// otherwise `conditional_density` understates the density for narrow
+    /// target sub-intervals — the FlowPartitionTree `u ∈ (0,1]` case.
+    #[test]
+    fn sub_unit_target_volume_is_not_clamped() {
+        let mut target_rules: HashMap<String, Box<dyn DynRule>> = HashMap::new();
+        target_rules.insert(
+            target_name("u"),
+            Box::new(ContinuousInterval::new(
+                0.10,
+                0.15,
+                true,
+                true,
+                Some((0.0, 1.0)),
+                true,
+            )) as Box<dyn DynRule>,
+        );
+        let cc = ConditionedCell::new(target_rules, 0.8);
+
+        // width 0.05, NOT clamped to 1.0
+        assert!(
+            (cc.target_volume() - 0.05).abs() < 1e-12,
+            "expected 0.05, got {}",
+            cc.target_volume()
+        );
+        // density = mass / volume = 0.8 / 0.05 = 16.0
+        assert!(
+            (cc.conditional_density() - 16.0).abs() < 1e-9,
+            "expected 16.0, got {}",
+            cc.conditional_density()
+        );
     }
 }

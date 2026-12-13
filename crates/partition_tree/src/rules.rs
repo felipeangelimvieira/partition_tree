@@ -1,5 +1,5 @@
 use core::fmt;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::any::Any;
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -35,15 +35,7 @@ pub trait Rule<T>: Any {
     fn evaluate(&self, data: &[Option<T>]) -> Vec<bool> {
         data.iter().map(|x| self._evaluate(x)).collect()
     }
-    // Phi-transformed length metric for geometric exploration
-    fn phi_length(u: f64) -> f64 {
-        u
-    }
 
-    fn phi_volume(&self) -> f64 {
-        let raw = self.volume();
-        Self::phi_length(raw)
-    }
     // Numeric "volume" of the rule
     fn volume(&self) -> f64;
 
@@ -54,8 +46,6 @@ pub trait Rule<T>: Any {
     fn split(&self, point: T, none_to_left: Option<bool>) -> (Self, Self)
     where
         Self: Sized;
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> T;
 }
 
 /// -------------------
@@ -139,7 +129,7 @@ impl Rule<f64> for ContinuousInterval {
     }
 
     fn mean(&self) -> Vec<f64> {
-        vec![(self.low + self.high) / 2.0]
+        vec![self.low.midpoint(self.high)]
     }
 
     fn split(&self, point: f64, none_to_left: Option<bool>) -> (Self, Self) {
@@ -163,24 +153,6 @@ impl Rule<f64> for ContinuousInterval {
             accept_none: accept_none_right, // If none is accepted, it goes to the right
         };
         (left, right)
-    }
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> f64 {
-        assert!(
-            vec.len() == 1,
-            "ContinuousInterval expects a single-value vector for inverse_one_hot"
-        );
-        vec[0]
-    }
-
-    fn phi_length(u: f64) -> f64 {
-        if !u.is_finite() {
-            1.0
-        } else if u <= 0.0 {
-            0.0
-        } else {
-            u / (1.0 + u)
-        }
     }
 }
 
@@ -225,7 +197,7 @@ impl fmt::Display for ContinuousInterval {
 // Generic BelongsTo over any physical type (u32, i64, bool, String, ...)
 // ---------------------------
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct BelongsToGeneric<T: RuleValue> {
     // Set for O(1) membership checks during evaluation
     pub values: HashSet<T>,
@@ -234,6 +206,43 @@ pub struct BelongsToGeneric<T: RuleValue> {
     // Ordered names aligned with domain indices/positions
     pub domain_names: Arc<Vec<String>>,
     pub accept_none: bool, // Whether to accept None values
+}
+
+impl<T> Serialize for BelongsToGeneric<T>
+where
+    T: RuleValue + Ord + Serialize,
+{
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut values = self.values.iter().collect::<Vec<_>>();
+        values.sort_unstable();
+        (values, &self.domain, &self.domain_names, self.accept_none).serialize(serializer)
+    }
+}
+
+impl<'de, T> Deserialize<'de> for BelongsToGeneric<T>
+where
+    T: RuleValue + Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let (values, domain, domain_names, accept_none): (
+            Vec<T>,
+            Arc<Vec<T>>,
+            Arc<Vec<String>>,
+            bool,
+        ) = Deserialize::deserialize(deserializer)?;
+        Ok(Self {
+            values: values.into_iter().collect(),
+            domain,
+            domain_names,
+            accept_none,
+        })
+    }
 }
 
 impl<T: RuleValue> BelongsToGeneric<T> {
@@ -251,14 +260,6 @@ impl<T: RuleValue> BelongsToGeneric<T> {
             domain_names,
             accept_none,
         }
-    }
-
-    pub fn values_as_vec(&self) -> Vec<Option<T>> {
-        self.values.iter().cloned().map(Some).collect()
-    }
-
-    pub fn domain_as_vec(&self) -> Vec<T> {
-        self.domain.as_ref().iter().cloned().collect()
     }
 
     pub fn contains(&self, v: &T) -> bool {
@@ -352,23 +353,6 @@ impl<T: RuleValue> Rule<T> for BelongsToGeneric<T> {
         // Single-point split: left gets the point, right gets everything else
         self.split_subset(HashSet::from([point]), none_to_left)
     }
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> T {
-        //! Get the index with the highest value in the one-hot vector
-        //! and the corresponding class value from the domain.
-        let argmax = vec
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-            .map(|(idx, _)| idx)
-            .unwrap();
-
-        self.domain[argmax].clone()
-    }
-
-    fn phi_length(u: f64) -> f64 {
-        u - 1.0
-    }
 }
 
 impl<T: RuleValue> BitAnd for BelongsToGeneric<T> {
@@ -423,30 +407,8 @@ impl fmt::Display for BelongsToGeneric<usize> {
     }
 }
 
-// Backward-compatible alias (usize codes)
+// Alias for usize-coded categories.
 pub type BelongsTo = BelongsToGeneric<usize>;
-
-// Convenience aliases for common Polars physical types
-pub type BelongsToU8 = BelongsToGeneric<u8>;
-pub type BelongsToU16 = BelongsToGeneric<u16>;
-pub type BelongsToU32 = BelongsToGeneric<u32>;
-pub type BelongsToU64 = BelongsToGeneric<u64>;
-pub type BelongsToI8 = BelongsToGeneric<i8>;
-pub type BelongsToI16 = BelongsToGeneric<i16>;
-pub type BelongsToI32 = BelongsToGeneric<i32>;
-pub type BelongsToI64 = BelongsToGeneric<i64>;
-pub type BelongsToBool = BelongsToGeneric<bool>;
-pub type BelongsToString = BelongsToGeneric<String>;
-
-// Specialized helpers for usize variant to keep existing API in tests
-impl BelongsToGeneric<usize> {
-    pub fn values_as_usize(&self) -> Vec<Option<usize>> {
-        self.values.iter().copied().map(Some).collect()
-    }
-    pub fn domain_as_usize(&self) -> Vec<usize> {
-        self.domain.as_ref().into_iter().copied().collect()
-    }
-}
 
 // ---------------------------------------------------------------------------
 // IntegerInterval
@@ -488,12 +450,11 @@ impl IntegerInterval {
     }
 
     /// Discrete volume: count of integers in `[low, high]`.
-    fn discrete_volume(lo: i64, hi: i64) -> f64 {
+    pub(crate) fn discrete_volume(lo: i64, hi: i64) -> f64 {
         if hi < lo {
             0.0
         } else {
-            // Use f64 arithmetic to avoid i64 overflow for extreme ranges.
-            (hi as f64) - (lo as f64) + 1.0
+            (i128::from(hi) - i128::from(lo) + 1) as f64
         }
     }
 }
@@ -547,18 +508,6 @@ impl Rule<i64> for IntegerInterval {
             accept_none: accept_none_right,
         };
         (left, right)
-    }
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> i64 {
-        assert!(
-            vec.len() == 1,
-            "IntegerInterval expects a single-value vector for inverse_one_hot"
-        );
-        vec[0] as i64
-    }
-
-    fn phi_length(u: f64) -> f64 {
-        if u <= 0.0 { 0.0 } else { u / (1.0 + u) }
     }
 }
 
@@ -658,11 +607,17 @@ impl QuantizedContinuousInterval {
         QuantizedContinuousSpec::new(resolution)?.quantize_value(value)
     }
 
+    /// Membership of a canonical lattice atom, independent of physical-boundary tolerance.
+    pub fn contains_index(&self, index: i64) -> bool {
+        (index > self.low_idx || (self.lower_closed && index == self.low_idx))
+            && (index < self.high_idx || (self.upper_closed && index == self.high_idx))
+    }
+
     pub fn split_boundary_from_index(threshold_idx: i64, resolution: f64) -> f64 {
         (threshold_idx as f64 - 0.5) * resolution
     }
 
-    fn split_index_from_boundary(point: f64, resolution: f64) -> Result<i64, String> {
+    pub(crate) fn split_index_from_boundary(point: f64, resolution: f64) -> Result<i64, String> {
         QuantizedContinuousSpec::new(resolution)
             .expect("QuantizedContinuousInterval requires a finite positive resolution");
 
@@ -674,35 +629,35 @@ impl QuantizedContinuousInterval {
 
         let shifted = point / resolution + 0.5;
         let rounded = shifted.round();
-        let tolerance = shifted.abs().max(1.0) * 1e-9;
 
-        if (shifted - rounded).abs() > tolerance {
-            return Err(format!(
-                "split point {point} is not aligned to half-step boundaries for resolution {resolution}"
-            ));
-        }
-
-        if rounded < i64::MIN as f64 || rounded > i64::MAX as f64 {
+        if !rounded.is_finite() || rounded < i64::MIN as f64 || rounded > i64::MAX as f64 {
             return Err(format!(
                 "split point {point} is outside the quantized i64 range"
             ));
         }
 
-        Ok(rounded as i64)
+        let index = rounded as i64;
+        let reconstructed = Self::split_boundary_from_index(index, resolution);
+        let physical_scale = point.abs().max(reconstructed.abs()).max(resolution.abs());
+        let ulp_scaled = (16.0 * f64::EPSILON * physical_scale).max(16.0 * f64::from_bits(1));
+        let tolerance = ulp_scaled.min(0.25 * resolution.abs());
+        if !reconstructed.is_finite() || (point - reconstructed).abs() > tolerance {
+            return Err(format!(
+                "split point {point} is not aligned to half-step boundaries for resolution {resolution}"
+            ));
+        }
+
+        Ok(index)
     }
 
-    fn discrete_volume(lo: i64, hi: i64, lower_closed: bool, upper_closed: bool) -> f64 {
+    pub(crate) fn discrete_volume(lo: i64, hi: i64, lower_closed: bool, upper_closed: bool) -> f64 {
         if hi < lo {
             0.0
         } else {
-            let mut n_cells = (hi as f64) - (lo as f64) + 1.0;
-            if !lower_closed {
-                n_cells -= 1.0;
-            }
-            if !upper_closed {
-                n_cells -= 1.0;
-            }
-            n_cells.max(0.0)
+            let n_cells = i128::from(hi) - i128::from(lo) + 1
+                - i128::from(!lower_closed)
+                - i128::from(!upper_closed);
+            n_cells.max(0) as f64
         }
     }
 
@@ -814,7 +769,9 @@ impl Rule<f64> for QuantizedContinuousInterval {
     }
 
     fn mean(&self) -> Vec<f64> {
-        vec![(self.low() + self.high()) / 2.0]
+        let low = i128::from(self.low_idx) + i128::from(!self.lower_closed);
+        let high = i128::from(self.high_idx) - i128::from(!self.upper_closed);
+        vec![((low + high) as f64 * 0.5) * self.resolution]
     }
 
     fn split(&self, point: f64, none_to_left: Option<bool>) -> (Self, Self) {
@@ -826,24 +783,6 @@ impl Rule<f64> for QuantizedContinuousInterval {
             )
         });
         self.split_at_index(threshold_idx, none_to_left)
-    }
-
-    fn inverse_one_hot(&self, vec: &Vec<f64>) -> f64 {
-        assert!(
-            vec.len() == 1,
-            "QuantizedContinuousInterval expects a single-value vector for inverse_one_hot"
-        );
-        vec[0]
-    }
-
-    fn phi_length(u: f64) -> f64 {
-        if !u.is_finite() {
-            1.0
-        } else if u <= 0.0 {
-            0.0
-        } else {
-            u / (1.0 + u)
-        }
     }
 }
 
@@ -886,6 +825,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quantized_mean_uses_finite_lattice_representatives() {
+        let interval = QuantizedContinuousInterval::new(1, 1, 1.3e308, None, false);
+        assert_eq!(interval.mean(), vec![1.3e308]);
+    }
+
+    #[test]
+    fn integer_volume_counts_adjacent_large_atoms() {
+        let lo = 1_i64 << 53;
+        let interval = IntegerInterval::new(lo, lo + 1, Some((lo, lo + 3)), false);
+        assert_eq!(interval.volume(), 2.0);
+        assert_eq!(interval.relative_volume(), 0.5);
+        assert_eq!(
+            IntegerInterval::new(i64::MIN, i64::MAX, None, false).volume(),
+            2_f64.powi(64)
+        );
+    }
+
+    #[test]
+    fn quantized_volume_counts_adjacent_large_atoms() {
+        let lo = 1_i64 << 53;
+        let interval =
+            QuantizedContinuousInterval::new(lo, lo + 1, 0.25, Some((lo, lo + 3)), false);
+        assert_eq!(interval.volume(), 0.5);
+        assert_eq!(interval.relative_volume(), 0.5);
+        let (left, right) = interval.split_at_index(lo + 1, Some(false));
+        assert_eq!(left.volume(), 0.25);
+        assert_eq!(right.volume(), 0.25);
+    }
+
+    #[test]
     fn quantized_continuous_volume_scales_with_resolution() {
         let interval = QuantizedContinuousInterval::new(2, 6, 0.5, Some((2, 6)), true);
         assert!((interval.low() - 0.75).abs() < 1e-10);
@@ -918,6 +887,56 @@ mod tests {
     fn quantized_continuous_split_boundary_matches_first_right_index() {
         assert!(
             (QuantizedContinuousInterval::split_boundary_from_index(4, 0.5) - 1.75).abs() < 1e-10
+        );
+    }
+
+    #[test]
+    fn boundary_to_index_round_trips_lattice_edges() {
+        for index in -5..=5 {
+            let edge = QuantizedContinuousInterval::split_boundary_from_index(index, 0.25);
+            assert_eq!(
+                QuantizedContinuousInterval::split_index_from_boundary(edge, 0.25),
+                Ok(index)
+            );
+        }
+    }
+
+    #[test]
+    fn boundary_to_index_rejects_half_bin_misalignment_at_large_index() {
+        let resolution = 1.0;
+        let aligned =
+            QuantizedContinuousInterval::split_boundary_from_index(1_000_000_000, resolution);
+        assert_eq!(
+            QuantizedContinuousInterval::split_index_from_boundary(aligned, resolution),
+            Ok(1_000_000_000)
+        );
+        let half_bin_misaligned = aligned + 0.5 * resolution;
+
+        let error =
+            QuantizedContinuousInterval::split_index_from_boundary(half_bin_misaligned, resolution)
+                .unwrap_err();
+
+        assert!(
+            error.contains("not aligned to half-step boundaries"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn boundary_to_index_rejects_bin_center_at_subnormal_resolution() {
+        let resolution = 1e-320;
+        let aligned = QuantizedContinuousInterval::split_boundary_from_index(1, resolution);
+        assert_eq!(
+            QuantizedContinuousInterval::split_index_from_boundary(aligned, resolution),
+            Ok(1)
+        );
+
+        let error =
+            QuantizedContinuousInterval::split_index_from_boundary(0.0, resolution).unwrap_err();
+
+        assert!(
+            error.contains("not aligned to half-step boundaries"),
+            "{error}"
         );
     }
 
@@ -1005,27 +1024,13 @@ mod tests {
     }
 }
 
-// Rule types
+/// Built-in rule representations for raw distribution serialization.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum RuleType {
+pub(crate) enum RuleType {
     Continuous(ContinuousInterval),
     BelongsTo(BelongsTo),
     Integer(IntegerInterval),
     QuantizedContinuous(QuantizedContinuousInterval),
-}
-
-impl RuleType {
-    pub fn is_categorical(&self) -> bool {
-        matches!(self, RuleType::BelongsTo(_))
-    }
-
-    pub fn is_integer(&self) -> bool {
-        matches!(self, RuleType::Integer(_))
-    }
-
-    pub fn is_quantized_continuous(&self) -> bool {
-        matches!(self, RuleType::QuantizedContinuous(_))
-    }
 }
 
 impl fmt::Display for RuleType {

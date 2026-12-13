@@ -1,0 +1,413 @@
+---
+title: "Sample weighting · skcausal"
+subtitle: "Estimate treatment weights with the skcausal interface."
+---
+
+Use `partition_tree.skcausal` to compare observed-treatment scores and stabilized weights on held-out records for binary treatment, continuous dose, and joint treatment. Install `partition-tree[skcausal]` and `matplotlib` to run the complete walkthrough. The customers, ad assignments, and doses are simulated below; no external data are needed. The task is to assess sample weights and observed covariate balance, not estimate an ad effect.
+
+## Binary treatment: score the actual ad assignment {#binary-exposure-score-the-actual-assignment}
+
+In this seeded campaign, engaged customers have an 80% chance of seeing an ad; other customers have a 20% chance. Engagement is equally likely in the population, so the population ad probability is one-half. Dose also depends on engagement. We hold out customers to inspect how weighting changes the association between engagement and assignment.
+
+```{python}
+from functools import partial
+
+import numpy as np
+import pandas as pd
+
+from partition_tree import skcausal, skpro
+
+rng = np.random.default_rng(6429)
+
+
+def customers(n, prefix):
+    engaged = rng.integers(0, 2, n)
+    propensity = np.where(engaged == 1, 0.8, 0.2)
+    shown = rng.random(n) < propensity
+    dose = np.where(engaged == 1, np.sqrt(rng.random(n)), 1 - np.sqrt(rng.random(n)))
+    index = pd.Index([f"{prefix}-{i}" for i in range(n)], name="customer")
+    X = pd.DataFrame({"engaged": engaged}, index=index)
+    exposure = pd.DataFrame(
+        {"exposure": pd.Categorical(np.where(shown, "shown", "control"))},
+        index=index,
+    )
+    return X, exposure, pd.DataFrame({"dose": dose}, index=index)
+
+
+X_train, exposure_train, dose_train = customers(1200, "train")
+X_test, exposure_test, dose_test = customers(1600, "test")
+
+people = pd.Index(["test-0", "test-1538"], name="customer")
+names = ["Maya", "Leon"]
+treatment_train, treatment_test = exposure_train, exposure_test
+```
+
+Pass the covariate frame and the one-column treatment frame with the same rows in the same order. A balancing tree returns the forward ratio $p(t\mid x)/p(t)$. Its reciprocal is the stabilized weight. We follow Maya (`test-0`) and Leon (`test-1538`) through the examples.
+
+```{python}
+model = skcausal.BalancingPartitionTreeDensity(random_state=6429)
+model.fit(X_train, treatment_train)
+ratio = model.predict_density(X_test, treatment_test).ravel()
+weight = np.divide(
+    1.0, ratio, out=np.full_like(ratio, np.nan), where=np.isfinite(ratio) & (ratio > 0)
+)
+pd.DataFrame(
+    {"forward_ratio": ratio, "stabilized_weight": weight}, index=X_test.index
+).loc[people]
+```
+
+For a conditional adapter, the returned score is $p(t\mid x)$ itself. Divide the training marginal $p(t)$ by that score. Both calculations are shown on the same weight scale in the right-hand panel.
+
+```{python}
+conditional = skcausal.PartitionTreeDensity()
+conditional.fit(X_train, treatment_train)
+probability = conditional.predict_density(X_test, treatment_test).ravel()
+training_marginal = (
+    treatment_test["exposure"]
+    .astype(object)
+    .map(treatment_train["exposure"].value_counts(normalize=True))
+)
+conditional_weight = np.divide(
+    training_marginal.to_numpy(),
+    probability,
+    out=np.full_like(probability, np.nan),
+    where=np.isfinite(probability) & (probability > 0),
+)
+pd.DataFrame(
+    {
+        "P(observed ad assignment | X)": probability,
+        "stabilized_weight": conditional_weight,
+    },
+    index=X_test.index,
+).loc[people]
+```
+
+```{python}
+adapters = {
+    "Partition tree": skcausal.PartitionTreeDensity,
+    "Partition forest": skcausal.PartitionForestDensity,
+    "Balancing tree": partial(
+        skcausal.BalancingPartitionTreeDensity, random_state=6429
+    ),
+    "Balancing forest": skcausal.BalancingPartitionForestDensity,
+    "Flow": partial(
+        skcausal.FlowPartitionTreeDensity,
+        estimator=skpro.FlowPartitionTreeRegressor(random_state=6429),
+    ),
+}
+binary_adapters = {name: cls() for name, cls in adapters.items() if name != "Flow"}
+```
+
+```{python}
+#| code-fold: true
+#| code-summary: "Fit aligned treatment rows and convert scores to weights"
+def fitted_scores(adapters, X_train, X_test, train_treatment, test_treatment):
+    assert X_train.index.equals(train_treatment.index)
+    assert X_test.index.equals(test_treatment.index)
+    scores = {}
+    for name, adapter in adapters.items():
+        values = adapter.fit(X_train, train_treatment).predict_density(
+            X_test, test_treatment
+        )
+        scores[name] = np.asarray(values).reshape(-1)
+        assert scores[name].shape == (len(X_test),)
+    return pd.DataFrame(scores, index=X_test.index)
+
+
+def stabilized_weights(adapters, scores, marginal):
+    weights = pd.DataFrame(index=scores.index)
+    for name, adapter in adapters.items():
+        value = scores[name]
+        valid = value.where(np.isfinite(value) & (value > 0))
+        if adapter.get_tag("density_kind") == "stabilized":
+            weights[name] = 1 / valid
+        else:
+            weights[name] = marginal / valid
+    return weights.where(np.isfinite(weights) & weights.gt(0))
+```
+
+```{python}
+binary_scores = fitted_scores(
+    binary_adapters, X_train, X_test, treatment_train, treatment_test
+)
+treatment_marginal = (
+    treatment_test["exposure"]
+    .astype(object)
+    .map(treatment_train["exposure"].value_counts(normalize=True))
+)
+binary_weights = stabilized_weights(binary_adapters, binary_scores, treatment_marginal)
+```
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot scores and weights for two held-out customers"
+#| fig-alt: "Two held-out customers are compared across four binary assignment estimators. The panels show observed-assignment probabilities, forward ratios, and unitless stabilized weights."
+import matplotlib.pyplot as plt
+
+
+teal, rust, ink = "#006d68", "#b74d26", "#213b40"
+plt.rcParams.update(
+    {
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.labelcolor": ink,
+        "text.color": ink,
+        "figure.facecolor": "#fbfaf6",
+        "axes.facecolor": "#fbfaf6",
+        "font.size": 11,
+    }
+)
+
+
+def weight_plot(scores, weights, models, score_label, rows, labels):
+    groups = [
+        name
+        for name, model in models.items()
+        if model.get_tag("density_kind") == "stabilized"
+    ]
+    conditional = [name for name in models if name not in groups]
+    order = conditional + groups
+    fig, axes = plt.subplots(
+        1, 3, sharey=True, figsize=(8.1, 3.8), layout="constrained"
+    )
+    panels = [
+        (scores, conditional, score_label),
+        (scores, groups, "Forward ratio"),
+        (weights, order, "Stabilized weight (unitless)"),
+    ]
+    for ax, (table, eligible, label) in zip(axes, panels):
+        ax.set_xlabel(label)
+        ax.grid(axis="x", color="#d9dfdb", lw=0.6)
+        ax.set_axisbelow(True)
+        for person, name, color, mark, offset in zip(
+            rows, labels, [teal, rust], ["o", "D"], [-0.14, 0.14]
+        ):
+            values = table.loc[person, eligible]
+            y = np.array([order.index(model) for model in eligible]) + offset
+            finite = np.isfinite(values)
+            ax.scatter(
+                values[finite], y[finite], color=color, marker=mark, s=43, label=name
+            )
+            for pos in y[~finite]:
+                ax.text(
+                    0.02,
+                    pos,
+                    "undefined",
+                    va="center",
+                    color=color,
+                    fontsize=8,
+                    transform=ax.get_yaxis_transform(),
+                )
+        ax.set_xlim(left=0)
+        if label != score_label:
+            ax.axvline(1, lw=0.9, ls="--", color=ink)
+    axes[0].set(yticks=range(len(order)), yticklabels=order)
+    axes[0].invert_yaxis()
+    axes[0].legend(loc="lower left", bbox_to_anchor=(0, 1), ncol=2, frameon=False)
+    plt.show()
+
+
+weight_plot(
+    binary_scores,
+    binary_weights,
+    binary_adapters,
+    "P(observed assignment | X)",
+    people,
+    names,
+)
+```
+
+A dot to the right of one in the weight panel gives that customer more weight than an observation with unit weight. Read across a single model row to see how its score produced the weight.
+
+## Check engagement balance on held-out customers
+
+Compare engagement within the shown and control groups before and after weighting. Use the same common set of rows with finite, positive weights from every model for all comparisons. These are covariate balance diagnostics, not estimates of an ad effect.
+
+```{python}
+#| code-fold: true
+#| code-summary: "Compare within-group engagement rates on common eligible rows"
+#| fig-alt: "Each estimator connects the held-out engagement rates in the control and shown groups after weighting. The first row gives their unweighted rates on the same customers. A smaller gap indicates better balance of this observed covariate."
+eligible = (np.isfinite(binary_weights) & binary_weights.gt(0)).all(axis=1)
+print(f"Common eligible customers: {eligible.sum()} / {len(X_test)}")
+print(
+    "Excluded by model (nonpositive or nonfinite score/weight):",
+    (~(np.isfinite(binary_weights) & binary_weights.gt(0))).sum().to_dict(),
+)
+groups = treatment_test.loc[eligible, "exposure"]
+engagement = X_test.loc[eligible, "engaged"]
+print("Eligible group sizes:", groups.value_counts().to_dict())
+rows = {"Unweighted": pd.Series(1.0, index=engagement.index)}
+rows.update({name: binary_weights.loc[eligible, name] for name in binary_weights})
+balance = pd.DataFrame(
+    {
+        name: {
+            group: np.average(engagement[groups.eq(group)], weights=w[groups.eq(group)])
+            for group in ["control", "shown"]
+        }
+        for name, w in rows.items()
+    }
+).T
+fig, ax = plt.subplots(figsize=(8.1, 4.3), layout="constrained")
+for y, (name, row) in enumerate(balance.iterrows()):
+    ax.plot(row[["control", "shown"]] * 100, [y, y], color="#b7c6c2", lw=2)
+    ax.text(
+        101,
+        y,
+        f'{100 * (row["shown"] - row["control"]):+.1f} pp',
+        va="center",
+        fontsize=9,
+    )
+for group, color, marker in [("control", teal, "o"), ("shown", rust, "D")]:
+    ax.scatter(
+        balance[group] * 100,
+        range(len(balance)),
+        color=color,
+        marker=marker,
+        label=group,
+    )
+ax.set(
+    yticks=range(len(balance)),
+    yticklabels=balance.index,
+    xlabel="Engaged customers within assignment group (%)",
+    xlim=(-2, 120),
+)
+ax.set_xticks([0, 25, 50, 75, 100])
+ax.invert_yaxis()
+ax.text(101, -0.65, "Shown − control", fontsize=9)
+ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1), ncol=2)
+plt.show()
+```
+
+A small shown-minus-control gap means the weighted groups have similar engagement rates. Inspect other adjustment covariates too: agreement on one binary covariate does not establish exchangeability or adequate overlap. Extremely large weights can also make a balanced estimate unstable.
+
+## Continuous dose: compare density at the recorded value
+
+Maya and Leon are two held-out customers who both went without an ad and received about one-third of a full dose. The known conditional dose densities are $2d$ for engaged customers and $2(1-d)$ for less engaged customers. The population marginal dose density is one, so the conditional-model weight is $1/\widehat f(d\mid x)$. In observational data, estimate that marginal from the training data.
+
+```{python}
+dose_model = skcausal.PartitionTreeDensity()
+dose_model.fit(X_train, dose_train)
+dose_density = dose_model.predict_density(X_test.loc[people], dose_test.loc[people])
+pd.DataFrame({"density_per_unit_dose": dose_density.ravel()}, index=people)
+```
+
+```{python}
+#| code-fold: true
+#| code-summary: "Fit the five continuous-dose comparisons"
+numeric_adapters = {name: cls() for name, cls in adapters.items()}
+dose_scores = fitted_scores(numeric_adapters, X_train, X_test, dose_train, dose_test)
+dose_weights = stabilized_weights(numeric_adapters, dose_scores, marginal=1.0)
+```
+
+```{python}
+#| fig-alt: "For the nearly equal recorded doses, the five eligible estimators score each customer. A dashed line in the final panel marks unit weight."
+#| code-fold: true
+#| code-summary: "Plot the continuous-dose scores and weights"
+weight_plot(
+    dose_scores, dose_weights, numeric_adapters, "Density per unit dose", people, names
+)
+```
+
+Density has units of inverse dose and may exceed one. To see how a zero score affects the calculation, count invalid weights across all held-out customers. Zero, negative, or nonfinite scores cannot produce a usable inverse weight; mark them missing rather than silently treating them as unit weights. A balancing adapter can return a unit ratio outside its fitted support, so check the observed dose range as well.
+
+```{python}
+inside = dose_test["dose"].between(dose_train["dose"].min(), dose_train["dose"].max())
+print("Outside the observed training range:", (~inside).sum())
+invalid = dose_weights.isna().sum()
+print("Undefined weights by affected model:", invalid[invalid.gt(0)].to_dict())
+```
+
+## Joint treatment: score the ad and dose together
+
+Now pass two treatment columns. The conditional score is the joint density of this dose and this exposure. The marginal density of a control assignment at dose $d$ is $0.8(1-d)+0.2d$; for an exposed customer it is $0.2(1-d)+0.8d$. Each balancing adapter learns a joint reference directly.
+
+```{python}
+joint_train = exposure_train.join(dose_train)
+joint_test = exposure_test.join(dose_test)
+joint_model = skcausal.BalancingPartitionTreeDensity(random_state=6429)
+joint_model.fit(X_train, joint_train)
+joint_ratio = joint_model.predict_density(X_test.loc[people], joint_test.loc[people])
+pd.DataFrame({"joint_forward_ratio": joint_ratio.ravel()}, index=people)
+```
+
+```{python}
+#| code-fold: true
+#| code-summary: "Fit all four joint-treatment comparisons"
+joint_names = [
+    "Partition tree",
+    "Partition forest",
+    "Balancing tree",
+    "Balancing forest",
+]
+joint_adapters = {name: adapters[name]() for name in joint_names}
+joint_scores = fitted_scores(joint_adapters, X_train, X_test, joint_train, joint_test)
+```
+
+```{python}
+dose = dose_test["dose"]
+shown_density = 0.2 * (1 - dose) + 0.8 * dose
+joint_marginal = shown_density.where(
+    exposure_test["exposure"].eq("shown"), 1 - shown_density
+)
+joint_weights = stabilized_weights(joint_adapters, joint_scores, joint_marginal)
+```
+
+```{python}
+#| code-fold: true
+#| code-summary: "Plot the joint-treatment scores and weights"
+#| fig-alt: "All four joint estimators score Maya and Leon on the observed control assignment together with their dose. The right-hand panel compares the resulting weights."
+weight_plot(
+    joint_scores,
+    joint_weights,
+    joint_adapters,
+    "Joint density per unit dose",
+    people,
+    names,
+)
+```
+
+Read each weight as the relative influence assigned to this customer when balancing the *joint* assignment. Nearly equal doses can produce different weights because ad assignment also depends on engagement. Causal interpretation requires overlap and an appropriate adjustment set.
+
+::: {.callout-note collapse="true"}
+## Choose a treatment adapter
+
+| Adapter | Scalar numeric | Scalar categorical | Joint treatment | Returns |
+|---|---|---|---|---|
+| `PartitionTreeDensity` | Yes | Yes | Yes | Conditional density or mass |
+| `PartitionForestDensity` | Yes | Yes | Yes | Conditional density or mass |
+| `FlowPartitionTreeDensity` | Yes | — | — | Conditional density or mass |
+| `BalancingPartitionTreeDensity` | Yes | Yes | Yes | Stabilized density ratio |
+| `BalancingPartitionForestDensity` | Yes | Yes | Yes | Stabilized density ratio |
+
+The conditional adapters evaluate continuous treatments with a PDF and
+categorical treatments with a class probability. For quantized scalar
+treatments, the Flow adapter evaluates the recorded atom's
+mass. The ordinary tree and forest return an interval density per unit of each numeric treatment, for both scalar and joint treatments. To recover a recorded value’s probability, subtract the CDF at the lower recording-cell boundary from the CDF at the upper boundary. Joint adapters score the full treatment tuple, including tuples
+with numeric and categorical coordinates together. Pass an unfitted
+sklearn classifier for a categorical conditional fit and the corresponding
+skpro regressor for a numeric or joint conditional fit. See the
+[Estimator Guide](../estimators.qmd) and [API reference](../api.qmd).
+:::
+
+[Compare estimator families](../estimators.qmd) · [Look up the adapter methods](../api.qmd)
+
+## Validate weights before using them downstream
+
+Alongside covariate balance, inspect the weight distribution and effective sample size. For positive weights, $\mathrm{ESS}=(\sum_i w_i)^2/\sum_i w_i^2$; a few dominant weights can make it much smaller than the row count.
+
+```{python}
+weight_diagnostics = []
+for name, values in binary_weights.items():
+    valid = values[np.isfinite(values) & values.gt(0)]
+    weight_diagnostics.append({
+        "model": name,
+        "usable_rows": len(valid),
+        "median_weight": valid.median(),
+        "p99_weight": valid.quantile(0.99),
+        "max_weight": valid.max(),
+        "effective_sample_size": valid.sum() ** 2 / valid.pow(2).sum(),
+    })
+pd.DataFrame(weight_diagnostics).set_index("model")
+```
+
+Tune on training/validation splits, checking balance across all adjustment covariates, usable-row counts, and weight concentration together. Keep a final holdout for diagnostics after selection. Investigate weak overlap or a misspecified adjustment set before considering trimming; trimming changes the population represented by the analysis. Good balance and a large ESS do not by themselves identify a causal effect.

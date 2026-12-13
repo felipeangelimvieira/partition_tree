@@ -5,8 +5,7 @@
 //! - Creating default (root) rules for a column of that type.
 //! - Providing the appropriate [`ColumnSplitSearcher`].
 //!
-//! The [`DTypeRegistry`] maps [`LogicalDTypeKind`] → [`DTypePlugin`], replacing
-//! the monolithic `match` blocks in v1's `DtypeAdapter`.
+//! The [`DTypeRegistry`] maps [`LogicalDTypeKind`] → [`DTypePlugin`].
 //!
 //! ## Built-in Plugins
 //!
@@ -107,8 +106,9 @@ mod tests {
         assert!(reg.get(LogicalDType::Continuous).is_some());
         assert!(reg.get(LogicalDType::Categorical).is_some());
         assert!(reg.get(LogicalDType::Integer).is_some());
-        assert!(reg
-            .get(LogicalDType::quantized_continuous(1.0).unwrap())
-            .is_some());
+        assert!(
+            reg.get(LogicalDType::quantized_continuous(1.0).unwrap())
+                .is_some()
+        );
     }
 }

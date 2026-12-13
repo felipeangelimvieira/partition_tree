@@ -1,0 +1,136 @@
+---
+title: "Probabilistic multivariate regression · skcausal"
+---
+
+```sh
+python -m pip install "partition-tree[skcausal]" matplotlib
+```
+
+## Prepare data
+
+```{python}
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from partition_tree import skcausal as pt, skpro
+
+rng = np.random.default_rng(42)
+X = pd.DataFrame({"distance": rng.uniform(1, 10, 600)})
+noise = rng.normal(size=len(X))
+y = pd.DataFrame({
+    "minutes": 10 + 3 * X["distance"] + noise,
+    "cost": 5 + X["distance"] + 0.5 * noise + rng.normal(size=len(X)),
+})
+X_train, X_test, y_train, y_test = train_test_split(X, y, random_state=42)
+```
+
+## Initialize
+
+Choose one constructor; every hyperparameter is set to its default.
+
+::: {.panel-tabset}
+
+### Tree
+
+```{python}
+#| eval: true
+model = pt.PartitionTreeDensity(
+    estimator=skpro.PartitionTreeRegressor(
+        max_leaves=None,
+        boundaries_expansion_factor=0.1,
+        min_samples_xy=0.0,
+        min_samples_x=1.0,
+        min_samples_y=1.0,
+        min_gain=0.0,
+        min_volume_fraction=0.1,
+        max_depth=None,
+        min_samples_split=2.0,
+        max_candidate_split_points=None,
+        x_split_backend='histogram',
+        x_max_bins=256,
+        loss=None,
+        random_state=42,
+        dtype_overrides='auto',
+        max_x_splits=None,
+        max_y_splits=None,
+        n_jobs=None,
+        col_subsample_per_node=None,
+        row_subsampling_per_tree=None,
+        row_subsampling_per_tree_with_replacement=True,
+        split_selection='max_gain',
+    ),
+)
+```
+
+### Forest
+
+```{python}
+#| eval: false
+model = pt.PartitionForestDensity(
+    estimator=skpro.PartitionForestRegressor(
+        n_estimators=100,
+        max_leaves=None,
+        boundaries_expansion_factor=0.1,
+        min_samples_xy=0.0,
+        min_samples_x=1.0,
+        min_samples_y=1.0,
+        min_gain=0.0,
+        min_volume_fraction=0.1,
+        max_depth=None,
+        min_samples_split=2.0,
+        row_subsampling_per_tree=1.0,
+        row_subsampling_per_tree_with_replacement=True,
+        col_subsample_per_node=1.0,
+        max_candidate_split_points=None,
+        x_split_backend='histogram',
+        x_max_bins=256,
+        loss=None,
+        random_state=42,
+        dtype_overrides='auto',
+        max_x_splits=None,
+        max_y_splits=None,
+        n_jobs=None,
+        split_selection='max_gain',
+    ),
+)
+```
+
+:::
+The explicit `estimator` expands the default estimator’s hyperparameters.
+
+## Fit
+
+```{python}
+model.fit(X_train, y_train)
+```
+
+## Predict
+
+The density interface uses `predict_density(X, y)` to score supplied outcome pairs.
+
+```{python}
+density = np.asarray(model.predict_density(X_test, y_test)).ravel()
+predictions = y_test.rename(columns={"minutes": "observed_minutes", "cost": "observed_cost"})
+predictions = predictions.assign(joint_density=density)
+predictions.head()
+```
+
+## Plot predictions
+
+```{python}
+minutes = np.linspace(y_train["minutes"].min(), y_train["minutes"].max(), 60)
+cost = np.linspace(y_train["cost"].min(), y_train["cost"].max(), 60)
+xx, yy = np.meshgrid(minutes, cost)
+outcomes = pd.DataFrame({"minutes": xx.ravel(), "cost": yy.ravel()})
+routes = pd.concat([X_test.iloc[[0]]] * len(outcomes), ignore_index=True)
+z = np.asarray(model.predict_density(routes, outcomes)).reshape(xx.shape)
+fig, axes = plt.subplots(1, 2, figsize=(10, 3))
+image = axes[0].pcolormesh(xx, yy, z, shading="auto")
+fig.colorbar(image, ax=axes[0], label="Joint density")
+axes[0].set(xlabel="Minutes", ylabel="Cost", title="One test route")
+axes[1].hist(density, bins=20)
+axes[1].set(xlabel="Joint density at observed outcome pair", ylabel="Test routes")
+plt.tight_layout()
+plt.show()
+```

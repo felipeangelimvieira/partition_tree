@@ -1,0 +1,142 @@
+---
+title: "Estimator scaling"
+subtitle: "How training rows and feature count affect fitting and prediction time"
+execute:
+  echo: false
+---
+
+In these runs, adding training rows increased fit time across all five
+families. Prediction time for a fixed batch changed much more with the
+number of features than with the number of training rows.
+
+Each panel changes one dimension of the training table. The left panels hold
+the feature count at 10. The right panels hold the training set at 10,000 rows.
+Both axes use logarithmic scales. **Solid lines** connect measurements.
+**Dashed lines** extend the observed trend one step beyond the measured range.
+
+[Download the full grid of timings and estimates](assets/scaling.csv)
+
+## Fitting
+
+Fit time includes constructing a fresh estimator and calling `fit` on pandas
+inputs. It excludes data generation. Each tree has a limit of 16 leaves.
+Forests use eight trees. Flow uses four rounds, two members and
+`min_samples_split=10` so it can split within the small training sets.
+
+```{python}
+#| fig-alt: "Fit times by training rows at 10 features and by feature count at 10,000 rows. The last point in each series is an estimate."
+import matplotlib.pyplot as plt
+import pandas as pd
+from matplotlib.ticker import StrMethodFormatter
+
+times = pd.read_csv("assets/scaling.csv")
+styles = {
+    "tree": ("Tree", "#006d60", "o"),
+    "forest": ("Forest", "#255bb0", "s"),
+    "balancing": ("Balancing tree", "#bf4a02", "^"),
+    "balancing-forest": ("Balancing forest", "#8d3885", "D"),
+    "flow": ("Flow", "#665420", "v"),
+}
+
+
+def plot_times(metric):
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4), sharey=True)
+    for ax, x, label, subset in [
+        (axes[0], "rows", "Training rows", times[times.features == 10]),
+        (axes[1], "features", "Features", times[times.rows == 10_000]),
+    ]:
+        for family, (name, color, marker) in styles.items():
+            series = subset[subset.family == family].sort_values(x)
+            measured = series[series.kind == "measured"]
+            ax.loglog(measured[x], measured[metric], color=color, marker=marker, label=name)
+            tail = series.tail(2)
+            ax.loglog(tail[x], tail[metric], "--", color=color, marker=marker,
+                      markevery=[-1], markerfacecolor="white")
+        ax.set_xlabel(label)
+        ax.set_xticks(sorted(subset[x].unique()))
+        ax.xaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
+        ax.yaxis.set_major_formatter(StrMethodFormatter("{x:,g}"))
+        ax.grid(axis="y", color="#dce4e2")
+        ax.spines[["top", "right"]].set_visible(False)
+    axes[0].set_ylabel("Milliseconds")
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncol=5,
+               frameon=False, columnspacing=1.2)
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    plt.show()
+
+
+plot_times("fit_ms")
+```
+
+## Prediction
+
+Every call to `predict_proba` returns conditional distributions for the same
+100 held-out rows. The training set size changes on the left, while the
+prediction batch size stays fixed. The timings include the skpro adapter for
+Tree and Forest, skcausal for the balancing estimators and sklearn for Flow.
+These adapters return different distribution objects, so compare scaling
+within a family when deciding how much data to use.
+
+```{python}
+#| fig-alt: "Time to predict distributions for 100 queries as training rows or features increase. The last point in each series is an estimate."
+plot_times("predict_ms")
+```
+
+## What the trees learn
+
+All features are independent uniform draws on $[0, 1]$. Only the first feature
+affects the target, with independent standard normal noise $\varepsilon$.
+
+$$
+Y = 3X_0 + 2\,\mathbf{1}\{X_0 \ge 0.5\}
+  + (0.1 + 0.2X_0)\varepsilon.
+$$
+
+The jump at 0.5 gives a strong first split. Within each half, both the mean
+and the spread keep changing. Each feature and the noise have separate random
+streams. Adding columns preserves the target and adding rows preserves the
+earlier observations. The benchmark checks for finite predictions and requires
+the average predicted mean above the threshold to exceed the average below
+it by more than one unit. The population gap is 3.5 units.
+
+## Measurements and estimates
+
+The [CSV](assets/scaling.csv) covers every combination of 100, 1,000 and
+10,000 training rows with 1, 10, 100 and 1,000 features. After one warm-up,
+the benchmark records the median of three fits and three predictions for each
+combination. This snapshot uses the release build at `e5afdcd5` on macOS
+26.5.2 arm64 with Python 3.12.11 and one worker.
+
+For each family and operation, the estimate at 100,000 rows repeats the
+time ratio from 1,000 to 10,000 rows at the same width. The estimate at
+10,000 features uses the ratio from 100 to 1,000 features at the same row
+count. The far corner multiplies both ratios by the time at 10,000 rows
+and 1,000 features. These projections assume the same growth continues.
+Memory limits, caching and changes in tree shape can invalidate that assumption.
+
+## Reproduce the benchmark
+
+With a release build of the native extension and `partition_tree[all]` installed,
+run the following from the repository root.
+
+```bash
+export RAYON_NUM_THREADS=1 POLARS_MAX_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python partition_tree/benchmarks/scaling.py --output candidate.csv
+```
+
+To refresh the charts, replace `partition_tree/docs/assets/scaling.csv` with
+the complete output, update the machine and revision above, then run
+`quarto render partition_tree/docs/scaling.qmd`.
+
+For pull requests and merge groups, Integration CI runs the same benchmark
+against the candidate and a compatible base on one runner. The
+`estimator-scaling` artifact contains the timing files. To repeat the
+comparison locally, run `python partition_tree/benchmarks/compare_scaling.py base.csv candidate.csv`.
+
+The check considers measured points only. It evaluates fitting and prediction
+separately for each family. A median candidate-to-base time ratio above
+1.25 across the 12 cases flags the whole family. An individual case gets
+flagged if it takes over 50% longer and adds more than 10 ms. CI uses
+`--confirm` to rerun the flagged families or cases with the installed candidate.
+It fails if the same operation exceeds the same limit twice. When a compatible
+base is unavailable, CI publishes the candidate timings alone.

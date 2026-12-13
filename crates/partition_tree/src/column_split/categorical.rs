@@ -1,15 +1,12 @@
 //! Categorical column split searcher.
 //!
-//! Handles `Enum` and `Categorical` Polars columns using a sort-by-score
+//! Handles categorical columns using a sort-by-score
 //! prefix scan algorithm.
 use std::collections::HashSet;
 
-use super::{ColumnSplitSearcher, clip_candidate_positions, cumsum};
-use crate::cell::Cell;
-use crate::dataset_view::{ColumnView, DatasetView};
-use crate::loss::{CellStats, LossFunc};
-use crate::node::Node;
-use crate::split_result::{CategoricalSplitOp, SplitKind, SplitPoint, SplitRestrictions};
+use super::{clip_candidate_positions, cumsum};
+use crate::loss::CellStats;
+use crate::split_result::{CategoricalSplitOp, SplitKind, SplitOp, SplitPoint};
 
 // ---------------------------------------------------------------------------
 // CategoricalColumnSplitSearcher
@@ -36,19 +33,36 @@ use crate::split_result::{CategoricalSplitOp, SplitKind, SplitPoint, SplitRestri
 #[derive(Debug, Clone)]
 pub struct CategoricalColumnSplitSearcher;
 
-impl ColumnSplitSearcher for CategoricalColumnSplitSearcher {
-    fn search(
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CategoricalTieKey {
+    #[default]
+    CategoryCode,
+    FirstOccurrence,
+}
+
+impl super::BuiltInScanner for CategoricalColumnSplitSearcher {
+    fn scan<const BOTH_ROUTES: bool>(
         &self,
-        node: &Node,
-        cell: &Cell,
-        col: &dyn ColumnView,
-        split_kind: SplitKind,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        ctx: &super::ColumnScanContext<'_>,
+        mut offer: impl FnMut(crate::selection::CandidateView<'_>, bool) -> bool,
     ) -> Option<SplitPoint> {
+        let super::ColumnScanContext {
+            node,
+            cell,
+            col,
+            split_kind,
+            dataset,
+            loss,
+            restrictions,
+            max_candidate_split_points,
+            context,
+            ..
+        } = *ctx;
+        let tie_key = if ctx.first_occurrence {
+            CategoricalTieKey::FirstOccurrence
+        } else {
+            CategoricalTieKey::CategoryCode
+        };
         let col_name = col.name();
         let weights_xy = dataset.weights_xy();
         let weights_x = dataset.weights_x();
@@ -59,13 +73,22 @@ impl ColumnSplitSearcher for CategoricalColumnSplitSearcher {
         // 0) Accumulate per-category stats from node indices
         let mut map_a: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
 
+        let mut missing_xy = 0.0;
+        let mut missing_marginal = 0.0;
+        let mut has_nulls = false;
         for &idx in sxy {
             if let Some(cat) = col.get_cat(idx as usize) {
                 *map_a.entry(cat).or_insert(0.0) += weights_xy[idx as usize];
+            } else {
+                has_nulls = true;
+                missing_xy += weights_xy[idx as usize];
             }
         }
 
         let mut map_b: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
+
+        // Minimum sample restrictions use raw marginal weights for either reference.
+        let mut map_wy: std::collections::HashMap<usize, f64> = std::collections::HashMap::new();
 
         match split_kind {
             SplitKind::XSplit => {
@@ -73,20 +96,25 @@ impl ColumnSplitSearcher for CategoricalColumnSplitSearcher {
                 for &idx in sx {
                     if let Some(cat) = col.get_cat(idx as usize) {
                         *map_b.entry(cat).or_insert(0.0) += weights_x[idx as usize];
+                    } else {
+                        has_nulls = true;
+                        missing_marginal += weights_x[idx as usize];
                     }
                 }
             }
             SplitKind::YSplit => {
                 let sy = node.sorted.sorted_y.get(col_name)?;
-                if loss.uses_empirical_y_measure() {
-                    // BalancedLogLoss: b_c = empirical weight sum Σ w_y per category
-                    for &idx in sy {
-                        if let Some(cat) = col.get_cat(idx as usize) {
-                            *map_b.entry(cat).or_insert(0.0) += weights_y[idx as usize];
-                        }
+                for &idx in sy {
+                    if let Some(cat) = col.get_cat(idx as usize) {
+                        *map_wy.entry(cat).or_insert(0.0) += weights_y[idx as usize];
+                    } else {
+                        has_nulls = true;
+                        missing_marginal += weights_y[idx as usize];
                     }
+                }
+                if context.reference == crate::ReferenceMeasure::Empirical {
+                    map_b.clone_from(&map_wy);
                 } else {
-                    // ConditionalLogLoss: b_c = 1.0 per category (Lebesgue volume)
                     for &idx in sy {
                         if let Some(cat) = col.get_cat(idx as usize) {
                             map_b.entry(cat).or_insert(1.0);
@@ -96,40 +124,78 @@ impl ColumnSplitSearcher for CategoricalColumnSplitSearcher {
             }
         }
 
-        // Build active category list with (cat, a_c, b_c, r_c)
+        // Store category code, joint weight, raw marginal weight and ordering score.
         let mut cats: Vec<(usize, f64, f64, f64)> = Vec::new();
         for (&cat, &b) in &map_b {
             if b <= 0.0 {
                 continue;
             }
-            let a = *map_a.get(&cat).unwrap_or(&0.0);
+            let a = map_a.remove(&cat).unwrap_or(0.0);
             let r = a / b;
-            cats.push((cat, a, b, r));
+            let marginal = match split_kind {
+                SplitKind::XSplit => b,
+                SplitKind::YSplit => map_wy[&cat],
+            };
+            cats.push((cat, a, marginal, r));
         }
 
         if cats.len() < 2 {
             return None;
         }
 
-        // 1) Sort by r_c ascending, breaking ties by category index
+        let mut first_occurrence = std::collections::HashMap::<usize, usize>::new();
+        if tie_key == CategoricalTieKey::FirstOccurrence {
+            for row in 0..dataset.n_rows() {
+                if let Some(category) = col.get_cat(row) {
+                    first_occurrence.entry(category).or_insert(row);
+                }
+            }
+        }
+
+        // 1) Sort by r_c ascending. Ordinary callers retain category-code
+        // ordering; balancing trees may request stable first-occurrence ordering.
         cats.sort_by(|a, b| {
             a.3.partial_cmp(&b.3)
                 .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| match tie_key {
+                    CategoricalTieKey::CategoryCode => a.0.cmp(&b.0),
+                    CategoricalTieKey::FirstOccurrence => first_occurrence[&a.0]
+                        .cmp(&first_occurrence[&b.0])
+                        .then_with(|| a.0.cmp(&b.0)),
+                })
         });
 
-        // 2) Prefix sums
-        let a_pref = cumsum(&cats.iter().map(|c| c.1).collect::<Vec<_>>());
-        let b_pref = cumsum(&cats.iter().map(|c| c.2).collect::<Vec<_>>());
-        let a_total = *a_pref.last().unwrap();
-        let b_total = *b_pref.last().unwrap();
+        // A category outside the ordered family always routes right.
+        let excluded_xy: f64 = if map_a.is_empty() {
+            0.0
+        } else {
+            sxy.iter()
+                .filter(|&&row| {
+                    col.get_cat(row as usize)
+                        .is_some_and(|cat| map_a.contains_key(&cat))
+                })
+                .map(|&row| weights_xy[row as usize])
+                .sum()
+        };
+        // Accumulate each side independently so a large prefix cannot erase a small child.
+        let joint_suffix = cumsum(cats.iter().rev().map(|cat| cat.1));
+        let marginal_suffix = cumsum(cats.iter().rev().map(|cat| cat.2));
 
         // Parent stats
         let vol_parent = cell.target_volume();
         let parent_stats = CellStats::new(node.w_xy, node.w_x, node.w_y, vol_parent);
 
-        let mut best: Option<SplitPoint> = None;
+        let domain_volume = cell.target_continuous_domain_volume();
+        let fixed_target_volumes = cell
+            .split_keeps_target_cell(col_name)
+            .then_some((vol_parent, vol_parent));
+        let fixed_continuous_volumes = cell
+            .split_keeps_target_cell(col_name)
+            .then(|| cell.target_continuous_volume().map(|v| (v, v)));
+
+        let mut best = None;
         let mut best_gain = f64::NEG_INFINITY;
+        let mut best_canonical_children: Option<(Vec<u32>, Vec<u32>)> = None;
         let valid_candidate_positions: Vec<usize> = (0..cats.len() - 1).collect();
         let candidate_positions =
             clip_candidate_positions(&valid_candidate_positions, max_candidate_split_points);
@@ -140,40 +206,39 @@ impl ColumnSplitSearcher for CategoricalColumnSplitSearcher {
 
         // Try both none_to_left options
         for &none_to_left in &[true, false] {
+            let mut cat_op = CategoricalSplitOp {
+                subset_left: HashSet::with_capacity(cats.len()),
+            };
+            let mut prefix_end = 0;
+            let mut joint_prefix = 0.0;
+            let mut marginal_prefix = 0.0;
             // 3) Scan prefix splits
             for &t in &candidate_positions {
-                let a_left = a_pref[t];
-                let b_left = b_pref[t];
-                let a_right = a_total - a_left;
-                let b_right = b_total - b_left;
-
-                let subset_left: HashSet<usize> = cats[0..=t].iter().map(|c| c.0).collect();
-
-                let cat_op = CategoricalSplitOp {
-                    subset_left: subset_left.clone(),
+                while prefix_end <= t {
+                    let cat = &cats[prefix_end];
+                    cat_op.subset_left.insert(cat.0);
+                    joint_prefix += cat.1;
+                    marginal_prefix += cat.2;
+                    prefix_end += 1;
+                }
+                if !BOTH_ROUTES && !has_nulls && !none_to_left {
+                    continue;
+                }
+                let suffix_index = cats.len() - t - 2;
+                let w_xy_left = joint_prefix + if none_to_left { missing_xy } else { 0.0 };
+                let w_xy_right = joint_suffix[suffix_index]
+                    + excluded_xy
+                    + if none_to_left { 0.0 } else { missing_xy };
+                let marginal_left =
+                    marginal_prefix + if none_to_left { missing_marginal } else { 0.0 };
+                let marginal_right = marginal_suffix[suffix_index]
+                    + if none_to_left { 0.0 } else { missing_marginal };
+                let (w_x_left, w_x_right, w_y_left, w_y_right) = match split_kind {
+                    SplitKind::XSplit => (marginal_left, marginal_right, node.w_y, node.w_y),
+                    SplitKind::YSplit => (node.w_x, node.w_x, marginal_left, marginal_right),
                 };
-
-                let (
-                    w_xy_left,
-                    w_xy_right,
-                    w_x_left,
-                    w_x_right,
-                    w_y_left,
-                    w_y_right,
-                    vol_left,
-                    vol_right,
-                ) = match split_kind {
-                    SplitKind::XSplit => {
-                        let (vl, vr) = cell.child_target_volumes(col_name, &cat_op, none_to_left);
-                        (a_left, a_right, b_left, b_right, node.w_y, node.w_y, vl, vr)
-                    }
-                    SplitKind::YSplit => {
-                        // For Y-split on categorical target: w_x unchanged,
-                        // volumes come from the rule split (category counts).
-                        let (vl, vr) = cell.child_target_volumes(col_name, &cat_op, none_to_left);
-                        (a_left, a_right, node.w_x, node.w_x, b_left, b_right, vl, vr)
-                    }
-                };
+                let (vol_left, vol_right) = fixed_target_volumes
+                    .unwrap_or_else(|| cell.child_target_volumes(col_name, &cat_op, none_to_left));
 
                 let left_stats = CellStats::new(w_xy_left, w_x_left, w_y_left, vol_left);
                 let right_stats = CellStats::new(w_xy_right, w_x_right, w_y_right, vol_right);
@@ -182,32 +247,209 @@ impl ColumnSplitSearcher for CategoricalColumnSplitSearcher {
                     &left_stats,
                     &right_stats,
                     node.depth,
-                    cell.target_continuous_domain_volume(),
-                    cell.child_target_continuous_volumes(col_name, &cat_op, none_to_left),
+                    domain_volume,
+                    fixed_continuous_volumes.unwrap_or_else(|| {
+                        cell.child_target_continuous_volumes(col_name, &cat_op, none_to_left)
+                    }),
                 ) {
                     continue;
                 }
 
-                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, dataset_size);
-                if gain < restrictions.min_gain {
+                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
+                if !gain.is_finite() {
                     continue;
                 }
 
-                if gain > best_gain {
-                    best_gain = gain;
-                    best = Some(SplitPoint {
-                        col_name: col_name.to_string(),
-                        split_kind,
-                        none_to_left,
+                let canonical_children = if BOTH_ROUTES
+                    && gain >= best_gain
+                    && tie_key == CategoricalTieKey::FirstOccurrence
+                {
+                    let (mut left, mut right): (Vec<u32>, Vec<u32>) = sxy
+                        .iter()
+                        .copied()
+                        .partition(|&row| cat_op.go_left(col, row as usize, none_to_left));
+                    left.sort_unstable();
+                    right.sort_unstable();
+                    Some(
+                        if (right.as_slice(), left.as_slice()) < (left.as_slice(), right.as_slice())
+                        {
+                            (right, left)
+                        } else {
+                            (left, right)
+                        },
+                    )
+                } else {
+                    None
+                };
+                let prefer_tie = gain.total_cmp(&best_gain).is_eq()
+                    && canonical_children.as_ref().is_some_and(|children| {
+                        best_canonical_children
+                            .as_ref()
+                            .is_none_or(|best| children < best)
+                    });
+                if offer(
+                    crate::selection::CandidateView {
+                        op: &cat_op,
                         gain,
+                        none_to_left,
                         left_stats,
                         right_stats,
-                        op: Box::new(cat_op),
-                    });
+                    },
+                    prefer_tie,
+                ) {
+                    best_gain = gain;
+                    best_canonical_children = canonical_children;
+                    best = Some((t, none_to_left, gain, left_stats, right_stats));
                 }
             }
         }
 
-        best
+        best.map(
+            |(end, none_to_left, gain, left_stats, right_stats)| SplitPoint {
+                op: Box::new(CategoricalSplitOp {
+                    subset_left: cats[..=end].iter().map(|cat| cat.0).collect(),
+                }),
+                col_name: col_name.to_owned(),
+                split_kind,
+                none_to_left,
+                gain,
+                left_stats,
+                right_stats,
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::conf::target_name;
+    use crate::{Cell, ColumnSplitSearcher, DatasetView, Node, SplitRestrictions};
+    use std::sync::Arc;
+
+    use crate::PTFrame;
+
+    use arrow_array::{ArrayRef, StringArray};
+
+    use super::*;
+    use crate::dataset_view::NativeDataset;
+    use crate::dtype_plugin::DTypeRegistry;
+    use crate::loss::SplitObjective;
+
+    fn tied_categorical_setup() -> (NativeDataset, Node) {
+        let x = (
+            "x".to_owned(),
+            Arc::new(StringArray::from(vec!["c", "a", "b", "c", "a", "b"])) as ArrayRef,
+        );
+        let y = (
+            target_name("y"),
+            Arc::new(StringArray::from(vec!["n", "n", "n", "y", "y", "y"])) as ArrayRef,
+        );
+        let frame = PTFrame::from_columns([x.into(), y.into()]).unwrap();
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
+        let registry = Arc::new(DTypeRegistry::default());
+        let mut cell = Cell::new();
+        for column in dataset.columns() {
+            cell.set_rule(
+                column.name(),
+                registry
+                    .get_or_panic(column.logical_dtype())
+                    .default_rule(column, 0.0),
+            );
+        }
+        let node = Node::root(&dataset, cell);
+        (dataset, node)
+    }
+
+    #[test]
+    fn target_prefix_order_uses_the_configured_reference() {
+        let (dataset, original) = tied_categorical_setup();
+        let dataset = dataset
+            .with_measure_weights([
+                Some(vec![1.0, 1.0, 1.0, 2.0, 2.0, 2.0]),
+                None,
+                Some(vec![1.0, 1.0, 1.0, 4.0, 4.0, 4.0]),
+            ])
+            .unwrap();
+        let node = Node::root(&dataset, original.cell);
+        let column = dataset.column(&target_name("y")).unwrap();
+        for (reference, left_row, left_y) in [
+            (crate::ReferenceMeasure::Geometric, 0, 3.0),
+            (crate::ReferenceMeasure::Empirical, 3, 12.0),
+        ] {
+            let split = CategoricalColumnSplitSearcher
+                .select(
+                    &crate::column_split::ColumnScanContext {
+                        node: &node,
+                        cell: &node.cell,
+                        col: column,
+                        split_kind: SplitKind::YSplit,
+                        dataset: &dataset,
+                        loss: &crate::SplitObjective::Nll,
+                        restrictions: &SplitRestrictions::default(),
+                        max_candidate_split_points: None,
+                        context: reference.context(node.w_xy),
+                        first_occurrence: false,
+                    },
+                    Default::default(),
+                )
+                .split
+                .unwrap();
+            assert!(split.op.go_left(column, left_row, split.none_to_left));
+            assert_eq!(split.left_stats.w_y, left_y);
+        }
+    }
+
+    #[test]
+    fn default_tie_key_keeps_category_code_ordering() {
+        let (dataset, node) = tied_categorical_setup();
+        let column = dataset.column("x").unwrap();
+        let split = CategoricalColumnSplitSearcher
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col: column,
+                    split_kind: SplitKind::XSplit,
+                    dataset: &dataset,
+                    loss: &SplitObjective::Nll,
+                    restrictions: &SplitRestrictions::default(),
+                    max_candidate_split_points: Some(1),
+                    context: crate::ReferenceMeasure::Empirical.context(6.0),
+                    first_occurrence: false,
+                },
+                Default::default(),
+            )
+            .split
+            .unwrap();
+
+        assert!(split.op.go_left(column, 1, split.none_to_left));
+        assert!(!split.op.go_left(column, 0, split.none_to_left));
+    }
+
+    #[test]
+    fn first_occurrence_tie_key_starts_with_first_observed_level() {
+        let (dataset, node) = tied_categorical_setup();
+        let column = dataset.column("x").unwrap();
+        let split = CategoricalColumnSplitSearcher
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col: column,
+                    split_kind: SplitKind::XSplit,
+                    dataset: &dataset,
+                    loss: &SplitObjective::Nll,
+                    restrictions: &SplitRestrictions::default(),
+                    max_candidate_split_points: Some(1),
+                    context: crate::ReferenceMeasure::Empirical.context(6.0),
+                    first_occurrence: true,
+                },
+                Default::default(),
+            )
+            .split
+            .unwrap();
+
+        assert!(split.op.go_left(column, 0, split.none_to_left));
+        assert!(!split.op.go_left(column, 2, split.none_to_left));
     }
 }

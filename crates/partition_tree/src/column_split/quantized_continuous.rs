@@ -2,32 +2,34 @@
 //!
 //! Handles numeric columns by snapping values to bins centered on
 //! `resolution * i` and using integer-style split thresholds on the bin indices.
-use super::{ColumnSplitSearcher, clip_candidate_positions, cumsum, split_nulls};
-use crate::cell::Cell;
-use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
-use crate::loss::{CellStats, LossFunc};
-use crate::node::Node;
-use crate::split_result::{
-    QuantizedContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions,
-};
+use super::{clip_candidate_positions, cumsum, split_nulls};
+use crate::dataset_view::LogicalDType;
+use crate::loss::CellStats;
+use crate::split_result::{QuantizedContinuousSplitOp, SplitKind, SplitPoint};
 
 /// Presorted-scan split search for quantized-continuous columns.
 #[derive(Debug, Clone)]
 pub struct QuantizedContinuousColumnSplitSearcher;
 
-impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
-    fn search(
+impl super::BuiltInScanner for QuantizedContinuousColumnSplitSearcher {
+    fn scan<const BOTH_ROUTES: bool>(
         &self,
-        node: &Node,
-        cell: &Cell,
-        col: &dyn ColumnView,
-        split_kind: SplitKind,
-        dataset: &dyn DatasetView,
-        loss: &dyn LossFunc,
-        restrictions: &SplitRestrictions,
-        max_candidate_split_points: Option<usize>,
-        dataset_size: f64,
+        ctx: &super::ColumnScanContext<'_>,
+        mut offer: impl FnMut(crate::selection::CandidateView<'_>, bool) -> bool,
     ) -> Option<SplitPoint> {
+        let super::ColumnScanContext {
+            node,
+            cell,
+            col,
+            split_kind,
+            dataset,
+            loss,
+            restrictions,
+            max_candidate_split_points,
+            context,
+            ..
+        } = *ctx;
+
         let spec = match col.logical_dtype() {
             LogicalDType::QuantizedContinuous(spec) => spec,
             dtype => panic!(
@@ -95,17 +97,34 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
             return None;
         }
 
-        let candidate_weights: Vec<f64> = match split_kind {
-            SplitKind::XSplit => candidates.iter().map(|&i| weights_x[i as usize]).collect(),
-            SplitKind::YSplit => candidates.iter().map(|&i| weights_y[i as usize]).collect(),
+        let candidate_weights = match split_kind {
+            SplitKind::XSplit => weights_x,
+            SplitKind::YSplit => weights_y,
         };
-        let prefix_candidate = cumsum(&candidate_weights);
+        let prefix_candidate = cumsum(candidates.iter().map(|&i| candidate_weights[i as usize]));
+        let prefix_wxy = cumsum(sxy_some.iter().map(|&i| weights_xy[i as usize]));
 
-        let sxy_weights: Vec<f64> = sxy_some.iter().map(|&i| weights_xy[i as usize]).collect();
-        let prefix_wxy = cumsum(&sxy_weights);
+        let (candidate_total, candidate_rows, candidate_null, minimum) = match split_kind {
+            SplitKind::XSplit => (w_x_parent, sx.len(), wx_null, restrictions.min_samples_x),
+            SplitKind::YSplit => (w_y_parent, sy.len(), wy_null, restrictions.min_samples_y),
+        };
+        let mut candidate_right = super::RightMass::new(candidate_total, candidate_rows, minimum);
+        let mut joint_right =
+            super::RightMass::new(w_xy_parent, sxy.len(), restrictions.min_samples_xy);
+        let domain_volume = cell.target_continuous_domain_volume();
+        let fixed_target_volumes = cell
+            .split_keeps_target_cell(col_name)
+            .then_some((vol_parent, vol_parent));
+        let fixed_continuous_volumes = cell
+            .split_keeps_target_cell(col_name)
+            .then(|| cell.target_continuous_volume().map(|v| (v, v)));
 
-        let mut best: Option<SplitPoint> = None;
-        let mut best_gain = f64::NEG_INFINITY;
+        let mut best = None;
+        let has_nulls = sxy_some.len() != sxy.len()
+            || match split_kind {
+                SplitKind::XSplit => sx_some.len() != sx.len(),
+                SplitKind::YSplit => sy_some.len() != sy.len(),
+            };
         let tie_break_start = (candidates.len() - 1) / 2;
 
         for &none_to_left in &[true, false] {
@@ -131,17 +150,16 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
                 let threshold_idx = v1;
                 let w_candidate_left = prefix_candidate[k];
 
+                let left = w_candidate_left + if none_to_left { candidate_null } else { 0.0 };
+                let right = candidate_right.get(
+                    candidate_total - left,
+                    k + 1,
+                    if none_to_left { 0.0 } else { candidate_null },
+                    candidates.iter().map(|&i| candidate_weights[i as usize]),
+                );
                 let (w_x_left, w_x_right, w_y_left, w_y_right) = match split_kind {
-                    SplitKind::XSplit => {
-                        let wxl = w_candidate_left + if none_to_left { wx_null } else { 0.0 };
-                        let wxr = w_x_parent - wxl;
-                        (wxl, wxr, w_y_parent, w_y_parent)
-                    }
-                    SplitKind::YSplit => {
-                        let wyl = w_candidate_left + if none_to_left { wy_null } else { 0.0 };
-                        let wyr = w_y_parent - wyl;
-                        (w_x_parent, w_x_parent, wyl, wyr)
-                    }
+                    SplitKind::XSplit => (left, right, w_y_parent, w_y_parent),
+                    SplitKind::YSplit => (w_x_parent, w_x_parent, left, right),
                 };
 
                 while p_xy < sxy_some.len() {
@@ -152,16 +170,21 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
                 }
                 let w_xy_left_some = if p_xy > 0 { prefix_wxy[p_xy - 1] } else { 0.0 };
                 let w_xy_left = w_xy_left_some + if none_to_left { wxy_null } else { 0.0 };
-                let w_xy_right = w_xy_parent - w_xy_left;
+                let w_xy_right = joint_right.get(
+                    w_xy_parent - w_xy_left,
+                    p_xy,
+                    if none_to_left { 0.0 } else { wxy_null },
+                    sxy_some.iter().map(|&i| weights_xy[i as usize]),
+                );
 
                 let quantized_op = QuantizedContinuousSplitOp {
                     threshold_idx,
                     resolution,
                     k_candidate: k,
-                    p_xy,
                 };
-                let (vol_left, vol_right) =
-                    cell.child_target_volumes(col_name, &quantized_op, none_to_left);
+                let (vol_left, vol_right) = fixed_target_volumes.unwrap_or_else(|| {
+                    cell.child_target_volumes(col_name, &quantized_op, none_to_left)
+                });
 
                 let left_stats = CellStats::new(w_xy_left, w_x_left, w_y_left, vol_left);
                 let right_stats = CellStats::new(w_xy_right, w_x_right, w_y_right, vol_right);
@@ -170,68 +193,93 @@ impl ColumnSplitSearcher for QuantizedContinuousColumnSplitSearcher {
                     &left_stats,
                     &right_stats,
                     node.depth,
-                    cell.target_continuous_domain_volume(),
-                    cell.child_target_continuous_volumes(col_name, &quantized_op, none_to_left),
+                    domain_volume,
+                    fixed_continuous_volumes.unwrap_or_else(|| {
+                        cell.child_target_continuous_volumes(col_name, &quantized_op, none_to_left)
+                    }),
                 ) {
                     continue;
                 }
 
-                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, dataset_size);
-                if gain < restrictions.min_gain {
-                    continue;
-                }
-
-                if gain > best_gain
-                    || ((gain - best_gain).abs() < f64::EPSILON && k < tie_break_start)
+                let gain = loss.gain(&parent_stats, &left_stats, &right_stats, context);
+                let prefer_tie = k < tie_break_start;
+                if gain.is_finite()
+                    && (BOTH_ROUTES || has_nulls || none_to_left != prefer_tie)
+                    && offer(
+                        crate::selection::CandidateView {
+                            op: &quantized_op,
+                            none_to_left,
+                            gain,
+                            left_stats,
+                            right_stats,
+                        },
+                        prefer_tie,
+                    )
                 {
-                    best_gain = gain;
-                    best = Some(SplitPoint {
-                        col_name: col_name.to_string(),
-                        split_kind,
-                        none_to_left,
-                        gain,
-                        left_stats,
-                        right_stats,
-                        op: Box::new(quantized_op),
-                    });
+                    best = Some((quantized_op, none_to_left, gain, left_stats, right_stats));
                 }
             }
         }
 
-        best
+        best.map(
+            |(op, none_to_left, gain, left_stats, right_stats)| SplitPoint {
+                col_name: col_name.to_owned(),
+                split_kind,
+                none_to_left,
+                gain,
+                left_stats,
+                right_stats,
+                op: Box::new(op),
+            },
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset_view::{LogicalDType, PolarsDatasetView};
-    use crate::loss::ConditionalLogLoss;
+    use crate::PTFrame;
+    use crate::conf::target_name;
+    use crate::dataset_view::{LogicalDType, NativeDataset};
+    use crate::loss::SplitObjective;
     use crate::rule::DynRule;
     use crate::rules::QuantizedContinuousInterval;
-    use polars::prelude::*;
+    use crate::{Cell, ColumnSplitSearcher, DatasetView, Node, SplitRestrictions};
+    use arrow_array::{ArrayRef, Float64Array};
+    use std::sync::Arc;
 
-    fn make_test_dataset() -> PolarsDatasetView {
-        let df = DataFrame::new(vec![
-            Column::new("x1".into(), &[0.0_f64, 0.5, 1.0, 1.5, 2.0]),
-            Column::new("target__y1".into(), &[10.0_f64, 10.5, 20.0, 20.5, 21.0]),
+    fn make_test_dataset() -> NativeDataset {
+        let df = PTFrame::from_columns([
+            (
+                "x1".to_owned(),
+                Arc::new(Float64Array::from(vec![0.0_f64, 0.5, 1.0, 1.5, 2.0])) as ArrayRef,
+            ),
+            (
+                target_name("y1"),
+                Arc::new(Float64Array::from(vec![10.0_f64, 10.5, 20.0, 20.5, 21.0])) as ArrayRef,
+            ),
         ])
         .unwrap();
 
         let mut overrides = std::collections::HashMap::new();
         overrides.insert(
-            "target__y1".to_string(),
+            target_name("y1"),
             LogicalDType::quantized_continuous(0.5).unwrap(),
         );
 
-        PolarsDatasetView::try_with_dtype_overrides(&df, &overrides).unwrap()
+        NativeDataset::presorted(&df, &overrides).unwrap()
     }
 
     fn make_root_node(dataset: &dyn DatasetView) -> Node {
         let cell = Cell::new().with_rule(
-            "target__y1",
-            Box::new(QuantizedContinuousInterval::new(20, 42, 0.5, Some((20, 42)), true))
-                as Box<dyn DynRule>,
+            target_name("y1").as_str(),
+            Box::new(QuantizedContinuousInterval::new(
+                20,
+                42,
+                0.5,
+                Some((20, 42)),
+                true,
+            )) as Box<dyn DynRule>,
         );
         Node::root(dataset, cell)
     }
@@ -240,22 +288,28 @@ mod tests {
     fn quantized_continuous_split_finds_valid_split() {
         let dataset = make_test_dataset();
         let node = make_root_node(&dataset);
-        let col = dataset.column("target__y1").unwrap();
-        let loss = ConditionalLogLoss;
+        let col = dataset.column(target_name("y1").as_str()).unwrap();
+        let loss = SplitObjective::Nll;
         let restrictions = SplitRestrictions::default();
 
         let searcher = QuantizedContinuousColumnSplitSearcher;
-        let result = searcher.search(
-            &node,
-            &node.cell,
-            col,
-            SplitKind::YSplit,
-            &dataset,
-            &loss,
-            &restrictions,
-            None,
-            5.0,
-        );
+        let result = searcher
+            .select(
+                &crate::column_split::ColumnScanContext {
+                    node: &node,
+                    cell: &node.cell,
+                    col,
+                    split_kind: SplitKind::YSplit,
+                    dataset: &dataset,
+                    loss: &loss,
+                    restrictions: &restrictions,
+                    max_candidate_split_points: None,
+                    context: crate::ReferenceMeasure::Geometric.context(5.0),
+                    first_occurrence: false,
+                },
+                Default::default(),
+            )
+            .split;
 
         assert!(result.is_some(), "should find a valid split");
         let split = result.unwrap();
