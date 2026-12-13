@@ -51,7 +51,7 @@ jobs:
         with:
           working-directory: pyo3_partition_tree
           target: ${{ matrix.platform.target }}
-          args: --locked --release --strip --out dist --find-interpreter
+          args: --locked --release --strip --out dist --interpreter python3.10 python3.11 python3.12 python3.13 python3.14
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
       - name: Upload wheels
@@ -92,7 +92,7 @@ jobs:
         with:
           working-directory: pyo3_partition_tree
           target: ${{ matrix.platform.target }}
-          args: --locked --release --strip --out dist --find-interpreter
+          args: --locked --release --strip --out dist --interpreter python3.10 python3.11 python3.12 python3.13 python3.14
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: musllinux_1_2
       - name: Upload wheels
