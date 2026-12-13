@@ -6,7 +6,7 @@
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-12-13T14:18:57.580459</dc:date>
+    <dc:date>2026-12-13T14:50:43.155964</dc:date>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -37,9 +37,9 @@ L 84.957527 21.558281
 z
 " style="fill: #ffffff"/>
    </g>
-   <g clip-path="url(#p82ba4344ab)">
+   <g clip-path="url(#pfa3cb8dbeb)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAALsAAAC7CAYAAAA9kO9qAAACKUlEQVR4nO3UsQmDUABF0Zgui7lGwHUsgwPaCQFX0C38xT1ngldc3rSfx/XicfO6jp6Q8x49AJ4idjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GdNn+V6jRxT9t9/oCTmenQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROxg3Ebwpjl5lUkgAAAABJRU5ErkJggg==" id="imagebbc0bf50f3" transform="scale(1 -1) translate(0 -140.25)" x="84.75" y="-21.89952" width="140.25" height="140.25"/>
+iVBORw0KGgoAAAANSUhEUgAAALsAAAC7CAYAAAA9kO9qAAACKUlEQVR4nO3UsQmDUABF0Zgui7lGwHUsgwPaCQFX0C38xT1ngldc3rSfx/XicfO6jp6Q8x49AJ4idjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GdNn+V6jRxT9t9/oCTmenQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROxg3Ebwpjl5lUkgAAAABJRU5ErkJggg==" id="image026ce64d46" transform="scale(1 -1) translate(0 -140.25)" x="84.75" y="-21.89952" width="140.25" height="140.25"/>
    </g>
    <g id="matplotlib.axis_1">
     <g id="xtick_1">
@@ -572,9 +572,9 @@ L 299.156818 21.558281
 z
 " style="fill: #ffffff"/>
    </g>
-   <g clip-path="url(#p306ced7313)">
+   <g clip-path="url(#p1e8261792b)">
     <image xlink:href="data:image/png;base64,
-iVBORw0KGgoAAAANSUhEUgAAALsAAAC7CAYAAAA9kO9qAAACKUlEQVR4nO3UwQ2CUABEQfFgMfRkrAMLIaFHQmIsALrgH95MBXt42Wn/H+eDW83Ld/SEpOfoAXAXsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyZhen/c5ekTNb1tHT0jy7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2Mi7Gzwo/ivp+9gAAAABJRU5ErkJggg==" id="imagee8acf71814" transform="scale(1 -1) translate(0 -140.25)" x="299.25" y="-21.89952" width="140.25" height="140.25"/>
+iVBORw0KGgoAAAANSUhEUgAAALsAAAC7CAYAAAA9kO9qAAACKUlEQVR4nO3UwQ2CUABEQfFgMfRkrAMLIaFHQmIsALrgH95MBXt42Wn/H+eDW83Ld/SEpOfoAXAXsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyRA7GWInQ+xkiJ0MsZMhdjLETobYyZhen/c5ekTNb1tHT0jy7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2MsROhtjJEDsZYidD7GSInQyxkyF2Mi7Gzwo/ivp+9gAAAABJRU5ErkJggg==" id="imagea7639b6364" transform="scale(1 -1) translate(0 -140.25)" x="299.25" y="-21.89952" width="140.25" height="140.25"/>
    </g>
    <g id="matplotlib.axis_3">
     <g id="xtick_3">
@@ -925,10 +925,10 @@ z
   </g>
  </g>
  <defs>
-  <clipPath id="p82ba4344ab">
+  <clipPath id="pfa3cb8dbeb">
    <rect x="84.957527" y="21.558281" width="140.230453" height="140.230453"/>
   </clipPath>
-  <clipPath id="p306ced7313">
+  <clipPath id="p1e8261792b">
    <rect x="299.156818" y="21.558281" width="140.230453" height="140.230453"/>
   </clipPath>
  </defs>
