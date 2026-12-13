@@ -90,9 +90,20 @@ The release automation uses two different credential scopes:
 
 Configure these repository secrets in Settings > Secrets and variables > Actions:
 
-- `CRATES_IO_TOKEN` for publishing the Rust crates.
 - `PYPI_API_TOKEN` for publishing `pyo3_partition_tree`.
 - `PYPI_API_TOKEN_PARTITION_TREE` for publishing `partition_tree`.
+
+The `partition_tree` Rust crate uses crates.io trusted publishing through GitHub
+Actions OIDC. In the crate's **Settings > Trusted Publishing**, add GitHub
+publishers with owner `felipeangelimvieira`, repository `partition_tree`, and
+environment `crates-io` for each entry workflow:
+
+- `rust-crates-ci.yml` for published GitHub releases.
+- `release-on-version-change.yml` for releases from package version bumps.
+
+Configure the `crates-io` GitHub Actions environment's deployment rules in
+repository Settings > Environments. After a successful trusted publish, enable
+**Trusted Publishing Only** in the crate's settings to disable API token uploads.
 
 ## Releasing from package version bumps
 
