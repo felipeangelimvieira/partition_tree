@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>Predict with a subset of features – Partition Tree</title>
+<title>Estimator scaling – Partition Tree</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -64,7 +64,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </style>
 
 
-<script src="https://cdn.jsdelivr.net/npm/jquery@3.5.1/dist/jquery.min.js" integrity="sha384-ZvpUoO/+PpLXR1lu4jmpXWu80pZlYUAfxl5NsBMWOEPSjUn/6Z/hRTt8+pR6L4N2" crossorigin="anonymous"></script><script src="site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="site_libs/quarto-nav/quarto-nav.js"></script>
 <script src="site_libs/quarto-nav/headroom.min.js"></script>
 <script src="site_libs/clipboard/clipboard.min.js"></script>
 <script src="site_libs/quarto-search/autocomplete.umd.js"></script>
@@ -109,10 +109,36 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     "search-label": "Search"
   }
 }</script>
-<script src="https://cdn.jsdelivr.net/npm/requirejs@2.3.6/require.min.js" integrity="sha384-c9c+LnTbwQ3aujuU7ULEPVvgLs+Fn6fJUvIGTsuu1ZcCf11fiEubah0ttpca4ntM sha384-6V1/AdqZRWk1KAlWbKBlGhN7VG4iE/yAZcO6NZPMF8od0vukrvr0tg4qY6NSrItx" crossorigin="anonymous"></script>
 
-<script type="application/javascript">define('jquery', [],function() {return window.jQuery;})</script>
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
 
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -138,25 +164,29 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span class="menu-text">Get started</span></a>
   </li>  
   <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-use-cases" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Use cases</span>
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-quick-start" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Quick start</span>
     </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-use-cases">    
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-quick-start">    
         <li>
-    <a class="dropdown-item" href="./tutorials/classification.html">
+    <a class="dropdown-item" href="./quickstart/classification.html">
  <span class="dropdown-text">Classification · sklearn</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/regression.html">
- <span class="dropdown-text">Regression · sklearn</span></a>
+    <a class="dropdown-item" href="./quickstart/regression.html">
+ <span class="dropdown-text">Point regression · sklearn</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/probabilistic_regression.html">
- <span class="dropdown-text">Probabilistic regression · skpro</span></a>
+    <a class="dropdown-item" href="./quickstart/univariate.html">
+ <span class="dropdown-text">Probabilistic univariate regression · skpro</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./tutorials/treatment.html">
- <span class="dropdown-text">Sample weighting · skcausal</span></a>
+    <a class="dropdown-item" href="./quickstart/multivariate.html">
+ <span class="dropdown-text">Probabilistic multivariate regression · skcausal</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./quickstart/causal.html">
+ <span class="dropdown-text">Causal inference · skcausal</span></a>
   </li>  
     </ul>
   </li>
@@ -170,8 +200,16 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
  <span class="dropdown-text">Use your own data</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./marginal.html">
+    <a class="dropdown-item" href="./target-domain.html">
+ <span class="dropdown-text">Specify the target domain</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./marginal.qmd">
  <span class="dropdown-text">Predict with a subset of features</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./scaling.html">
+ <span class="dropdown-text">Estimator scaling</span></a>
   </li>  
     </ul>
   </li>
@@ -221,15 +259,26 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
 <!-- sidebar -->
 <!-- margin-sidebar -->
-    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
-        
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#fitting" id="toc-fitting" class="nav-link active" data-scroll-target="#fitting">Fitting</a></li>
+  <li><a href="#prediction" id="toc-prediction" class="nav-link" data-scroll-target="#prediction">Prediction</a></li>
+  <li><a href="#what-the-trees-learn" id="toc-what-the-trees-learn" class="nav-link" data-scroll-target="#what-the-trees-learn">What the trees learn</a></li>
+  <li><a href="#measurements-and-estimates" id="toc-measurements-and-estimates" class="nav-link" data-scroll-target="#measurements-and-estimates">Measurements and estimates</a></li>
+  <li><a href="#reproduce-the-benchmark" id="toc-reproduce-the-benchmark" class="nav-link" data-scroll-target="#reproduce-the-benchmark">Reproduce the benchmark</a></li>
+  </ul>
+<div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/scaling.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></nav>
     </div>
 <!-- main -->
 <main class="content" id="quarto-document-content" tabindex="-1">
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
-<h1 class="title">Predict with a subset of features</h1>
+<h1 class="title">Estimator scaling</h1>
+<p class="subtitle lead">How training rows and feature count affect fitting and prediction time</p>
 </div>
 
 
@@ -246,63 +295,60 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>Use <code>model.predict_marginal(X_observed, over=[...], reference=full_X, reference_sample_weights=weights)</code> to predict with a subset of features. This method is available on the ordinary, balancing, and Flow estimators. The reference is supplied at prediction time and can be changed for each forecast.</p>
-<p>Use pandas or Polars DataFrames with unique string column names. The reference contains all fitted feature columns. Each of those names occurs exactly once across the observed input and <code>over</code>. For each query, the method selects reference rows matching <strong>all observed values together</strong>, scores the full rows, and averages their predicted distributions. Weights are positional, default to one, and must be finite and nonnegative. Each query needs positive matching weight. Null observations match null reference values. Matching is exact, so an unseen continuous value can have no match. To average over the whole reference, pass every feature in <code>over</code> and a zero-column query frame with one index entry per requested forecast.</p>
-<p>The following classifier predicts whether a streaming session will stall. The audience counts give the same forecast as repeating the first profile 8,000 times and the second 2,000 times.</p>
-<div id="f263b7f3" class="cell" data-execution_count="1">
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partition_tree.sklearn</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">PartitionTreeClassifier</span></span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="pt-n">X</span> <span class="pt-o">=</span> <span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">(</span></span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">{</span></span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">"region"</span><span class="pt-p">:</span> <span class="pt-p">[</span><span class="pt-s2">"west"</span><span class="pt-p">]</span> <span class="pt-o">*</span> <span class="pt-mi">100</span><span class="pt-p">,</span></span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">"device"</span><span class="pt-p">:</span> <span class="pt-p">[</span><span class="pt-s2">"TV"</span><span class="pt-p">]</span> <span class="pt-o">*</span> <span class="pt-mi">50</span> <span class="pt-o">+</span> <span class="pt-p">[</span><span class="pt-s2">"phone"</span><span class="pt-p">]</span> <span class="pt-o">*</span> <span class="pt-mi">50</span><span class="pt-p">,</span></span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>        <span class="pt-s2">"network"</span><span class="pt-p">:</span> <span class="pt-p">[</span><span class="pt-s2">"broadband"</span><span class="pt-p">]</span> <span class="pt-o">*</span> <span class="pt-mi">50</span> <span class="pt-o">+</span> <span class="pt-p">[</span><span class="pt-s2">"cellular"</span><span class="pt-p">]</span> <span class="pt-o">*</span> <span class="pt-mi">50</span><span class="pt-p">,</span></span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    <span class="pt-p">}</span></span>
-<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
-<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="pt-n">y</span> <span class="pt-o">=</span> <span class="pt-p">[</span><span class="pt-s2">"ok"</span><span class="pt-p">]</span> <span class="pt-o">*</span> <span class="pt-mi">49</span> <span class="pt-o">+</span> <span class="pt-p">[</span><span class="pt-s2">"stall"</span><span class="pt-p">]</span> <span class="pt-o">+</span> <span class="pt-p">[</span><span class="pt-s2">"ok"</span><span class="pt-p">]</span> <span class="pt-o">*</span> <span class="pt-mi">44</span> <span class="pt-o">+</span> <span class="pt-p">[</span><span class="pt-s2">"stall"</span><span class="pt-p">]</span> <span class="pt-o">*</span> <span class="pt-mi">6</span></span>
-<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="pt-n">model</span> <span class="pt-o">=</span> <span class="pt-nf">PartitionTreeClassifier</span><span class="pt-p">(</span><span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-mi">8</span><span class="pt-p">,</span> <span class="pt-n">random_state</span><span class="pt-o">=</span><span class="pt-mi">42</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X</span><span class="pt-p">,</span> <span class="pt-n">y</span><span class="pt-p">)</span></span>
-<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a><span class="pt-n">audience</span> <span class="pt-o">=</span> <span class="pt-n">X</span><span class="pt-o">.</span><span class="pt-nf">drop_duplicates</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">reset_index</span><span class="pt-p">(</span><span class="pt-n">drop</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">)</span></span>
-<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a><span class="pt-n">event</span> <span class="pt-o">=</span> <span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">({</span><span class="pt-s2">"region"</span><span class="pt-p">:</span> <span class="pt-p">[</span><span class="pt-s2">"west"</span><span class="pt-p">]},</span> <span class="pt-n">index</span><span class="pt-o">=</span><span class="pt-p">[</span><span class="pt-s2">"final"</span><span class="pt-p">])</span></span>
-<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forecast</span> <span class="pt-o">=</span> <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict_marginal</span><span class="pt-p">(</span></span>
-<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">event</span><span class="pt-p">,</span></span>
-<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">over</span><span class="pt-o">=</span><span class="pt-p">[</span><span class="pt-s2">"device"</span><span class="pt-p">,</span> <span class="pt-s2">"network"</span><span class="pt-p">],</span></span>
-<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">reference</span><span class="pt-o">=</span><span class="pt-n">audience</span><span class="pt-p">,</span></span>
-<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">reference_sample_weights</span><span class="pt-o">=</span><span class="pt-p">[</span><span class="pt-mi">8000</span><span class="pt-p">,</span> <span class="pt-mi">2000</span><span class="pt-p">],</span></span>
-<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
-<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forecast</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="cell-output cell-output-display" data-execution_count="1">
+<p>In these runs, adding training rows increased fit time across all five families. Prediction time for a fixed batch changed much more with the number of features than with the number of training rows.</p>
+<p>Each panel changes one dimension of the training table. The left panels hold the feature count at 10. The right panels hold the training set at 10,000 rows. Both axes use logarithmic scales. <strong>Solid lines</strong> connect measurements. <strong>Dashed lines</strong> extend the observed trend one step beyond the measured range.</p>
+<p><a href="assets/scaling.csv">Download the full grid of timings and estimates</a></p>
+<section id="fitting" class="level2">
+<h2 class="anchored" data-anchor-id="fitting">Fitting</h2>
+<p>Fit time includes constructing a fresh estimator and calling <code>fit</code> on pandas inputs. It excludes data generation. Each tree has a limit of 16 leaves. Forests use eight trees. Flow uses four rounds, two members and <code>min_samples_split=10</code> so it can split within the small training sets.</p>
+<div id="ef493de1" class="cell" data-execution_count="1">
+<div class="cell-output cell-output-display">
 <div>
-
-
-<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
-<thead>
-<tr class="header">
-<th data-quarto-table-cell-role="th"></th>
-<th data-quarto-table-cell-role="th">ok</th>
-<th data-quarto-table-cell-role="th">stall</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<th data-quarto-table-cell-role="th">final</th>
-<td>0.96</td>
-<td>0.04</td>
-</tr>
-</tbody>
-</table>
-
+<figure class="figure">
+<p><img src="scaling_files/figure-html/cell-2-output-1.svg" class="img-fluid figure-img" alt="Fit times by training rows at 10 features and by feature count at 10,000 rows. The last point in each series is an estimate."></p>
+</figure>
 </div>
 </div>
 </div>
-<p>The <code>final</code> row is the probability of each class for this simulated audience. It is an 80%/20% mixture of the TV/broadband and phone/cellular profiles. The reference preserves their joint combinations; independently averaging device and network would describe a different population. These training profiles illustrate the operation, not held-out predictive performance.</p>
-<p>Sklearn classifiers return an indexed probability table with columns in <code>classes_</code> order. Sklearn regressors and the native distribution estimators return a row-aligned batch of laws. Skpro regressors return a labeled distribution with the same target units and probability measure as their ordinary forecasts. Quantiles are obtained from the combined CDF. The skcausal balancing estimators return conditional treatment laws.</p>
-<p>In Rust, import <code>partition_tree::predict::MarginalPredict</code> to call <code>predict_marginal_with_reference</code> on a distribution estimator. The returned batch supports the same outcome queries as the component laws.</p>
-<p>Ordinary Partition Trees and Partition Forests also support <code>predict_marginal(X_observed, over=[...])</code> without a reference. That operation follows both children at omitted feature splits and normalizes the fitted conditional masses of the reachable leaves. Use a reference whenever branch frequencies should reflect a particular population. Ordinary prediction on complete features continues to use the standard fitted predictor.</p>
-<p><a href="./api.html">API reference</a> · <a href="./data.html">Use your own data</a></p>
+</section>
+<section id="prediction" class="level2">
+<h2 class="anchored" data-anchor-id="prediction">Prediction</h2>
+<p>Every call to <code>predict_proba</code> returns conditional distributions for the same 100 held-out rows. The training set size changes on the left, while the prediction batch size stays fixed. The timings include the skpro adapter for Tree and Forest, skcausal for the balancing estimators and sklearn for Flow. These adapters return different distribution objects, so compare scaling within a family when deciding how much data to use.</p>
+<div id="75fcb310" class="cell" data-execution_count="2">
+<div class="cell-output cell-output-display">
+<div>
+<figure class="figure">
+<p><img src="scaling_files/figure-html/cell-3-output-1.svg" class="img-fluid figure-img" alt="Time to predict distributions for 100 queries as training rows or features increase. The last point in each series is an estimate."></p>
+</figure>
+</div>
+</div>
+</div>
+</section>
+<section id="what-the-trees-learn" class="level2">
+<h2 class="anchored" data-anchor-id="what-the-trees-learn">What the trees learn</h2>
+<p>All features are independent uniform draws on <span class="math inline">\([0, 1]\)</span>. Only the first feature affects the target, with independent standard normal noise <span class="math inline">\(\varepsilon\)</span>.</p>
+<p><span class="math display">\[
+Y = 3X_0 + 2\,\mathbf{1}\{X_0 \ge 0.5\}
+  + (0.1 + 0.2X_0)\varepsilon.
+\]</span></p>
+<p>The jump at 0.5 gives a strong first split. Within each half, both the mean and the spread keep changing. Each feature and the noise have separate random streams. Adding columns preserves the target and adding rows preserves the earlier observations. The benchmark checks for finite predictions and requires the average predicted mean above the threshold to exceed the average below it by more than one unit. The population gap is 3.5 units.</p>
+</section>
+<section id="measurements-and-estimates" class="level2">
+<h2 class="anchored" data-anchor-id="measurements-and-estimates">Measurements and estimates</h2>
+<p>The <a href="assets/scaling.csv">CSV</a> covers every combination of 100, 1,000 and 10,000 training rows with 1, 10, 100 and 1,000 features. After one warm-up, the benchmark records the median of three fits and three predictions for each combination. This snapshot uses the release build at <code>e5afdcd5</code> on macOS 26.5.2 arm64 with Python 3.12.11 and one worker.</p>
+<p>For each family and operation, the estimate at 100,000 rows repeats the time ratio from 1,000 to 10,000 rows at the same width. The estimate at 10,000 features uses the ratio from 100 to 1,000 features at the same row count. The far corner multiplies both ratios by the time at 10,000 rows and 1,000 features. These projections assume the same growth continues. Memory limits, caching and changes in tree shape can invalidate that assumption.</p>
+</section>
+<section id="reproduce-the-benchmark" class="level2">
+<h2 class="anchored" data-anchor-id="reproduce-the-benchmark">Reproduce the benchmark</h2>
+<p>With a release build of the native extension and <code>partition_tree[all]</code> installed, run the following from the repository root.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">RAYON_NUM_THREADS</span><span class="op">=</span>1 <span class="va">POLARS_MAX_THREADS</span><span class="op">=</span>1 <span class="va">OPENBLAS_NUM_THREADS</span><span class="op">=</span>1 <span class="va">OMP_NUM_THREADS</span><span class="op">=</span>1</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">python</span> partition_tree/benchmarks/scaling.py <span class="at">--output</span> candidate.csv</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>To refresh the charts, replace <code>partition_tree/docs/assets/scaling.csv</code> with the complete output, update the machine and revision above, then run <code>quarto render partition_tree/docs/scaling.qmd</code>.</p>
+<p>For pull requests and merge groups, Integration CI runs the same benchmark against the candidate and a compatible base on one runner. The <code>estimator-scaling</code> artifact contains the timing files. To repeat the comparison locally, run <code>python partition_tree/benchmarks/compare_scaling.py base.csv candidate.csv</code>.</p>
+<p>The check considers measured points only. It evaluates fitting and prediction separately for each family. A median candidate-to-base time ratio above 1.25 across the 12 cases flags the whole family. An individual case gets flagged if it takes over 50% longer and adds more than 10 ms. CI uses <code>--confirm</code> to rerun the flagged families or cases with the installed candidate. It fails if the same operation exceeds the same limit twice. When a compatible base is unavailable, CI publishes the candidate timings alone.</p>
 
 
+</section>
 
 </main> <!-- /main -->
 <script id="quarto-html-after-body" type="application/javascript">
@@ -786,4 +832,4 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 
 
-<footer class="footer"><div class="nav-footer"><div class="nav-footer-center"><div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/marginal.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div></div></footer></body></html>
+<footer class="footer"><div class="nav-footer"><div class="nav-footer-center"><div class="toc-actions d-sm-block d-md-none"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/scaling.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></div></div></footer></body></html>

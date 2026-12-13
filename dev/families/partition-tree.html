@@ -129,25 +129,29 @@ window.Quarto = {
 <span class="menu-text">Get started</span></a>
   </li>  
   <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-use-cases" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Use cases</span>
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-quick-start" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Quick start</span>
     </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-use-cases">    
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-quick-start">    
         <li>
-    <a class="dropdown-item" href="../tutorials/classification.html">
+    <a class="dropdown-item" href="../quickstart/classification.html">
  <span class="dropdown-text">Classification · sklearn</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../tutorials/regression.html">
- <span class="dropdown-text">Regression · sklearn</span></a>
+    <a class="dropdown-item" href="../quickstart/regression.html">
+ <span class="dropdown-text">Point regression · sklearn</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../tutorials/probabilistic_regression.html">
- <span class="dropdown-text">Probabilistic regression · skpro</span></a>
+    <a class="dropdown-item" href="../quickstart/univariate.html">
+ <span class="dropdown-text">Probabilistic univariate regression · skpro</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../tutorials/treatment.html">
- <span class="dropdown-text">Sample weighting · skcausal</span></a>
+    <a class="dropdown-item" href="../quickstart/multivariate.html">
+ <span class="dropdown-text">Probabilistic multivariate regression · skcausal</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../quickstart/causal.html">
+ <span class="dropdown-text">Causal inference · skcausal</span></a>
   </li>  
     </ul>
   </li>
@@ -161,8 +165,16 @@ window.Quarto = {
  <span class="dropdown-text">Use your own data</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="../marginal.html">
+    <a class="dropdown-item" href="../target-domain.html">
+ <span class="dropdown-text">Specify the target domain</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../marginal.qmd">
  <span class="dropdown-text">Predict with a subset of features</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../scaling.html">
+ <span class="dropdown-text">Estimator scaling</span></a>
   </li>  
     </ul>
   </li>
@@ -244,14 +256,15 @@ window.Quarto = {
 </header>
 
 
-<p>A Partition Tree grows one piecewise-constant law over covariates <span class="math inline">\(X\)</span> and outcomes <span class="math inline">\(Y\)</span>. Splits on <span class="math inline">\(X\)</span> let the distribution change with the features. Splits on <span class="math inline">\(Y\)</span> refine the conditional histogram. At prediction time it fixes the supplied <span class="math inline">\(X\)</span> and normalizes the reachable outcome cells. For continuous outcomes, each cell’s probability is spread uniformly across its outcome interval. The default split criterion is conditional log loss. Use <code>loss</code> to select <code>"balanced_log_loss"</code> or <code>"mise"</code>.</p>
+<p>A Partition Tree grows one piecewise-constant law over covariates <span class="math inline">\(X\)</span> and outcomes <span class="math inline">\(Y\)</span>. Splits on <span class="math inline">\(X\)</span> let the distribution change with the features. Splits on <span class="math inline">\(Y\)</span> refine the conditional histogram. At prediction time it fixes the supplied <span class="math inline">\(X\)</span> and normalizes the reachable outcome cells. For continuous outcomes, each cell’s probability is spread uniformly across its outcome interval. The default split criterion is conditional log loss relative to target volume. Setting <code>loss="balanced_log_loss"</code> uses the empirical target marginal for both categorical ordering and log-loss scoring. Setting <code>loss="mise"</code> selects squared-error scoring relative to target volume.</p>
 <p>Use this family for a single fitted partition you can inspect. The sklearn classifier and skpro regressor expose <code>apply_x(X)</code>, <code>apply_xy(X, y)</code>, and <code>get_leaves_info()</code>. A <a href="../families/partition-forest.html">Partition Forest</a> averages several such laws when you want to reduce sensitivity to any one partition.</p>
 <section id="tuning" class="level3">
 <h3 class="anchored" data-anchor-id="tuning">Tuning</h3>
 <ul>
+<li>Choose the highest admitted gain at each leaf with <code>split_selection="max_gain"</code> (default), or sample uniformly among admitted splits with <code>"uniform"</code>.</li>
 <li>Set <code>max_leaves</code> and <code>max_depth</code> to control overall complexity. Set <code>max_x_splits</code> to limit where the law can vary across features and <code>max_y_splits</code> to limit its outcome resolution.</li>
 <li><code>min_samples_xy</code>, <code>min_samples_x</code>, and <code>min_samples_y</code> impose distinct joint and marginal support floors. <code>min_samples_split</code> governs whether a parent can be split.</li>
-<li><code>x_split_backend="histogram"</code> limits numeric feature thresholds to a fitted grid controlled by <code>x_max_bins</code>. Use <code>"exact"</code> to search distinct numeric feature values.</li>
+<li><code>x_split_backend="histogram"</code> limits numeric feature thresholds to a fitted grid controlled by <code>x_max_bins</code>. For continuous features, the histogram search keeps bin gaps of at least machine epsilon with a representable interior midpoint. It excludes adjacent floating-point values before applying the candidate limit. Use <code>"exact"</code> to search distinct numeric feature values.</li>
 <li><code>boundaries_expansion_factor</code> pads bounded numeric support. Use <code>dtype_overrides</code> to choose continuous or quantized handling where the regressor supports it.</li>
 </ul>
 </section>
