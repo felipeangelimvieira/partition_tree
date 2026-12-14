@@ -167,10 +167,6 @@ ul.task-list li input[type="checkbox"] {
  <span class="dropdown-text">Partition Tree and Forest</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./citation.html#balancing-weights">
- <span class="dropdown-text">Balancing weights</span></a>
-  </li>  
-        <li>
     <a class="dropdown-item" href="./citation.html#python-package">
  <span class="dropdown-text">Python package</span></a>
   </li>  
@@ -218,7 +214,7 @@ Partition <em class="pt-title-accent">Tree</em>
 <section id="explore-the-models" class="level2">
 <h2 class="anchored" data-anchor-id="explore-the-models">Explore the models</h2>
 <div class="tabset-margin-container"></div><div class="panel-tabset pt-explorer">
-<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Partition Tree</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">Partition Forest</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-3-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-3" role="tab" aria-controls="tabset-1-3" aria-selected="false" href="">Balancing Partition Tree</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-4-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-4" role="tab" aria-controls="tabset-1-4" aria-selected="false" href="">Balancing Partition Forest</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-5-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-5" role="tab" aria-controls="tabset-1-5" aria-selected="false" href="">Flow Partition Tree</a></li></ul>
+<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Partition Tree</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">Partition Forest</a></li></ul>
 <div class="tab-content pt-explorer">
 <div id="tabset-1-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-1-1-tab">
 <div class="pt-model">
@@ -237,81 +233,6 @@ Partition <em class="pt-title-accent">Tree</em>
 <h4 class="anchored" data-anchor-id="partition-forest-1">Partition Forest</h4>
 <p>Fit trees on different samples of the rows, then average their predicted distributions. Each tree has an equal vote in the probability assigned to an outcome.</p>
 <p><a href="./families/partition-forest.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
-</section>
-</div>
-</div>
-<div id="tabset-1-3" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-3-tab">
-<div class="pt-model">
-<svg viewbox="0 0 310 180" aria-hidden="true"><rect x="37" y="96" width="15" height="22" fill="#317766"></rect><rect x="55" y="56" width="15" height="62" fill="#317766"></rect><rect x="73" y="88" width="15" height="30" fill="#317766"></rect><rect x="91" y="100" width="15" height="18" fill="#317766"></rect><text x="72" y="141" text-anchor="middle" fill="currentColor" font-size="13">Conditional</text><text x="155" y="95" text-anchor="middle" fill="currentColor" font-size="13">÷</text><rect x="205" y="83" width="15" height="35" fill="#bc613c"></rect><rect x="223" y="77" width="15" height="41" fill="#bc613c"></rect><rect x="241" y="87" width="15" height="31" fill="#bc613c"></rect><rect x="259" y="93" width="15" height="25" fill="#bc613c"></rect><text x="240" y="141" text-anchor="middle" fill="currentColor" font-size="13">Marginal</text></svg>
-<section id="balancing-partition-tree-1" class="level4 pt-model-copy">
-<h4 class="anchored" data-anchor-id="balancing-partition-tree-1">Balancing Partition Tree</h4>
-<p>Compare the observed treatment distribution at a given covariate value with the overall treatment distribution. The reciprocal of their density ratio gives a stabilized treatment weight.</p>
-<p><a href="./families/balancing-partition-tree.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
-</section>
-</div>
-</div>
-<div id="tabset-1-4" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-4-tab">
-<div class="pt-model">
-<svg viewbox="0 0 310 180" aria-hidden="true"><rect x="20" y="43" width="15" height="22" fill="#317766"></rect><rect x="38" y="30" width="15" height="35" fill="#317766"></rect><rect x="56" y="46" width="15" height="19" fill="#317766"></rect><rect x="74" y="53" width="15" height="12" fill="#317766"></rect><text x="55" y="88" text-anchor="middle" fill="currentColor" font-size="13">Tree 1</text><rect x="20" y="127" width="15" height="19" fill="#317766"></rect><rect x="38" y="122" width="15" height="24" fill="#317766"></rect><rect x="56" y="115" width="15" height="31" fill="#317766"></rect><rect x="74" y="132" width="15" height="14" fill="#317766"></rect><text x="55" y="169" text-anchor="middle" fill="currentColor" font-size="13">Tree 2</text><path d="M118 50l53 41 -53 42" fill="none" stroke="currentColor" stroke-width="2.5"></path><rect x="203" y="98" width="15" height="20" fill="#bc613c"></rect><rect x="221" y="88" width="15" height="30" fill="#bc613c"></rect><rect x="239" y="93" width="15" height="25" fill="#bc613c"></rect><rect x="257" y="105" width="15" height="13" fill="#bc613c"></rect><text x="238" y="141" text-anchor="middle" fill="currentColor" font-size="13">Combined ratio</text></svg>
-<section id="balancing-partition-forest-1" class="level4 pt-model-copy">
-<h4 class="anchored" data-anchor-id="balancing-partition-forest-1">Balancing Partition Forest</h4>
-<p>Combine several balancing trees that share the same treatment reference distribution to estimate treatment density ratios.</p>
-<p><a href="./families/balancing-partition-forest.html">Model guide →</a> · <a href="https://arxiv.org/abs/2602.04042">Foundational paper</a></p>
-</section>
-</div>
-</div>
-<div id="tabset-1-5" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-5-tab">
-<div class="pt-model">
-<svg viewbox="0 0 320 180" role="img" aria-labelledby="flow-mirrors-title">
-  <title id="flow-mirrors-title">Two mirror-like layers spread clustered samples into evenly spaced probability ranks.</title>
-  <defs>
-    <lineargradient id="flow-glass">
-      <stop stop-color="#317766" stop-opacity=".38"></stop>
-      <stop offset=".55" stop-color="#fff" stop-opacity=".9"></stop>
-      <stop offset="1" stop-color="#317766" stop-opacity=".18"></stop>
-    </lineargradient>
-    <marker id="flow-point" viewbox="-3 -3 6 6" refx="0" refy="0" markerwidth="5" markerheight="5" markerunits="userSpaceOnUse">
-      <circle r="3" fill="#317766"></circle>
-    </marker>
-  </defs>
-  <g fill="url(#flow-glass)" stroke="#568777">
-    <path d="M92 26l12 -8v119l-12 8z"></path>
-    <path d="M164 26l12 -8v119l-12 8z"></path>
-  </g>
-  <g fill="none" stroke="#9eb3a6" stroke-width=".8" marker-start="url(#flow-point)" marker-end="url(#flow-point)">
-  <path pathlength="100" id="flow-ray-0" d="M40 31 H98 L170 30 L245 28 H278"></path>
-  <path pathlength="100" id="flow-ray-1" d="M40 52 H98 L170 46 L245 40 H278"></path>
-  <path pathlength="100" id="flow-ray-2" d="M40 68 H98 L170 60 L245 52 H278"></path>
-  <path pathlength="100" id="flow-ray-3" d="M40 74 H98 L170 69 L245 64 H278"></path>
-  <path pathlength="100" id="flow-ray-4" d="M40 80 H98 L170 78 L245 76 H278"></path>
-  <path pathlength="100" id="flow-ray-5" d="M40 86 H98 L170 87 L245 88 H278"></path>
-  <path pathlength="100" id="flow-ray-6" d="M40 92 H98 L170 96 L245 100 H278"></path>
-  <path pathlength="100" id="flow-ray-7" d="M40 98 H98 L170 105 L245 112 H278"></path>
-  <path pathlength="100" id="flow-ray-8" d="M40 112 H98 L170 118 L245 124 H278"></path>
-  <path pathlength="100" id="flow-ray-9" d="M40 133 H98 L170 134 L245 136 H278"></path>
-  </g>
-  <g class="pt-flow-samples" fill="none" stroke="#ab4924" stroke-width="4" stroke-linecap="round">
-  <use href="#flow-ray-0"></use>
-  <use href="#flow-ray-1"></use>
-  <use href="#flow-ray-2"></use>
-  <use href="#flow-ray-3"></use>
-  <use href="#flow-ray-4"></use>
-  <use href="#flow-ray-5"></use>
-  <use href="#flow-ray-6"></use>
-  <use href="#flow-ray-7"></use>
-  <use href="#flow-ray-8"></use>
-  <use href="#flow-ray-9"></use>
-  </g>
-  <g text-anchor="middle" fill="currentColor" font-size="12">
-    <text x="40" y="164">Samples</text>
-    <text x="137" y="164">Flow layers</text>
-    <text x="277" y="164">Uniform ranks</text>
-  </g>
-</svg>
-<section id="flow-partition-tree-1" class="level4 pt-model-copy">
-<h4 class="anchored" data-anchor-id="flow-partition-tree-1">Flow Partition Tree</h4>
-<p>Start with an outcome distribution and reshape its cumulative probabilities through a sequence of monotone maps. The maps depend on the features, so different inputs can produce different predictive distributions.</p>
-<p><a href="./families/flow.html">Model guide →</a> · <a href="https://arxiv.org/pdf/2611.40079">Foundational paper</a></p>
 </section>
 </div>
 </div>

@@ -231,10 +231,6 @@ window.Quarto = {
  <span class="dropdown-text">Partition Tree and Forest</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./citation.html#balancing-weights">
- <span class="dropdown-text">Balancing weights</span></a>
-  </li>  
-        <li>
     <a class="dropdown-item" href="./citation.html#python-package">
  <span class="dropdown-text">Python package</span></a>
   </li>  
@@ -295,13 +291,13 @@ window.Quarto = {
 </header>
 
 
-<p>In these runs, adding training rows increased fit time across all five families. Prediction time for a fixed batch changed much more with the number of features than with the number of training rows.</p>
+<p>In these runs, adding training rows increased fit time across the measured families. Prediction time for a fixed batch changed much more with the number of features than with the number of training rows.</p>
 <p>Each panel changes one dimension of the training table. The left panels hold the feature count at 10. The right panels hold the training set at 10,000 rows. Both axes use logarithmic scales. <strong>Solid lines</strong> connect measurements. <strong>Dashed lines</strong> extend the observed trend one step beyond the measured range.</p>
 <p><a href="assets/scaling.csv">Download the full grid of timings and estimates</a></p>
 <section id="fitting" class="level2">
 <h2 class="anchored" data-anchor-id="fitting">Fitting</h2>
-<p>Fit time includes constructing a fresh estimator and calling <code>fit</code> on pandas inputs. It excludes data generation. Each tree has a limit of 16 leaves. Forests use eight trees. Flow uses four rounds, two members and <code>min_samples_split=10</code> so it can split within the small training sets.</p>
-<div id="97194b4f" class="cell" data-execution_count="1">
+<p>Fit time includes constructing a fresh estimator and calling <code>fit</code> on pandas inputs. It excludes data generation. Each tree has a limit of 16 leaves. Forests use eight trees.</p>
+<div id="4fb85f60" class="cell" data-execution_count="1">
 <div class="cell-output cell-output-display">
 <div>
 <figure class="figure">
@@ -313,8 +309,8 @@ window.Quarto = {
 </section>
 <section id="prediction" class="level2">
 <h2 class="anchored" data-anchor-id="prediction">Prediction</h2>
-<p>Every call to <code>predict_proba</code> returns conditional distributions for the same 100 held-out rows. The training set size changes on the left, while the prediction batch size stays fixed. The timings include the skpro adapter for Tree and Forest, skcausal for the balancing estimators and sklearn for Flow. These adapters return different distribution objects, so compare scaling within a family when deciding how much data to use.</p>
-<div id="f3e480c7" class="cell" data-execution_count="2">
+<p>Every call to <code>predict_proba</code> returns conditional distributions for the same 100 held-out rows. The training set size changes on the left, while the prediction batch size stays fixed. The timings include the skpro adapter for Tree and Forest. Compare scaling within a family when deciding how much data to use.</p>
+<div id="92f6ce06" class="cell" data-execution_count="2">
 <div class="cell-output cell-output-display">
 <div>
 <figure class="figure">
