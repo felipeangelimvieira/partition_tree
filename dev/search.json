@@ -4,7 +4,7 @@
     "href": "tutorials/treatment.html",
     "title": "Sample weighting · skcausal",
     "section": "",
-    "text": "Use partitiontree.skcausal to compare observed-treatment scores and stabilized weights on held-out records for binary treatment, continuous dose, and joint treatment. Install partitiontree[skcausal] and matplotlib to run the complete walkthrough. The customers, ad assignments, and doses are simulated below; no external data are needed. The task is to assess sample weights and observed covariate balance, not estimate an ad effect."
+    "text": "Use partitiontree.skcausal to compare observed-treatment scores and stabilized weights on held-out records for binary treatment, continuous dose, and joint treatment. Install partition-tree[skcausal] and matplotlib to run the complete walkthrough. The customers, ad assignments, and doses are simulated below; no external data are needed. The task is to assess sample weights and observed covariate balance, not estimate an ad effect."
   },
   {
     "objectID": "tutorials/treatment.html#binary-exposure-score-the-actual-assignment",
@@ -46,7 +46,7 @@
     "href": "tutorials/regression.html",
     "title": "Regression · sklearn",
     "section": "",
-    "text": "Use partitiontree.sklearn to compare observed and predicted disease progression, then inspect three patients. Install partitiontree[sklearn] and matplotlib for the complete walkthrough. The dataset is bundled with scikit-learn; no download is needed. This example teaches prediction and evaluation on benchmark data, not clinical decision-making."
+    "text": "Use partitiontree.sklearn to compare observed and predicted disease progression, then inspect three patients. Install partition-tree[sklearn] and matplotlib for the complete walkthrough. The dataset is bundled with scikit-learn; no download is needed. This example teaches prediction and evaluation on benchmark data, not clinical decision-making."
   },
   {
     "objectID": "tutorials/regression.html#read-the-prediction-for-one-row",
@@ -88,7 +88,7 @@
     "href": "tutorials/classification.html",
     "title": "Classification · sklearn",
     "section": "",
-    "text": "Use partitiontree.sklearn to follow the same held-out specimens through two classifiers. Install partitiontree[sklearn] and matplotlib to run the complete walkthrough. The datasets are bundled with scikit-learn; no download is needed. This is a benchmark-data demonstration of prediction and evaluation, not a clinical decision study."
+    "text": "Use partitiontree.sklearn to follow the same held-out specimens through two classifiers. Install partition-tree[sklearn] and matplotlib to run the complete walkthrough. The datasets are bundled with scikit-learn; no download is needed. This is a benchmark-data demonstration of prediction and evaluation, not a clinical decision study."
   },
   {
     "objectID": "tutorials/classification.html#read-the-prediction-for-one-row",
@@ -137,14 +137,14 @@
     "href": "start.html",
     "title": "Estimate the chance of a late delivery",
     "section": "",
-    "text": "Use Python 3.11–3.13 and install the probabilistic regression interface:\npython -m pip install \"partitiontree[skpro]\""
+    "text": "Use Python 3.11–3.13 and install the probabilistic regression interface:\npython -m pip install \"partition-tree[skpro]\""
   },
   {
     "objectID": "start.html#install",
     "href": "start.html#install",
     "title": "Estimate the chance of a late delivery",
     "section": "",
-    "text": "Use Python 3.11–3.13 and install the probabilistic regression interface:\npython -m pip install \"partitiontree[skpro]\""
+    "text": "Use Python 3.11–3.13 and install the probabilistic regression interface:\npython -m pip install \"partition-tree[skpro]\""
   },
   {
     "objectID": "start.html#fit-predict-and-inspect",
@@ -186,7 +186,7 @@
     "href": "quickstart/univariate.html",
     "title": "Probabilistic univariate regression · skpro",
     "section": "",
-    "text": "python -m pip install \"partitiontree[skpro]\" matplotlib"
+    "text": "python -m pip install \"partition-tree[skpro]\" matplotlib"
   },
   {
     "objectID": "quickstart/univariate.html#prepare-data",
@@ -228,7 +228,7 @@
     "href": "quickstart/multivariate.html",
     "title": "Probabilistic multivariate regression · skcausal",
     "section": "",
-    "text": "python -m pip install \"partitiontree[skcausal]\" matplotlib"
+    "text": "python -m pip install \"partition-tree[skcausal]\" matplotlib"
   },
   {
     "objectID": "quickstart/multivariate.html#prepare-data",
@@ -270,7 +270,7 @@
     "href": "quickstart/causal.html",
     "title": "Causal inference · skcausal",
     "section": "",
-    "text": "python -m pip install \"partitiontree[skcausal]\" matplotlib"
+    "text": "python -m pip install \"partition-tree[skcausal]\" matplotlib"
   },
   {
     "objectID": "quickstart/causal.html#prepare-data",
@@ -459,7 +459,7 @@
     "href": "citation.html#python-package",
     "title": "Citation",
     "section": "Python package",
-    "text": "Python package\nCite the Partition Tree software repository to credit the implementation. Include the package version used in your methods or software environment description. You can retrieve it with:\nfrom importlib.metadata import version\n\nprint(version(\"partitiontree\"))\n@misc{partition_tree,\n  title        = {{Partition Tree}: Python package},\n  author       = {Angelim, Felipe},\n  howpublished = {Software},\n  url          = {https://github.com/felipeangelimvieira/partition_tree}\n}\nFor an unreleased checkout, also report the Git commit used."
+    "text": "Python package\nCite the Partition Tree software repository to credit the implementation. Include the package version used in your methods or software environment description. You can retrieve it with:\nfrom importlib.metadata import version\n\nprint(version(\"partition-tree\"))\n@misc{partition_tree,\n  title        = {{Partition Tree}: Python package},\n  author       = {Angelim, Felipe},\n  howpublished = {Software},\n  url          = {https://github.com/felipeangelimvieira/partition_tree}\n}\nFor an unreleased checkout, also report the Git commit used."
   },
   {
     "objectID": "estimators.html",
@@ -536,7 +536,7 @@
     "href": "quickstart/classification.html",
     "title": "Classification · sklearn",
     "section": "",
-    "text": "python -m pip install \"partitiontree[sklearn]\" matplotlib"
+    "text": "python -m pip install \"partition-tree[sklearn]\" matplotlib"
   },
   {
     "objectID": "quickstart/classification.html#prepare-data",
@@ -557,7 +557,7 @@
     "href": "quickstart/classification.html#fit",
     "title": "Classification · sklearn",
     "section": "Fit",
-    "text": "Fit\n\nmodel.fit(X_train, y_train)\n\nPartitionTreeClassifier()In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.PartitionTreeClassifieriFitted\n        \n            \n                Parameters\n                \n\n\n\n\n\n\n\n\n\n\nmax_leaves\nNone\n\n\n\n\nboundaries_expansion_factor\n0.0\n\n\n\n\nmin_samples_xy\n0.0\n\n\n\n\nmin_samples_x\n1.0\n\n\n\n\nmin_samples_y\n1.0\n\n\n\n\nmin_gain\n0.0\n\n\n\n\nmin_volume_fraction\n0.0\n\n\n\n\nmax_depth\nNone\n\n\n\n\nmin_samples_split\n2.0\n\n\n\n\nmax_candidate_split_points\nNone\n\n\n\n\nx_split_backend\n'histogram'\n\n\n\n\nx_max_bins\n256\n\n\n\n\nloss\nNone\n\n\n\n\nrandom_state\n42\n\n\n\n\ndtype_overrides\nNone\n\n\n\n\nmax_x_splits\nNone\n\n\n\n\nmax_y_splits\nNone\n\n\n\n\nn_jobs\nNone\n\n\n\n\ncol_subsample_per_node\nNone\n\n\n\n\nrow_subsampling_per_tree\nNone\n\n\n\n\nrow_subsampling_per_tree_with_replacement\nTrue\n\n\n\n\nsplit_selection\n'max_gain'\n\n\n\n\n            \n        \n    \n        \n            \n                Fitted attributes\n                \n\n\n\nName\nType\nValue\n\n\nclasses_\nndarray[int64](3,)\n[0,1,2]\n\n\nlabel_encoder_\nLabelEncoder\nLabelEncoder()\n\n\npartition_tree_\nPyPartitionTree\n&lt;pyo3_partiti...x77a0620841d0&gt;"
+    "text": "Fit\n\nmodel.fit(X_train, y_train)\n\nPartitionTreeClassifier()In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.PartitionTreeClassifieriFitted\n        \n            \n                Parameters\n                \n\n\n\n\n\n\n\n\n\n\nmax_leaves\nNone\n\n\n\n\nboundaries_expansion_factor\n0.0\n\n\n\n\nmin_samples_xy\n0.0\n\n\n\n\nmin_samples_x\n1.0\n\n\n\n\nmin_samples_y\n1.0\n\n\n\n\nmin_gain\n0.0\n\n\n\n\nmin_volume_fraction\n0.0\n\n\n\n\nmax_depth\nNone\n\n\n\n\nmin_samples_split\n2.0\n\n\n\n\nmax_candidate_split_points\nNone\n\n\n\n\nx_split_backend\n'histogram'\n\n\n\n\nx_max_bins\n256\n\n\n\n\nloss\nNone\n\n\n\n\nrandom_state\n42\n\n\n\n\ndtype_overrides\nNone\n\n\n\n\nmax_x_splits\nNone\n\n\n\n\nmax_y_splits\nNone\n\n\n\n\nn_jobs\nNone\n\n\n\n\ncol_subsample_per_node\nNone\n\n\n\n\nrow_subsampling_per_tree\nNone\n\n\n\n\nrow_subsampling_per_tree_with_replacement\nTrue\n\n\n\n\nsplit_selection\n'max_gain'\n\n\n\n\n            \n        \n    \n        \n            \n                Fitted attributes\n                \n\n\n\nName\nType\nValue\n\n\nclasses_\nndarray[int64](3,)\n[0,1,2]\n\n\nlabel_encoder_\nLabelEncoder\nLabelEncoder()\n\n\npartition_tree_\nPyPartitionTree\n&lt;pyo3_partiti...x7b05b03941d0&gt;"
   },
   {
     "objectID": "quickstart/classification.html#predict",
@@ -585,7 +585,7 @@
     "href": "quickstart/regression.html",
     "title": "Point regression · sklearn",
     "section": "",
-    "text": "python -m pip install \"partitiontree[skpro]\" matplotlib"
+    "text": "python -m pip install \"partition-tree[skpro]\" matplotlib"
   },
   {
     "objectID": "quickstart/regression.html#prepare-data",
@@ -606,7 +606,7 @@
     "href": "quickstart/regression.html#fit",
     "title": "Point regression · sklearn",
     "section": "Fit",
-    "text": "Fit\n\nmodel.fit(X_train, y_train)\n\nPartitionTreeRegressor()In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.PartitionTreeRegressoriFitted\n        \n            \n                Parameters\n                \n\n\n\n\n\n\n\n\n\n\nmax_leaves\nNone\n\n\n\n\nboundaries_expansion_factor\n0.1\n\n\n\n\nmin_samples_xy\n0.0\n\n\n\n\nmin_samples_x\n1.0\n\n\n\n\nmin_samples_y\n1.0\n\n\n\n\nmin_gain\n0.0\n\n\n\n\nmin_volume_fraction\n0.1\n\n\n\n\nmax_depth\nNone\n\n\n\n\nmin_samples_split\n2.0\n\n\n\n\nmax_candidate_split_points\nNone\n\n\n\n\nx_split_backend\n'histogram'\n\n\n\n\nx_max_bins\n256\n\n\n\n\nloss\nNone\n\n\n\n\nrandom_state\n42\n\n\n\n\ndtype_overrides\n'auto'\n\n\n\n\nmax_x_splits\nNone\n\n\n\n\nmax_y_splits\nNone\n\n\n\n\nn_jobs\nNone\n\n\n\n\ncol_subsample_per_node\nNone\n\n\n\n\nrow_subsampling_per_tree\nNone\n\n\n\n\nrow_subsampling_per_tree_with_replacement\nTrue\n\n\n\n\nsplit_selection\n'max_gain'\n\n\n\n\n            \n        \n    \n        \n            \n                Fitted attributes\n                \n\n\n\nName\nType\nValue\n\n\nfeature_names_in_\nndarray[object](1,)\n['distance']\n\n\nn_features_in_\nint\n1\n\n\npartition_tree_\nPyPartitionTree\n&lt;pyo3_partiti...x7adf72210030&gt;"
+    "text": "Fit\n\nmodel.fit(X_train, y_train)\n\nPartitionTreeRegressor()In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.PartitionTreeRegressoriFitted\n        \n            \n                Parameters\n                \n\n\n\n\n\n\n\n\n\n\nmax_leaves\nNone\n\n\n\n\nboundaries_expansion_factor\n0.1\n\n\n\n\nmin_samples_xy\n0.0\n\n\n\n\nmin_samples_x\n1.0\n\n\n\n\nmin_samples_y\n1.0\n\n\n\n\nmin_gain\n0.0\n\n\n\n\nmin_volume_fraction\n0.1\n\n\n\n\nmax_depth\nNone\n\n\n\n\nmin_samples_split\n2.0\n\n\n\n\nmax_candidate_split_points\nNone\n\n\n\n\nx_split_backend\n'histogram'\n\n\n\n\nx_max_bins\n256\n\n\n\n\nloss\nNone\n\n\n\n\nrandom_state\n42\n\n\n\n\ndtype_overrides\n'auto'\n\n\n\n\nmax_x_splits\nNone\n\n\n\n\nmax_y_splits\nNone\n\n\n\n\nn_jobs\nNone\n\n\n\n\ncol_subsample_per_node\nNone\n\n\n\n\nrow_subsampling_per_tree\nNone\n\n\n\n\nrow_subsampling_per_tree_with_replacement\nTrue\n\n\n\n\nsplit_selection\n'max_gain'\n\n\n\n\n            \n        \n    \n        \n            \n                Fitted attributes\n                \n\n\n\nName\nType\nValue\n\n\nfeature_names_in_\nndarray[object](1,)\n['distance']\n\n\nn_features_in_\nint\n1\n\n\npartition_tree_\nPyPartitionTree\n&lt;pyo3_partiti...x728118c10030&gt;"
   },
   {
     "objectID": "quickstart/regression.html#predict",
@@ -669,7 +669,7 @@
     "href": "scaling.html#reproduce-the-benchmark",
     "title": "Estimator scaling",
     "section": "Reproduce the benchmark",
-    "text": "Reproduce the benchmark\nWith a release build of the native extension and partitiontree[all] installed, run the following from the repository root.\nexport RAYON_NUM_THREADS=1 POLARS_MAX_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1\npython partition_tree/benchmarks/scaling.py --output candidate.csv\nTo refresh the charts, replace partition_tree/docs/assets/scaling.csv with the complete output, update the machine and revision above, then run quarto render partition_tree/docs/scaling.qmd.\nFor pull requests and merge groups, Integration CI runs the same benchmark against the candidate and a compatible base on one runner. The estimator-scaling artifact contains the timing files. To repeat the comparison locally, run python partition_tree/benchmarks/compare_scaling.py base.csv candidate.csv.\nThe check considers measured points only. It evaluates fitting and prediction separately for each family. A median candidate-to-base time ratio above 1.25 across the 12 cases flags the whole family. An individual case gets flagged if it takes over 50% longer and adds more than 10 ms. CI uses --confirm to rerun the flagged families or cases with the installed candidate. It fails if the same operation exceeds the same limit twice. When a compatible base is unavailable, CI publishes the candidate timings alone."
+    "text": "Reproduce the benchmark\nWith a release build of the native extension and partition-tree[all] installed, run the following from the repository root.\nexport RAYON_NUM_THREADS=1 POLARS_MAX_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1\npython partition_tree/benchmarks/scaling.py --output candidate.csv\nTo refresh the charts, replace partition_tree/docs/assets/scaling.csv with the complete output, update the machine and revision above, then run quarto render partition_tree/docs/scaling.qmd.\nFor pull requests and merge groups, Integration CI runs the same benchmark against the candidate and a compatible base on one runner. The estimator-scaling artifact contains the timing files. To repeat the comparison locally, run python partition_tree/benchmarks/compare_scaling.py base.csv candidate.csv.\nThe check considers measured points only. It evaluates fitting and prediction separately for each family. A median candidate-to-base time ratio above 1.25 across the 12 cases flags the whole family. An individual case gets flagged if it takes over 50% longer and adds more than 10 ms. CI uses --confirm to rerun the flagged families or cases with the installed candidate. It fails if the same operation exceeds the same limit twice. When a compatible base is unavailable, CI publishes the candidate timings alone."
   },
   {
     "objectID": "target-domain.html",
@@ -697,7 +697,7 @@
     "href": "target-domain.html#sklearn-classifiers",
     "title": "Specify the target domain",
     "section": "sklearn classifiers",
-    "text": "sklearn classifiers\nPass class labels to PartitionTreeClassifier or PartitionForestClassifier. The classifier treats the target as categorical, including numeric class labels. An explicit target-domain override is unnecessary.\n\nlabels = pd.Series([\"local\", \"local\", \"regional\", \"regional\", \"express\", \"express\"],\n                   name=\"service\")\nclassifier = sklearn.PartitionTreeClassifier()\nclassifier.fit(X, labels)\n\nPartitionTreeClassifier()In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.PartitionTreeClassifieriFitted\n        \n            \n                Parameters\n                \n\n\n\n\n\n\n\n\n\n\nmax_leaves\nNone\n\n\n\n\nboundaries_expansion_factor\n0.0\n\n\n\n\nmin_samples_xy\n0.0\n\n\n\n\nmin_samples_x\n1.0\n\n\n\n\nmin_samples_y\n1.0\n\n\n\n\nmin_gain\n0.0\n\n\n\n\nmin_volume_fraction\n0.0\n\n\n\n\nmax_depth\nNone\n\n\n\n\nmin_samples_split\n2.0\n\n\n\n\nmax_candidate_split_points\nNone\n\n\n\n\nx_split_backend\n'histogram'\n\n\n\n\nx_max_bins\n256\n\n\n\n\nloss\nNone\n\n\n\n\nrandom_state\n42\n\n\n\n\ndtype_overrides\nNone\n\n\n\n\nmax_x_splits\nNone\n\n\n\n\nmax_y_splits\nNone\n\n\n\n\nn_jobs\nNone\n\n\n\n\ncol_subsample_per_node\nNone\n\n\n\n\nrow_subsampling_per_tree\nNone\n\n\n\n\nrow_subsampling_per_tree_with_replacement\nTrue\n\n\n\n\nsplit_selection\n'max_gain'\n\n\n\n\n            \n        \n    \n        \n            \n                Fitted attributes\n                \n\n\n\nName\nType\nValue\n\n\nclasses_\nndarray[object](3,)\n['express','local','regional']\n\n\nlabel_encoder_\nLabelEncoder\nLabelEncoder()\n\n\npartition_tree_\nPyPartitionTree\n&lt;pyo3_partiti...x70a29c77c6b0&gt;"
+    "text": "sklearn classifiers\nPass class labels to PartitionTreeClassifier or PartitionForestClassifier. The classifier treats the target as categorical, including numeric class labels. An explicit target-domain override is unnecessary.\n\nlabels = pd.Series([\"local\", \"local\", \"regional\", \"regional\", \"express\", \"express\"],\n                   name=\"service\")\nclassifier = sklearn.PartitionTreeClassifier()\nclassifier.fit(X, labels)\n\nPartitionTreeClassifier()In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.PartitionTreeClassifieriFitted\n        \n            \n                Parameters\n                \n\n\n\n\n\n\n\n\n\n\nmax_leaves\nNone\n\n\n\n\nboundaries_expansion_factor\n0.0\n\n\n\n\nmin_samples_xy\n0.0\n\n\n\n\nmin_samples_x\n1.0\n\n\n\n\nmin_samples_y\n1.0\n\n\n\n\nmin_gain\n0.0\n\n\n\n\nmin_volume_fraction\n0.0\n\n\n\n\nmax_depth\nNone\n\n\n\n\nmin_samples_split\n2.0\n\n\n\n\nmax_candidate_split_points\nNone\n\n\n\n\nx_split_backend\n'histogram'\n\n\n\n\nx_max_bins\n256\n\n\n\n\nloss\nNone\n\n\n\n\nrandom_state\n42\n\n\n\n\ndtype_overrides\nNone\n\n\n\n\nmax_x_splits\nNone\n\n\n\n\nmax_y_splits\nNone\n\n\n\n\nn_jobs\nNone\n\n\n\n\ncol_subsample_per_node\nNone\n\n\n\n\nrow_subsampling_per_tree\nNone\n\n\n\n\nrow_subsampling_per_tree_with_replacement\nTrue\n\n\n\n\nsplit_selection\n'max_gain'\n\n\n\n\n            \n        \n    \n        \n            \n                Fitted attributes\n                \n\n\n\nName\nType\nValue\n\n\nclasses_\nndarray[object](3,)\n['express','local','regional']\n\n\nlabel_encoder_\nLabelEncoder\nLabelEncoder()\n\n\npartition_tree_\nPyPartitionTree\n&lt;pyo3_partiti...x7772a721c6b0&gt;"
   },
   {
     "objectID": "target-domain.html#skcausal-conditional-densities",
@@ -725,7 +725,7 @@
     "href": "tutorials/probabilistic_regression.html",
     "title": "Probabilistic regression · skpro",
     "section": "",
-    "text": "How likely is each shipment to miss a 35-minute deadline? Use partitiontree.skpro to fit conditional distributions, select a shipment by ID, and query its arrival time. Install partitiontree[skpro] and matplotlib to run the complete walkthrough. The shipments below are simulated independently with a fixed seed; they are not recorded operational deliveries. Route distance shifts the mean and rain increases the spread, giving us a known distribution for checking the forecasts.\nimport numpy as np\nimport pandas as pd\n\nfrom partitiontree import skpro\n\nrng = np.random.default_rng(1607)\n\n\ndef shipments(n, prefix):\n    route_km = rng.uniform(2, 18, n)\n    rain = rng.integers(0, 2, n)\n    minutes = 14 + 1.5 * route_km + (3 + 4 * rain) * rng.uniform(-1, 1, n)\n    index = pd.Index([f\"{prefix}-{i}\" for i in range(n)], name=\"shipment\")\n    X = pd.DataFrame({\"route_km\": route_km, \"rain\": rain}, index=index)\n    y = pd.DataFrame({\"minutes\": minutes}, index=index)\n    return X, y\n\n\nX_train, y_train = shipments(1600, \"train\")\nX_test, y_test = shipments(400, \"test\")\nshipment_id = \"test-7\"\ndeadline = 35"
+    "text": "How likely is each shipment to miss a 35-minute deadline? Use partitiontree.skpro to fit conditional distributions, select a shipment by ID, and query its arrival time. Install partition-tree[skpro] and matplotlib to run the complete walkthrough. The shipments below are simulated independently with a fixed seed; they are not recorded operational deliveries. Route distance shifts the mean and rain increases the spread, giving us a known distribution for checking the forecasts.\nimport numpy as np\nimport pandas as pd\n\nfrom partitiontree import skpro\n\nrng = np.random.default_rng(1607)\n\n\ndef shipments(n, prefix):\n    route_km = rng.uniform(2, 18, n)\n    rain = rng.integers(0, 2, n)\n    minutes = 14 + 1.5 * route_km + (3 + 4 * rain) * rng.uniform(-1, 1, n)\n    index = pd.Index([f\"{prefix}-{i}\" for i in range(n)], name=\"shipment\")\n    X = pd.DataFrame({\"route_km\": route_km, \"rain\": rain}, index=index)\n    y = pd.DataFrame({\"minutes\": minutes}, index=index)\n    return X, y\n\n\nX_train, y_train = shipments(1600, \"train\")\nX_test, y_test = shipments(400, \"test\")\nshipment_id = \"test-7\"\ndeadline = 35"
   },
   {
     "objectID": "tutorials/probabilistic_regression.html#read-the-forecast-for-one-shipment",
