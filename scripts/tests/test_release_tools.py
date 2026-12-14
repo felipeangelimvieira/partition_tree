@@ -39,7 +39,7 @@ class ReleasePlanTest(unittest.TestCase):
 
     def test_no_change_or_unrelated_manifest_edit(self):
         path = Path("partition_tree/pyproject.toml")
-        path.write_text(path.read_text() + 'name = "partitiontree"\n')
+        path.write_text(path.read_text() + 'name = "partition-tree"\n')
         self.assertEqual(release_plan(self.baseline, self.commit()), {})
 
     def test_single_and_coordinated_bumps(self):

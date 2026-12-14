@@ -1,5 +1,5 @@
 [project]
-name = "partitiontree"
+name = "partition-tree"
 version = "0.1.0"
 description = "Partition Trees for Probabilistic Tasks"
 authors = [ {name = "felipeangelimvieira", email = "felipeangelim@gmail.com"} ]
@@ -23,12 +23,12 @@ sklearn = [
     "pandas>=2.2.3,<3.0.0",
     "scipy>=1.11",
 ]
-skpro = ["partitiontree[sklearn]", "skpro>=2.9.0,<3.0.0"]
-skcausal = ["partitiontree[skpro]", "skcausal>=0.1.1"]
-all = ["partitiontree[sklearn,skpro,skcausal]"]
-benchmarks = ["partitiontree[all]", "catboost>=1.2.10", "xgboost>=3.2.0", "tqdm>=4.67.1,<5.0.0", "snakeviz>=2.2.2,<3.0.0"]
+skpro = ["partition-tree[sklearn]", "skpro>=2.9.0,<3.0.0"]
+skcausal = ["partition-tree[skpro]", "skcausal>=0.1.1"]
+all = ["partition-tree[sklearn,skpro,skcausal]"]
+benchmarks = ["partition-tree[all]", "catboost>=1.2.10", "xgboost>=3.2.0", "tqdm>=4.67.1,<5.0.0", "snakeviz>=2.2.2,<3.0.0"]
 dev = [
-    "partitiontree[all]",
+    "partition-tree[all]",
     "pytest>=8.3.5,<9.0.0",
     "ipykernel>=6.29.0",
     "matplotlib>=3.9.0",
@@ -36,7 +36,7 @@ dev = [
     "nbformat>=5.10.0",
 ]
 docs = [
-    "partitiontree[all]",
+    "partition-tree[all]",
     "Pygments>=2.19,<3",
     "jupyter>=1.1.0",
     "PyYAML>=6.0.0",

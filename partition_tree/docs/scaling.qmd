@@ -116,7 +116,7 @@ Memory limits, caching and changes in tree shape can invalidate that assumption.
 
 ## Reproduce the benchmark
 
-With a release build of the native extension and `partitiontree[all]` installed,
+With a release build of the native extension and `partition-tree[all]` installed,
 run the following from the repository root.
 
 ```bash

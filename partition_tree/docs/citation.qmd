@@ -53,7 +53,7 @@ or software environment description. You can retrieve it with:
 ```python
 from importlib.metadata import version
 
-print(version("partitiontree"))
+print(version("partition-tree"))
 ```
 
 ```bibtex

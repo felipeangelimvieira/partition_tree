@@ -257,7 +257,7 @@ jobs:
       - name: Install documentation dependencies from PyPI
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "partitiontree[docs]==$VERSION"
+          python -m pip install "partition-tree[docs]==$VERSION"
 
       - name: Set PYTHONPATH
         run: echo "PYTHONPATH=$GITHUB_WORKSPACE/partition_tree/src" >> "$GITHUB_ENV"

@@ -3,7 +3,7 @@ title: "Causal inference · skcausal"
 ---
 
 ```sh
-python -m pip install "partitiontree[skcausal]" matplotlib
+python -m pip install "partition-tree[skcausal]" matplotlib
 ```
 
 ## Prepare data

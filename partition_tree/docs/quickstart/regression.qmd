@@ -3,7 +3,7 @@ title: "Point regression · sklearn"
 ---
 
 ```sh
-python -m pip install "partitiontree[skpro]" matplotlib
+python -m pip install "partition-tree[skpro]" matplotlib
 ```
 
 ## Prepare data
