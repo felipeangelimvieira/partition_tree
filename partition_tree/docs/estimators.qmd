@@ -1,6 +1,8 @@
 ---
 title: "Estimator Guide"
 aliases:
+  - /families/balancing-partition-tree.html
+  - /families/balancing-partition-forest.html
   - /families/flow.html
 ---
 
@@ -16,7 +18,7 @@ same family through different prediction interfaces.
 | Class labels | `partitiontree.sklearn` classifiers | Predicted labels and probabilities for each class | [Classification](tutorials/classification.qmd) |
 | Numeric point predictions | `partitiontree.sklearn` regressors | Conditional mean for each row | [Regression](tutorials/regression.qmd) |
 | Uncertainty and event probabilities | `partitiontree.skpro` regressors | Predictive distributions, quantiles, and intervals | [Probabilistic regression](tutorials/probabilistic_regression.qmd) |
-| Treatment density and sample weighting | `partitiontree.skcausal` density estimators | Density, mass, or a stabilized density ratio at supplied treatments, depending on family | [Sample weighting](tutorials/treatment.qmd) |
+| Treatment density and sample weighting | `partitiontree.skcausal` density estimators | Conditional density or mass at supplied treatments | [Sample weighting](tutorials/treatment.qmd) |
 
 For fitting your own table, see [Use your own data](data.qmd). The
 [API reference](api.qmd) gives constructor defaults and method signatures.
@@ -30,8 +32,6 @@ continuous or declared quantized.
 |---|---|---|---|
 | [Partition Tree](families/partition-tree.qmd) | Yes | Yes / Yes | Conditional law; numeric, categorical, or joint treatment |
 | [Partition Forest](families/partition-forest.qmd) | Yes | Yes / Yes | Conditional law; numeric, categorical, or joint treatment |
-| [Balancing Partition Tree](families/balancing-partition-tree.qmd) | — | — | Stabilized ratio; numeric, categorical, or joint treatment |
-| [Balancing Partition Forest](families/balancing-partition-forest.qmd) | — | — | Stabilized ratio; numeric, categorical, or joint treatment |
 
 ### Starting points and tradeoffs
 
@@ -42,14 +42,7 @@ continuous or declared quantized.
   partition. It averages member laws, with more trees to fit and evaluate.
   Compare it with the single tree on held-out data; averaging is no guarantee
   of a better result on your task.
-- **Start with a Balancing Partition Tree for stabilized treatment weighting**
-  when the quantity you need is the conditional treatment law relative to its
-  empirical marginal. Its positive fitted ratio can be inverted to obtain a
-  stabilized weight under conditional normalization. A Balancing Partition
-  Forest combines several balancing trees; its aggregation and normalization
-  choices affect the resulting ratios.
 
-An ordinary treatment density and a balancing ratio have different meanings.
 Follow the [sample weighting guide](tutorials/treatment.qmd) to construct weights
 and assess overlap and balance. Select models with held-out predictions and the
 metric relevant to your use case, rather than assuming one family is best.
@@ -72,11 +65,3 @@ examples for that framework.
 - [`sklearn.PartitionForestRegressor`](api.qmd#sklearn-partitionforestregressor) · [Regression](tutorials/regression.qmd)
 - [`skpro.PartitionForestRegressor`](api.qmd#skpro-partitionforestregressor) · [Probabilistic regression](tutorials/probabilistic_regression.qmd)
 - [`skcausal.PartitionForestDensity`](api.qmd#skcausal-partitionforestdensity) · [Treatment](tutorials/treatment.qmd)
-
-### [Balancing Partition Tree](families/balancing-partition-tree.qmd)
-
-- [`skcausal.BalancingPartitionTreeDensity`](api.qmd#skcausal-balancingpartitiontreedensity) · [Treatment](tutorials/treatment.qmd)
-
-### [Balancing Partition Forest](families/balancing-partition-forest.qmd)
-
-- [`skcausal.BalancingPartitionForestDensity`](api.qmd#skcausal-balancingpartitionforestdensity) · [Treatment](tutorials/treatment.qmd)

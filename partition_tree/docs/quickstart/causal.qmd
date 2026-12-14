@@ -29,72 +29,10 @@ Choose one constructor; every hyperparameter is set to its default.
 
 ::: {.panel-tabset}
 
-### Balancing tree
-
-```{python}
-#| eval: true
-model = pt.BalancingPartitionTreeDensity(
-    max_exploration_rounds=2,
-    min_samples_xy=0.0,
-    min_gain=0.0,
-    max_depth=None,
-    max_leaves=None,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_samples_split=0.0,
-    loss=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=None,
-    max_candidate_split_points=None,
-    random_state=None,
-    dtype_overrides=None,
-    x_max_bins=256,
-    y_max_bins=256,
-    normalization='conditional',
-    max_x_splits='sqrt2',
-    max_y_splits='sqrt4',
-    n_jobs=None,
-    split_selection='max_gain',
-)
-```
-
-### Balancing forest
-
-```{python}
-#| eval: false
-model = pt.BalancingPartitionForestDensity(
-    n_estimators=100,
-    max_exploration_rounds=2,
-    min_samples_xy=0.0,
-    min_gain=0.0,
-    max_depth=None,
-    max_leaves=None,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_samples_split=0.0,
-    loss=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=None,
-    max_candidate_split_points=None,
-    random_state=None,
-    dtype_overrides=None,
-    x_max_bins=256,
-    y_max_bins=256,
-    normalization='conditional',
-    mean='arithmetic',
-    max_x_splits='sqrt2',
-    max_y_splits='sqrt4',
-    n_jobs=None,
-    split_selection='max_gain',
-)
-```
-
 ### Conditional tree
 
 ```{python}
-#| eval: false
+#| eval: true
 model = pt.PartitionTreeDensity(
     estimator=sklearn.PartitionTreeClassifier(
         max_leaves=None,
@@ -167,23 +105,17 @@ model.fit(X_train, t_train)
 
 ## Predict
 
-Balancing models return `p(t | X) / p(t)`; conditional models return `p(t | X)`.
+The conditional models return the probability of the observed assignment, `p(t | X)`.
 
 ```{python}
-score = np.asarray(model.predict_density(X_test, t_test)).ravel()
+observed_probability = np.asarray(model.predict_density(X_test, t_test)).ravel()
 marginal = t_train["treated"].value_counts(normalize=True)
 observed_marginal = t_test["treated"].astype(object).map(marginal).to_numpy(dtype=float)
-is_balancing = isinstance(
-    model, (pt.BalancingPartitionTreeDensity, pt.BalancingPartitionForestDensity)
-)
-observed_probability = score * observed_marginal if is_balancing else score
 if not (np.isfinite(observed_probability) & (observed_probability > 0)).all():
     raise ValueError("Inspect invalid treatment probabilities before weighting.")
 weights = observed_marginal / observed_probability
 all_treated = pd.DataFrame({"treated": pd.Categorical([True] * len(X_test))}, index=X_test.index)
 propensity = np.asarray(model.predict_density(X_test, all_treated)).ravel()
-if is_balancing:
-    propensity = propensity * marginal[True]
 predictions = pd.DataFrame({
     "probability_treated": propensity,
     "observed_treatment_probability": observed_probability,

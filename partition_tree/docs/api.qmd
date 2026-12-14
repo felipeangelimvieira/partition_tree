@@ -4,8 +4,7 @@ title: "Python API reference"
 
 See the [Estimator Guide](estimators.qmd) for model selection and task links.
 The signatures below show the Python adapter defaults. The sklearn and skpro
-regressors with the same name are separate classes. For causal weighting
-with Balancing Partition Tree or Forest, use the skcausal density adapter.
+regressors with the same name are separate classes. For causal weighting, see
 [Stabilized treatment weighting](tutorials/treatment.qmd).
 
 ## Input conventions
@@ -31,8 +30,7 @@ numbers and categories.
 - **skcausal estimators** take pandas DataFrames for both covariates `X` and
   observed treatments `t`. Supply one treatment row per feature row. For a
   joint treatment, each column describes a coordinate of the same treatment
-  tuple. Keep the names and types used at fit. The balancing adapters also
-  accept Polars DataFrames. See [balancing input data](#balancing-input-data).
+  tuple. Keep the names and types used at fit.
 - Pair training and evaluation rows in order. Sample weights, where exposed,
   supply one weight per fitting row. Check the exact fit signature below for
   the spelling and availability of weights and validation data.
@@ -63,9 +61,7 @@ measurement precision is known.
 
 For a geometric law, a continuous density has units of inverse outcome
 volume. A probability mass is dimensionless. On a quantized coordinate,
-density is atom mass divided by the bin width. For Balancing laws, density
-is relative to the weighted empirical target marginal. Multiply it by the
-marginal mass of the atom to obtain the conditional probability.
+density is atom mass divided by the bin width.
 
 The sklearn Tree and Forest classifiers accept discrete class labels, including
 integer-valued floats. Fitting on continuous targets raises a `ValueError`.
@@ -90,8 +86,7 @@ mixing marginal laws preserves this input contract.
   has three times the weight of a column with one. Categorical candidates are
   ordered prefixes. Distinct null routes count separately when a participating
   row has a missing value. Projected outcome cuts each have one route.
-  Selected gains determine which leaf splits next. Balancing uses uniform
-  sampling for exploitation and keeps its budgeted exploration schedule.
+  Selected gains determine which leaf splits next.
   With fixed data, column order, configuration and seed, uniform search replays
   across worker counts. When a split budget runs out, choices condition on
   the remaining eligible kind. Changing the native model’s `split_selection`
@@ -130,8 +125,7 @@ mixing marginal laws preserves this input contract.
   lie in `(0, 1]`. Target split eligibility follows the target growth limits.
 - Bin limits select candidate thresholds. Partition Tree and Partition Forest
   expose `x_split_backend="exact"` for a distinct-value scan of ordered
-  numeric features. Balancing accepts `None` on either bin axis for exact
-  search there.
+  numeric features.
 - `n_jobs`, where exposed, scopes native tree work to a reusable Rayon
   pool. `None` uses the current pool, a positive integer sets its size, and
   `-1` uses available CPUs. Forest members and their split scans share that
@@ -460,8 +454,8 @@ Both queries return a DataFrame indexed by `order-1`, with target column `days`.
 
 ## `partitiontree.skcausal`
 
-Follow the [treatment tutorial](tutorials/treatment.qmd) for a direct
-comparison of conditional treatment probabilities and stabilized ratios.
+Follow the [treatment tutorial](tutorials/treatment.qmd) to compute stabilized
+weights from conditional treatment probabilities.
 `fit(X, t)` returns the fitted estimator. `predict_density(X, t)` returns a
 NumPy array of shape `(n_queries, 1)` with one score per paired row. For a
 joint treatment, the score is for the full treatment tuple.
@@ -470,8 +464,7 @@ For a conditional adapter, pass an unfitted `estimator` to configure
 the underlying model. Use the corresponding skpro regressor for numeric
 treatment and the sklearn classifier for categorical treatment. For a joint
 fit, use the corresponding skpro regressor even when the tuple contains
-categorical coordinates. The two Balancing adapters accept their model
-parameters directly.
+categorical coordinates.
 
 Categorical treatment scores are class probabilities. Numeric Tree and
 Forest adapters evaluate interval densities per unit of treatment, including
@@ -498,99 +491,6 @@ Supports scalar numerical or categorical treatment, and joint treatment with num
 Constructor arguments and defaults match [`PartitionTreeDensity`](#skcausal-partitiontreedensity).
 
 Supports scalar numerical or categorical treatment, and joint treatment with numeric and categorical coordinates. See the framework methods above.
-
-### BalancingPartitionTreeDensity {#skcausal-balancingpartitiontreedensity}
-
-[Balancing Partition Tree guide](families/balancing-partition-tree.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
-
-```python
-from partitiontree.skcausal import BalancingPartitionTreeDensity
-
-BalancingPartitionTreeDensity(
-    max_exploration_rounds=2,
-    min_samples_xy=0.0,
-    min_gain=0.0,
-    max_depth=None,
-    max_leaves=None,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_samples_split=0.0,
-    loss=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=None,
-    max_candidate_split_points=None,
-    random_state=None,
-    dtype_overrides=None,
-    x_max_bins=256,
-    y_max_bins=256,
-    normalization="conditional",
-    max_x_splits="sqrt2",
-    max_y_splits="sqrt4",
-    n_jobs=None,
-    split_selection="max_gain",
-)
-```
-
-Returns the stabilized ratio with respect to the empirical treatment marginal. Accepts numeric, categorical, and joint treatments.
-
-- `predict_proba(X)` returns piecewise density-ratio distributions with public treatment names and category values.
-- `predict_marginal(X, *, over, reference, reference_sample_weights=None)` returns normalized treatment laws for the supplied reference.
-
-### BalancingPartitionForestDensity {#skcausal-balancingpartitionforestdensity}
-
-[Balancing Partition Forest guide](families/balancing-partition-forest.qmd) · [Treatment tutorial](tutorials/treatment.qmd)
-
-```python
-from partitiontree.skcausal import BalancingPartitionForestDensity
-
-BalancingPartitionForestDensity(
-    n_estimators=100,
-    max_exploration_rounds=2,
-    min_samples_xy=0.0,
-    min_gain=0.0,
-    max_depth=None,
-    max_leaves=None,
-    min_samples_x=1.0,
-    min_samples_y=1.0,
-    min_samples_split=0.0,
-    loss=None,
-    row_subsampling_per_tree=None,
-    row_subsampling_per_tree_with_replacement=True,
-    col_subsample_per_node=None,
-    max_candidate_split_points=None,
-    random_state=None,
-    dtype_overrides=None,
-    x_max_bins=256,
-    y_max_bins=256,
-    normalization="conditional",
-    mean="arithmetic",
-    max_x_splits="sqrt2",
-    max_y_splits="sqrt4",
-    n_jobs=None,
-    split_selection="max_gain",
-)
-```
-
-Returns the stabilized ratio with respect to the empirical treatment marginal. Accepts numeric, categorical, and joint treatments.
-
-- `predict_proba(X)` returns piecewise density-ratio distributions with public treatment names and category values.
-- `predict_marginal(X, *, over, reference, reference_sample_weights=None)` returns normalized treatment laws for the supplied reference.
-
-### Balancing input data {#balancing-input-data}
-
-Both balancing adapters accept pandas and Polars DataFrames for covariates
-and treatments. Covariate frames can mix floating-point and integer columns
-with string labels, including pandas object and categorical columns and Polars
-String, Categorical, and Enum columns. Keep the fitted column names and types
-when predicting. Missing covariate values and nullable integers are supported,
-including integers above `2**53`. Polars integer columns used in fitting,
-direct prediction, or a marginal reference must have type `Int32` or `Int64`.
-
-Treatment columns support nulls in fitting and paired prediction. Use a
-nullable column with the corresponding treatment dtype, including when every
-query value in that column is null. Each row still contributes one paired
-score. Null treatments follow the fitted native model's routing.
 
 ## Marginal prediction
 

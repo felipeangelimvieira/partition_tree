@@ -103,22 +103,11 @@ joint.fit(X, t)
 Tree and forest densities support joint targets.
 Give features and targets distinct column names.
 
-## skcausal balancing models
-
-Pass the mapping directly to `BalancingPartitionTreeDensity` or
-`BalancingPartitionForestDensity`:
-
-```{python}
-balancing = skcausal.BalancingPartitionTreeDensity(dtype_overrides=joint_domains)
-balancing.fit(X, t)
-# Or: skcausal.BalancingPartitionForestDensity(dtype_overrides=joint_domains)
-```
-
 ## Automatic inference
 
 Ordinary tree and forest regressors default to `dtype_overrides="auto"`, which
 infers numeric target resolution from observed values and repeated occupancy.
-Balancing models default to `None`. To request inference for a
+To request inference for a
 particular column, use `dtype_overrides={"minutes": "auto"}`. Prefer an explicit
 resolution when you know how the target was recorded.
 

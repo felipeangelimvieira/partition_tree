@@ -3,8 +3,7 @@ title: "Citation"
 ---
 
 If you use Partition Tree in research, cite the package and the paper describing
-the method you use. For work using both ordinary partition models and balancing
-weights, cite both papers.
+the method you use.
 
 ## Partition Tree and Forest
 
@@ -22,25 +21,6 @@ Alessandro Leite (2026),
   primaryClass  = {cs.LG},
   doi           = {10.48550/arXiv.2602.04042},
   url           = {https://arxiv.org/abs/2602.04042}
-}
-```
-
-## Balancing weights
-
-For Balancing Partition Tree and Balancing Partition Forest treatment weights,
-cite Felipe Angelim and Alessandro Leite (2026),
-[Balancing Partition Forest for Causal Weighting](https://arxiv.org/abs/2611.23524).
-
-```bibtex
-@misc{angelim2026balancingpartitionforest,
-  title         = {Balancing Partition Forest for Causal Weighting},
-  author        = {Angelim, Felipe and Leite, Alessandro},
-  year          = {2026},
-  eprint        = {2611.23524},
-  archivePrefix = {arXiv},
-  primaryClass  = {stat.ME},
-  doi           = {10.48550/arXiv.2611.23524},
-  url           = {https://arxiv.org/abs/2611.23524}
 }
 ```
 

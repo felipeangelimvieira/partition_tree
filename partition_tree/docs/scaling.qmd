@@ -32,8 +32,6 @@ times = pd.read_csv("assets/scaling.csv")
 styles = {
     "tree": ("Tree", "#006d60", "o"),
     "forest": ("Forest", "#255bb0", "s"),
-    "balancing": ("Balancing tree", "#bf4a02", "^"),
-    "balancing-forest": ("Balancing forest", "#8d3885", "D"),
 }
 
 
@@ -71,7 +69,7 @@ plot_times("fit_ms")
 Every call to `predict_proba` returns conditional distributions for the same
 100 held-out rows. The training set size changes on the left, while the
 prediction batch size stays fixed. The timings include the skpro adapter for
-Tree and Forest and skcausal for the balancing estimators.
+Tree and Forest.
 Compare scaling within a family when deciding how much data to use.
 
 ```{python}

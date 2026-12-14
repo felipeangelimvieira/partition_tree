@@ -34,36 +34,4 @@ Fit trees on different samples of the rows, then average their predicted distrib
 :::
 ::::
 
-### Balancing Partition Tree
-
-:::: {.pt-model}
-```{=html}
-<svg viewBox="0 0 310 180" aria-hidden="true"><rect x="37" y="96" width="15" height="22" fill="#317766"/><rect x="55" y="56" width="15" height="62" fill="#317766"/><rect x="73" y="88" width="15" height="30" fill="#317766"/><rect x="91" y="100" width="15" height="18" fill="#317766"/><text x="72" y="141" text-anchor="middle" fill="currentColor" font-size="13">Conditional</text><text x="155" y="95" text-anchor="middle" fill="currentColor" font-size="13">÷</text><rect x="205" y="83" width="15" height="35" fill="#bc613c"/><rect x="223" y="77" width="15" height="41" fill="#bc613c"/><rect x="241" y="87" width="15" height="31" fill="#bc613c"/><rect x="259" y="93" width="15" height="25" fill="#bc613c"/><text x="240" y="141" text-anchor="middle" fill="currentColor" font-size="13">Marginal</text></svg>
-```
-
-::: {.pt-model-copy}
-#### Balancing Partition Tree
-
-Compare the observed treatment distribution at a given covariate value with the overall treatment distribution. The reciprocal of their density ratio gives a stabilized treatment weight.
-
-[Model guide →](families/balancing-partition-tree.qmd) · [Foundational paper](https://arxiv.org/abs/2602.04042)
-:::
-::::
-
-### Balancing Partition Forest
-
-:::: {.pt-model}
-```{=html}
-<svg viewBox="0 0 310 180" aria-hidden="true"><rect x="20" y="43" width="15" height="22" fill="#317766"/><rect x="38" y="30" width="15" height="35" fill="#317766"/><rect x="56" y="46" width="15" height="19" fill="#317766"/><rect x="74" y="53" width="15" height="12" fill="#317766"/><text x="55" y="88" text-anchor="middle" fill="currentColor" font-size="13">Tree 1</text><rect x="20" y="127" width="15" height="19" fill="#317766"/><rect x="38" y="122" width="15" height="24" fill="#317766"/><rect x="56" y="115" width="15" height="31" fill="#317766"/><rect x="74" y="132" width="15" height="14" fill="#317766"/><text x="55" y="169" text-anchor="middle" fill="currentColor" font-size="13">Tree 2</text><path d="M118 50l53 41 -53 42" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="203" y="98" width="15" height="20" fill="#bc613c"/><rect x="221" y="88" width="15" height="30" fill="#bc613c"/><rect x="239" y="93" width="15" height="25" fill="#bc613c"/><rect x="257" y="105" width="15" height="13" fill="#bc613c"/><text x="238" y="141" text-anchor="middle" fill="currentColor" font-size="13">Combined ratio</text></svg>
-```
-
-::: {.pt-model-copy}
-#### Balancing Partition Forest
-
-Combine several balancing trees that share the same treatment reference distribution to estimate treatment density ratios.
-
-[Model guide →](families/balancing-partition-forest.qmd) · [Foundational paper](https://arxiv.org/abs/2602.04042)
-:::
-::::
-
 :::::
