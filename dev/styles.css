@@ -125,16 +125,3 @@ main .btn {
 @media (max-width: 680px) {
   .pt-model { grid-template-columns: 1fr; padding: .25rem; }
 }
-.pt-flow-samples {
-  stroke-dasharray: 0 110;
-  stroke-dashoffset: -100;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .tab-pane.active .pt-flow-samples {
-    animation: pt-flow-transport 4.5s ease-in-out both;
-  }
-  @keyframes pt-flow-transport {
-    0%, 12% { stroke-dashoffset: 0; }
-    90%, 100% { stroke-dashoffset: -100; }
-  }
-}
