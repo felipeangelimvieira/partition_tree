@@ -24,25 +24,25 @@ Choose the extra that matches your task, or install `partition-tree[all]` for al
 
 ## Quick start
 
-Two routes average 2.5 days per delivery, but regional delivery times vary more. How often will each route miss a three-day deadline?
+Use a Partition Forest to compare two delivery routes. Both routes average 2.5 days per delivery, but regional delivery times vary more. How often will each route miss a three-day deadline?
 
 ```python
 import numpy as np
 import pandas as pd
-from partitiontree.skpro import PartitionTreeRegressor
+from partitiontree.skpro import PartitionForestRegressor
 
 rng = np.random.default_rng(42)
 X = pd.DataFrame({"regional": rng.integers(0, 2, 1200)})
 half_width = np.where(X["regional"] == 1, 1.2, 0.4)
 y = pd.DataFrame({"days": 2.5 + rng.uniform(-1, 1, len(X)) * half_width})
 
-tree = PartitionTreeRegressor(random_state=42)
-tree.fit(X, y)
+forest = PartitionForestRegressor(random_state=42)
+forest.fit(X, y)
 
 orders = pd.DataFrame({"regional": [0, 1]}, index=["Local", "Regional"])
-delivery = tree.predict_proba(orders)
+delivery = forest.predict_proba(orders)
 print(pd.DataFrame({
-    "mean_days": tree.predict(orders)["days"],
+    "mean_days": forest.predict(orders)["days"],
     "p_late": 1 - delivery.cdf(3)["days"],
 }).round(2))
 ```
@@ -50,10 +50,10 @@ print(pd.DataFrame({
 ```text
           mean_days  p_late
 Local          2.52    0.00
-Regional       2.47    0.29
+Regional       2.47    0.28
 ```
 
-The regional route has a slightly shorter predicted mean, yet about **29%** of regional deliveries are expected to arrive late. The cumulative distribution function `cdf(3)` gives the probability of arriving within three days. Subtracting it from one gives the probability of missing the deadline.
+The regional route has a slightly shorter predicted mean, yet about **28%** of regional deliveries are expected to arrive late. The cumulative distribution function `cdf(3)` gives the probability of arriving within three days. Subtracting it from one gives the probability of missing the deadline.
 
 [Fit a model to your own data](https://partitiontree.com/data.html) or [compare estimator families](https://partitiontree.com/estimators.html).
 
