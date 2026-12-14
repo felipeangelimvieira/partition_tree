@@ -202,10 +202,6 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
  <span class="dropdown-text">Partition Tree and Forest</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./citation.html#balancing-weights">
- <span class="dropdown-text">Balancing weights</span></a>
-  </li>  
-        <li>
     <a class="dropdown-item" href="./citation.html#python-package">
  <span class="dropdown-text">Python package</span></a>
   </li>  
@@ -236,7 +232,6 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
    
   <ul>
   <li><a href="#partition-tree-and-forest" id="toc-partition-tree-and-forest" class="nav-link active" data-scroll-target="#partition-tree-and-forest">Partition Tree and Forest</a></li>
-  <li><a href="#balancing-weights" id="toc-balancing-weights" class="nav-link" data-scroll-target="#balancing-weights">Balancing weights</a></li>
   <li><a href="#python-package" id="toc-python-package" class="nav-link" data-scroll-target="#python-package">Python package</a></li>
   </ul>
 <div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/citation.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></nav>
@@ -263,7 +258,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>If you use Partition Tree in research, cite the package and the paper describing the method you use. For work using both ordinary partition models and balancing weights, cite both papers.</p>
+<p>If you use Partition Tree in research, cite the package and the paper describing the method you use.</p>
 <section id="partition-tree-and-forest" class="level2">
 <h2 class="anchored" data-anchor-id="partition-tree-and-forest">Partition Tree and Forest</h2>
 <p>For Partition Tree and Partition Forest methods, cite Felipe Angelim and Alessandro Leite (2026), <a href="https://arxiv.org/abs/2602.04042">Partition Tree: Conditional Density Estimation over General Outcome Spaces</a>.</p>
@@ -278,32 +273,18 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">url</span>           = {https://arxiv.org/abs/2602.04042}</span>
 <span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
-<section id="balancing-weights" class="level2">
-<h2 class="anchored" data-anchor-id="balancing-weights">Balancing weights</h2>
-<p>For Balancing Partition Tree and Balancing Partition Forest treatment weights, cite Felipe Angelim and Alessandro Leite (2026), <a href="https://arxiv.org/abs/2611.23524">Balancing Partition Forest for Causal Weighting</a>.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bibtex code-with-copy"><code class="sourceCode bibtex"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="va">@misc</span>{<span class="ot">angelim2026balancingpartitionforest</span>,</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">title</span>         = {Balancing Partition Forest for Causal Weighting},</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">author</span>        = {Angelim, Felipe and Leite, Alessandro},</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">year</span>          = {2026},</span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">eprint</span>        = {2611.23524},</span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">archivePrefix</span> = {arXiv},</span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">primaryClass</span>  = {stat.ME},</span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>  <span class="dt">doi</span>           = {10.48550/arXiv.2611.23524},</span>
-<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">url</span>           = {https://arxiv.org/abs/2611.23524}</span>
-<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-</section>
 <section id="python-package" class="level2">
 <h2 class="anchored" data-anchor-id="python-package">Python package</h2>
 <p>Cite the <a href="https://github.com/felipeangelimvieira/partition_tree">Partition Tree software repository</a> to credit the implementation. Include the package version used in your methods or software environment description. You can retrieve it with:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">importlib.metadata</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">version</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nb">print</span><span class="pt-p">(</span><span class="pt-nf">version</span><span class="pt-p">(</span><span class="pt-s2">"partition-tree"</span><span class="pt-p">))</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bibtex code-with-copy"><code class="sourceCode bibtex"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="va">@misc</span>{<span class="ot">partition_tree</span>,</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">title</span>        = {{Partition Tree}: Python package},</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">author</span>       = {Angelim, Felipe},</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">howpublished</span> = {Software},</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">url</span>          = {https://github.com/felipeangelimvieira/partition_tree}</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">importlib.metadata</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">version</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pt-nb">print</span><span class="pt-p">(</span><span class="pt-nf">version</span><span class="pt-p">(</span><span class="pt-s2">"partition-tree"</span><span class="pt-p">))</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode bibtex code-with-copy"><code class="sourceCode bibtex"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="va">@misc</span>{<span class="ot">partition_tree</span>,</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">title</span>        = {{Partition Tree}: Python package},</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">author</span>       = {Angelim, Felipe},</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">howpublished</span> = {Software},</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">url</span>          = {https://github.com/felipeangelimvieira/partition_tree}</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>}</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>For an unreleased checkout, also report the Git commit used.</p>
 
 

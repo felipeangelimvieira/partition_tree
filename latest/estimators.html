@@ -167,10 +167,6 @@ ul.task-list li input[type="checkbox"] {
  <span class="dropdown-text">Partition Tree and Forest</span></a>
   </li>  
         <li>
-    <a class="dropdown-item" href="./citation.html#balancing-weights">
- <span class="dropdown-text">Balancing weights</span></a>
-  </li>  
-        <li>
     <a class="dropdown-item" href="./citation.html#python-package">
  <span class="dropdown-text">Python package</span></a>
   </li>  
@@ -209,9 +205,6 @@ ul.task-list li input[type="checkbox"] {
   <ul class="collapse">
   <li><a href="#partition-tree" id="toc-partition-tree" class="nav-link" data-scroll-target="#partition-tree">Partition Tree</a></li>
   <li><a href="#partition-forest" id="toc-partition-forest" class="nav-link" data-scroll-target="#partition-forest">Partition Forest</a></li>
-  <li><a href="#balancing-partition-tree" id="toc-balancing-partition-tree" class="nav-link" data-scroll-target="#balancing-partition-tree">Balancing Partition Tree</a></li>
-  <li><a href="#balancing-partition-forest" id="toc-balancing-partition-forest" class="nav-link" data-scroll-target="#balancing-partition-forest">Balancing Partition Forest</a></li>
-  <li><a href="#flow-partition-tree" id="toc-flow-partition-tree" class="nav-link" data-scroll-target="#flow-partition-tree">Flow Partition Tree</a></li>
   </ul></li>
   </ul>
 <div class="toc-actions"><ul><li><a href="https://github.com/felipeangelimvieira/partition_tree/issues/new" class="toc-action"><i class="bi bi-github"></i>Report an issue</a></li><li><a href="https://github.com/felipeangelimvieira/partition_tree/blob/main/estimators.qmd" class="toc-action"><i class="bi empty"></i>View source</a></li></ul></div></nav>
@@ -272,7 +265,7 @@ ul.task-list li input[type="checkbox"] {
 <tr class="even">
 <td>Treatment density and sample weighting</td>
 <td><code>partitiontree.skcausal</code> density estimators</td>
-<td>Density, mass, or a stabilized density ratio at supplied treatments, depending on family</td>
+<td>Conditional density or mass at supplied treatments</td>
 <td><a href="./tutorials/treatment.html">Sample weighting</a></td>
 </tr>
 </tbody>
@@ -281,7 +274,7 @@ ul.task-list li input[type="checkbox"] {
 </section>
 <section id="choose-an-estimator-family" class="level2">
 <h2 class="anchored" data-anchor-id="choose-an-estimator-family">2. Choose an estimator family</h2>
-<p>The support below describes the public Python adapters. A numeric target can be continuous or declared quantized; Flow requires a scalar numeric target.</p>
+<p>The support below describes the public Python adapters. A numeric target can be continuous or declared quantized.</p>
 <table class="caption-top table">
 <thead>
 <tr class="header">
@@ -304,24 +297,6 @@ ul.task-list li input[type="checkbox"] {
 <td>Yes / Yes</td>
 <td>Conditional law; numeric, categorical, or joint treatment</td>
 </tr>
-<tr class="odd">
-<td><a href="./families/balancing-partition-tree.html">Balancing Partition Tree</a></td>
-<td>—</td>
-<td>—</td>
-<td>Stabilized ratio; numeric, categorical, or joint treatment</td>
-</tr>
-<tr class="even">
-<td><a href="./families/balancing-partition-forest.html">Balancing Partition Forest</a></td>
-<td>—</td>
-<td>—</td>
-<td>Stabilized ratio; numeric, categorical, or joint treatment</td>
-</tr>
-<tr class="odd">
-<td><a href="./families/flow.html">Flow Partition Tree</a></td>
-<td>—</td>
-<td>Scalar / Scalar</td>
-<td>Conditional law; scalar numeric treatment</td>
-</tr>
 </tbody>
 </table>
 <section id="starting-points-and-tradeoffs" class="level3">
@@ -329,10 +304,8 @@ ul.task-list li input[type="checkbox"] {
 <ul>
 <li><strong>Start with Partition Tree</strong> for classification or a numeric outcome when you want a single partition to inspect. It fits a piecewise-constant conditional law; depth, leaf limits, and outcome splits control its resolution.</li>
 <li><strong>Try Partition Forest</strong> when predictions depend too much on one fitted partition. It averages member laws, with more trees to fit and evaluate. Compare it with the single tree on held-out data; averaging is no guarantee of a better result on your task.</li>
-<li><strong>Try Flow</strong> for a scalar numeric outcome when you want to fit a sequence of conditional CDF transformations. Rounds and members add fitting work and tuning choices. Use its validation settings to select how many rounds to keep.</li>
-<li><strong>Start with a Balancing Partition Tree for stabilized treatment weighting</strong> when the quantity you need is the conditional treatment law relative to its empirical marginal. Its positive fitted ratio can be inverted to obtain a stabilized weight under conditional normalization. A Balancing Partition Forest combines several balancing trees; its aggregation and normalization choices affect the resulting ratios.</li>
 </ul>
-<p>An ordinary treatment density and a balancing ratio have different meanings. Follow the <a href="./tutorials/treatment.html">sample weighting guide</a> to construct weights and assess overlap and balance. Select models with held-out predictions and the metric relevant to your use case, rather than assuming one family is best.</p>
+<p>Follow the <a href="./tutorials/treatment.html">sample weighting guide</a> to construct weights and assess overlap and balance. Select models with held-out predictions and the metric relevant to your use case, rather than assuming one family is best.</p>
 </section>
 </section>
 <section id="public-python-adapters" class="level2">
@@ -354,26 +327,6 @@ ul.task-list li input[type="checkbox"] {
 <li><a href="./api.html#sklearn-partitionforestregressor"><code>sklearn.PartitionForestRegressor</code></a> · <a href="./tutorials/regression.html">Regression</a></li>
 <li><a href="./api.html#skpro-partitionforestregressor"><code>skpro.PartitionForestRegressor</code></a> · <a href="./tutorials/probabilistic_regression.html">Probabilistic regression</a></li>
 <li><a href="./api.html#skcausal-partitionforestdensity"><code>skcausal.PartitionForestDensity</code></a> · <a href="./tutorials/treatment.html">Treatment</a></li>
-</ul>
-</section>
-<section id="balancing-partition-tree" class="level3">
-<h3 class="anchored" data-anchor-id="balancing-partition-tree"><a href="./families/balancing-partition-tree.html">Balancing Partition Tree</a></h3>
-<ul>
-<li><a href="./api.html#skcausal-balancingpartitiontreedensity"><code>skcausal.BalancingPartitionTreeDensity</code></a> · <a href="./tutorials/treatment.html">Treatment</a></li>
-</ul>
-</section>
-<section id="balancing-partition-forest" class="level3">
-<h3 class="anchored" data-anchor-id="balancing-partition-forest"><a href="./families/balancing-partition-forest.html">Balancing Partition Forest</a></h3>
-<ul>
-<li><a href="./api.html#skcausal-balancingpartitionforestdensity"><code>skcausal.BalancingPartitionForestDensity</code></a> · <a href="./tutorials/treatment.html">Treatment</a></li>
-</ul>
-</section>
-<section id="flow-partition-tree" class="level3">
-<h3 class="anchored" data-anchor-id="flow-partition-tree"><a href="./families/flow.html">Flow Partition Tree</a></h3>
-<ul>
-<li><a href="./api.html#sklearn-flowpartitiontreeregressor"><code>sklearn.FlowPartitionTreeRegressor</code></a> · <a href="./tutorials/regression.html">Regression</a></li>
-<li><a href="./api.html#skpro-flowpartitiontreeregressor"><code>skpro.FlowPartitionTreeRegressor</code></a> · <a href="./tutorials/probabilistic_regression.html">Probabilistic regression</a></li>
-<li><a href="./api.html#skcausal-flowpartitiontreedensity"><code>skcausal.FlowPartitionTreeDensity</code></a> · <a href="./tutorials/treatment.html">Treatment</a></li>
 </ul>
 
 
