@@ -26,8 +26,7 @@ data. See [support and generalization](data.qmd#check-support-and-generalization
 ## sklearn and skpro regressors
 
 Pass the override to the regressor before fitting. This template works for
-`PartitionTreeRegressor`, `PartitionForestRegressor`, and
-`FlowPartitionTreeRegressor` in either interface:
+`PartitionTreeRegressor` and `PartitionForestRegressor` in either interface.
 
 ```{python}
 import pandas as pd
@@ -45,12 +44,10 @@ Choose any of these constructors with the same `dtype_overrides=domains`:
 
 | Interface | Constructors |
 |---|---|
-| `sklearn` | `PartitionTreeRegressor`, `PartitionForestRegressor`, `FlowPartitionTreeRegressor` |
-| `skpro` | `PartitionTreeRegressor`, `PartitionForestRegressor`, `FlowPartitionTreeRegressor` |
+| `sklearn` | `PartitionTreeRegressor`, `PartitionForestRegressor` |
+| `skpro` | `PartitionTreeRegressor`, `PartitionForestRegressor` |
 
-Use `Domain.continuous()` for a continuous target. Flow supports one numeric
-target, declared continuous or quantized continuous; use
-`Domain.quantized_continuous(1.0)` for unit-spaced measurements with Flow.
+Use `Domain.continuous()` for a continuous target.
 
 ## sklearn classifiers
 
@@ -83,7 +80,6 @@ density.fit(X, y)
 |---|---|
 | `PartitionTreeDensity` | `skpro.PartitionTreeRegressor(dtype_overrides=domains)` |
 | `PartitionForestDensity` | `skpro.PartitionForestRegressor(dtype_overrides=domains)` |
-| `FlowPartitionTreeDensity` | `skpro.FlowPartitionTreeRegressor(dtype_overrides=domains)` |
 
 For a scalar categorical treatment, pass a categorical pandas column and use
 the matching sklearn classifier through `estimator=` (tree or forest).
@@ -104,8 +100,8 @@ joint = skcausal.PartitionTreeDensity(
 joint.fit(X, t)
 ```
 
-Tree and forest densities support joint targets. Flow requires a scalar numeric
-target. Give features and targets distinct column names.
+Tree and forest densities support joint targets.
+Give features and targets distinct column names.
 
 ## skcausal balancing models
 
@@ -122,7 +118,7 @@ balancing.fit(X, t)
 
 Ordinary tree and forest regressors default to `dtype_overrides="auto"`, which
 infers numeric target resolution from observed values and repeated occupancy.
-Flow and balancing models default to `None`. To request inference for a
+Balancing models default to `None`. To request inference for a
 particular column, use `dtype_overrides={"minutes": "auto"}`. Prefer an explicit
 resolution when you know how the target was recorded.
 

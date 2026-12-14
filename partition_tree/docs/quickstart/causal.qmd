@@ -157,7 +157,7 @@ model = pt.PartitionForestDensity(
 ```
 
 :::
-For the conditional adapters, `estimator=` expands the default classifier’s hyperparameters. Flow supports scalar numeric treatments; this example uses a binary treatment.
+For the conditional adapters, `estimator=` expands the default classifier’s hyperparameters.
 
 ## Fit
 

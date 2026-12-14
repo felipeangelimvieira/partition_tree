@@ -15,7 +15,7 @@ from functools import partial
 import numpy as np
 import pandas as pd
 
-from partitiontree import skcausal, skpro
+from partitiontree import skcausal
 
 rng = np.random.default_rng(6429)
 
@@ -90,12 +90,8 @@ adapters = {
         skcausal.BalancingPartitionTreeDensity, random_state=6429
     ),
     "Balancing forest": skcausal.BalancingPartitionForestDensity,
-    "Flow": partial(
-        skcausal.FlowPartitionTreeDensity,
-        estimator=skpro.FlowPartitionTreeRegressor(random_state=6429),
-    ),
 }
-binary_adapters = {name: cls() for name, cls in adapters.items() if name != "Flow"}
+binary_adapters = {name: cls() for name, cls in adapters.items()}
 ```
 
 ```{python}
@@ -293,14 +289,14 @@ pd.DataFrame({"density_per_unit_dose": dose_density.ravel()}, index=people)
 
 ```{python}
 #| code-fold: true
-#| code-summary: "Fit the five continuous-dose comparisons"
+#| code-summary: "Fit the continuous-dose models"
 numeric_adapters = {name: cls() for name, cls in adapters.items()}
 dose_scores = fitted_scores(numeric_adapters, X_train, X_test, dose_train, dose_test)
 dose_weights = stabilized_weights(numeric_adapters, dose_scores, marginal=1.0)
 ```
 
 ```{python}
-#| fig-alt: "For the nearly equal recorded doses, the five eligible estimators score each customer. A dashed line in the final panel marks unit weight."
+#| fig-alt: "For the nearly equal recorded doses, the eligible estimators score each customer. A dashed line in the final panel marks unit weight."
 #| code-fold: true
 #| code-summary: "Plot the continuous-dose scores and weights"
 weight_plot(
@@ -375,14 +371,12 @@ Read each weight as the relative influence assigned to this customer when balanc
 |---|---|---|---|---|
 | `PartitionTreeDensity` | Yes | Yes | Yes | Conditional density or mass |
 | `PartitionForestDensity` | Yes | Yes | Yes | Conditional density or mass |
-| `FlowPartitionTreeDensity` | Yes | — | — | Conditional density or mass |
 | `BalancingPartitionTreeDensity` | Yes | Yes | Yes | Stabilized density ratio |
 | `BalancingPartitionForestDensity` | Yes | Yes | Yes | Stabilized density ratio |
 
 The conditional adapters evaluate continuous treatments with a PDF and
-categorical treatments with a class probability. For quantized scalar
-treatments, the Flow adapter evaluates the recorded atom's
-mass. The ordinary tree and forest return an interval density per unit of each numeric treatment, for both scalar and joint treatments. To recover a recorded value’s probability, subtract the CDF at the lower recording-cell boundary from the CDF at the upper boundary. Joint adapters score the full treatment tuple, including tuples
+categorical treatments with a class probability.
+The tree and forest return an interval density per unit of each numeric treatment, for both scalar and joint treatments. To recover a recorded value’s probability, subtract the CDF at the lower recording-cell boundary from the CDF at the upper boundary. Joint adapters score the full treatment tuple, including tuples
 with numeric and categorical coordinates together. Pass an unfitted
 sklearn classifier for a categorical conditional fit and the corresponding
 skpro regressor for a numeric or joint conditional fit. See the

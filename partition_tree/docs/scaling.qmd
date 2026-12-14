@@ -5,7 +5,7 @@ execute:
   echo: false
 ---
 
-In these runs, adding training rows increased fit time across all five
+In these runs, adding training rows increased fit time across the measured
 families. Prediction time for a fixed batch changed much more with the
 number of features than with the number of training rows.
 
@@ -20,8 +20,7 @@ Both axes use logarithmic scales. **Solid lines** connect measurements.
 
 Fit time includes constructing a fresh estimator and calling `fit` on pandas
 inputs. It excludes data generation. Each tree has a limit of 16 leaves.
-Forests use eight trees. Flow uses four rounds, two members and
-`min_samples_split=10` so it can split within the small training sets.
+Forests use eight trees.
 
 ```{python}
 #| fig-alt: "Fit times by training rows at 10 features and by feature count at 10,000 rows. The last point in each series is an estimate."
@@ -35,7 +34,6 @@ styles = {
     "forest": ("Forest", "#255bb0", "s"),
     "balancing": ("Balancing tree", "#bf4a02", "^"),
     "balancing-forest": ("Balancing forest", "#8d3885", "D"),
-    "flow": ("Flow", "#665420", "v"),
 }
 
 
@@ -73,9 +71,8 @@ plot_times("fit_ms")
 Every call to `predict_proba` returns conditional distributions for the same
 100 held-out rows. The training set size changes on the left, while the
 prediction batch size stays fixed. The timings include the skpro adapter for
-Tree and Forest, skcausal for the balancing estimators and sklearn for Flow.
-These adapters return different distribution objects, so compare scaling
-within a family when deciding how much data to use.
+Tree and Forest and skcausal for the balancing estimators.
+Compare scaling within a family when deciding how much data to use.
 
 ```{python}
 #| fig-alt: "Time to predict distributions for 100 queries as training rows or features increase. The last point in each series is an estimate."

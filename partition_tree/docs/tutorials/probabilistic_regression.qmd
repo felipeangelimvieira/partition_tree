@@ -58,7 +58,7 @@ The forecast has shape `(400, 1)`: one distribution per test shipment and one ta
 
 At the deadline, `one.pdf(35)` is a density in inverse minutes. The probability that a delivery takes more than 35 minutes is the area beyond that point, computed by `1 - one.cdf(35)`.
 
-## Compare three predictive distributions
+## Compare predictive distributions
 
 Start with **test-7**, a 14.6 km trip in the rain. Its observed time was 33.9 minutes. Each panel shows the full density for this shipment after fitting on the same 1,600 training examples. Compare the rust tail with the `1 - one.cdf(35)` query above: that area is the chance of missing the deadline.
 
@@ -67,23 +67,20 @@ forest = skpro.PartitionForestRegressor(
     random_state=1607,
     row_subsampling_per_tree=1.0,
 )
-flow = skpro.FlowPartitionTreeRegressor(random_state=1607)
 
 forest.fit(X_train, y_train)
-flow.fit(X_train, y_train)
 
 shipment = X_test.loc[[shipment_id]]
 continuous_laws = {
     "Partition tree": one,
     "Partition forest": forest.predict_proba(shipment),
-    "Flow": flow.predict_proba(shipment),
 }
 ```
 
 ```{python}
 #| code-fold: true
 #| code-summary: "Draw the exact PDF between each pair of fitted boundaries"
-#| fig-alt: "Three panels compare the fitted conditional PDFs for shipment test-7 with the simulator's uniform density. The observed time is marked and the fitted probability beyond 35 minutes is shaded in rust."
+#| fig-alt: "Two panels compare the fitted conditional PDFs for shipment test-7 with the simulator's uniform density. The observed time is marked and the fitted probability beyond 35 minutes is shaded in rust."
 import matplotlib.pyplot as plt
 
 teal, rust, paper = "#006d68", "#b74d26", "#fbfaf6"
@@ -108,7 +105,7 @@ fig, axes = plt.subplots(
     1,
     sharex=True,
     sharey=True,
-    figsize=(8, 8.6),
+    figsize=(8, 6),
     layout="constrained",
 )
 for ax, (name, row_law) in zip(axes, continuous_laws.items()):
@@ -147,83 +144,13 @@ plt.show()
 
 Read vertically at the dashed line to see the density each model assigns around the observed duration. The dash-dot outline shows the simulator's uniform density for this route. A narrow spike concentrates probability in a small time range. The rust **area** gives the fitted late risk shown above each panel. Each panel uses the same linear scales and includes every fitted interval.
 
-
-## Work with rounded outcomes {#rounded-outcomes}
-
-Suppose delivery times are recorded to the nearest two minutes. Round the training outcomes to that grid and pass the known recording resolution to Flow with `Domain.quantized_continuous(2.0)`.
-
-```{python}
-from partitiontree import Domain
-
-resolution = 2.0
-y_recorded_train = resolution * (y_train / resolution).round()
-recorded_flow = skpro.FlowPartitionTreeRegressor(
-    random_state=1607,
-    dtype_overrides={"minutes": Domain.quantized_continuous(resolution)},
-)
-recorded_flow.fit(X_train, y_recorded_train)
-recorded_law = recorded_flow.predict_proba(shipment)
-
-exact = recorded_law.pmf(36)
-late = 1 - recorded_law.cdf(deadline)
-pd.DataFrame(
-    {
-        "P(recorded as 36 min)": exact["minutes"],
-        "P(recorded after 35 min)": late["minutes"],
-    }
-)
-```
-
-`pmf(36)` gives the probability of the 36-minute recording. The late probability includes every recording from 36 minutes onward.
-
-
-```{python}
-#| code-fold: true
-#| code-summary: "Plot the probability of every possible recorded time"
-#| fig-alt: "A stem plot shows Flow's probability for each two-minute delivery recording for test-7. Circles mark on-time recordings and triangles mark late recordings from 36 minutes onward. A dashed line marks the observed rounded duration and a dotted line marks the 35-minute deadline."
-recorded_actual = resolution * np.round(actual / resolution)
-first = recorded_law.ppf(0)["minutes"].item()
-last = recorded_law.ppf(1)["minutes"].item()
-recordings = np.arange(first, last + resolution / 2, resolution)
-masses = np.array([recorded_law.pmf(t)["minutes"].item() for t in recordings])
-is_late = recordings > deadline
-np.testing.assert_allclose(masses.sum(), 1.0, atol=1e-8)
-np.testing.assert_allclose(masses[is_late].sum(), late["minutes"].item(), atol=1e-8)
-fig, ax = plt.subplots(figsize=(8, 3.6), layout="constrained")
-for selected, color, marker, label in [
-    (~is_late, teal, "o", "Recorded by deadline"),
-    (is_late, rust, "^", "Recorded after deadline"),
-]:
-    ax.vlines(recordings[selected], 0, masses[selected], color=color, linewidth=1.2)
-    ax.scatter(
-        recordings[selected], masses[selected], color=color, marker=marker, label=label
-    )
-ax.axvline(
-    recorded_actual,
-    color="#213b40",
-    ls="--",
-    label=f"Observed recording: {recorded_actual:.0f} min",
-)
-ax.axvline(deadline, color=rust, ls=":", label="Deadline: 35 min")
-ax.set(
-    xlabel="Recorded delivery time (minutes)",
-    ylabel="Probability of recording",
-    ylim=(0, None),
-    title=f"test-7 · {late['minutes'].item():.0%} recorded after 35 min",
-)
-ax.legend(frameon=False, fontsize=9)
-plt.show()
-```
-
-The observed 33.9-minute trip is recorded as 34 minutes, on the on-time side of the deadline. Each dot or triangle is a probability **mass**, so add the triangle heights to recover the forecast late probability. In the continuous plots, heights are densities per minute and probabilities come from **areas**. One observed trip lets you inspect this forecast; it does not establish calibration across shipments.
-
 ## Validate intervals and the full distribution
 
 Evaluate all held-out shipments, not only `test-7`. A central 90% interval should contain roughly 90% of outcomes over repeated comparable forecasts. Report its average width too: coverage alone rewards unnecessarily wide intervals. CRPS evaluates the full predictive distribution and has the target's units; lower is better.
 
 ```{python}
 distribution_metrics = {}
-for name, model in {"Partition tree": tree, "Partition forest": forest, "Flow": flow}.items():
+for name, model in {"Partition tree": tree, "Partition forest": forest}.items():
     law = model.predict_proba(X_test)
     distribution_metrics[name] = pd.DataFrame({
         "lower": law.ppf(0.05)["minutes"],
@@ -253,23 +180,3 @@ pd.DataFrame(validation_rows).set_index("model")
 ```
 
 All scores use the same finite rows for every model, with exclusions reported above. Investigate nonfinite forecasts before interpreting the comparison; excluding unsupported shipments changes the evaluated population. Check coverage separately for rainy and dry routes as well: aggregate coverage can hide a poorly calibrated subgroup. For tuning, reserve a validation split inside the training data, compare a small set of depth or support settings by CRPS, then evaluate the selected settings once on untouched test shipments. Use time or group splits when shipments are dependent. See the [Estimator Guide](../estimators.qmd) for family-specific controls.
-
-
-Flow can reserve its own validation rows and stop adding layers when the validation score stops improving. These rows come only from `X_train`; the test shipments remain untouched during fitting.
-
-```{python}
-early_flow = skpro.FlowPartitionTreeRegressor(
-    n_rounds=100,
-    validation_fraction=0.2,
-    validation_criterion="crps",
-    early_stopping_rounds=10,
-    random_state=1607,
-)
-early_flow.fit(X_train, y_train)
-early_law = early_flow.predict_proba(X_test)
-print("Held-out CRPS:", (
-    early_law.energy(y_test) - 0.5 * early_law.energy()
-).to_numpy().mean())
-```
-
-An automatic random holdout is appropriate here because the simulated shipments are independent. For grouped or time-ordered data, construct an appropriate explicit validation set instead; see the [API reference](../api.qmd).
