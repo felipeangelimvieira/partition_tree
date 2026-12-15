@@ -462,3 +462,32 @@ def test_quantized_estimator_pickle_preserves_metadata_and_predictions():
     np.testing.assert_allclose(
         restored.predict_pmf(x[:3], y[:3]), model.predict_pmf(x[:3], y[:3])
     )
+
+
+def test_quantized_bootstrap_mixed_features_preserve_mixture_mean_across_workers():
+    rng = np.random.default_rng(17)
+    x = pd.DataFrame(
+        {
+            "value": rng.normal(size=320),
+            "group": pd.Categorical(rng.choice(["a", "b", "c"], 320)),
+        }
+    )
+    x.loc[::11, "value"] = np.nan
+    y = 0.5 * (np.sign(x.value.fillna(0)) + (x.group == "b").astype(float))
+    query = x.iloc[:12]
+    model = estimator().set_params(
+        n_members=3,
+        n_jobs=1,
+        row_subsampling_per_tree_with_replacement=True,
+        x_max_bins=16,
+    )
+    model.fit(x, y.to_numpy())
+    expected = model.predict(query)
+    assert np.ptp(expected) > 0
+    parallel = clone(model).set_params(n_jobs=4).fit(x, y.to_numpy())
+    np.testing.assert_array_equal(parallel.predict(query), expected)
+    mean = sum(
+        value * parallel.predict_pmf(query, np.full(len(query), value))
+        for value in np.unique(y)
+    )
+    np.testing.assert_allclose(mean, expected, atol=1e-12)

@@ -227,6 +227,7 @@ impl ProjectedLaw {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn mass_in_bounds(&self, low: f64, high: f64) -> Result<f64, String> {
         validate_bounds(low, high)?;
         match self {

@@ -1,6 +1,6 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::binning::{BinBoundary, BinnedColumns, BinningColumn, MISSING_BIN};
+use crate::binning::{BinBoundary, BinnedColumn, BinnedColumns, BinningColumn, MISSING_BIN};
 use crate::column_split::clip_candidate_positions;
 use crate::dataset_view::{DatasetView, LogicalDType, LogicalDTypeKind};
 use crate::loss::CellStats;
@@ -10,7 +10,7 @@ use crate::split_result::{
 use crate::split_searcher::XSplitStrategy;
 
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct PartitionBinStats {
     w_x: f64,
     w_xy: f64,
@@ -30,18 +30,156 @@ struct HistogramCandidate {
 pub(crate) struct HistogramXSplitStrategy {
     bins: Arc<BinnedColumns>,
     x_histograms: Option<Arc<Vec<OnceLock<XHistogram>>>>,
+    projected: Option<Arc<Vec<ProjectedColumn>>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct XHistogram {
+    bins: Vec<PartitionBinStats>,
+    missing: PartitionBinStats,
+}
+
+impl XHistogram {
+    fn build(feature: &BinnedColumn, rows: &[u32], weights: &[f64]) -> Self {
+        let mut histogram = Self {
+            bins: vec![PartitionBinStats::default(); feature.n_bins()],
+            missing: PartitionBinStats::default(),
+        };
+        for &row in rows {
+            let stats = histogram.bin_mut(feature.bin_for_row(row));
+            stats.w_x += weights[row as usize];
+            stats.x_occurrences += 1;
+        }
+        histogram
+    }
+
+    fn bin_mut(&mut self, bin: u16) -> &mut PartitionBinStats {
+        if bin == MISSING_BIN {
+            &mut self.missing
+        } else {
+            &mut self.bins[bin as usize]
+        }
+    }
+
+    fn add_xy(&mut self, feature: &BinnedColumn, rows: &[u32], weights: &[f64]) {
+        for &row in rows {
+            self.bin_mut(feature.bin_for_row(row)).w_xy += weights[row as usize];
+        }
+    }
+
+    fn marginal(mut self) -> Self {
+        for bin in self.bins.iter_mut().chain([&mut self.missing]) {
+            bin.w_xy = 0.0;
+        }
+        self
+    }
+
+    fn subtract(&mut self, kind: SplitKind, sibling: &Self) -> bool {
+        let mut stable = true;
+        for (bin, other) in self
+            .bins
+            .iter_mut()
+            .chain([&mut self.missing])
+            .zip(sibling.bins.iter().chain([&sibling.missing]))
+        {
+            if kind == SplitKind::XSplit {
+                bin.x_occurrences -= other.x_occurrences;
+                bin.w_x -= other.w_x;
+            }
+            let parent = bin.w_xy;
+            bin.w_xy -= other.w_xy;
+            // Even an exact floating-point zero can hide positive overlap.
+            if bin.x_occurrences == 0 {
+                bin.w_xy = 0.0;
+            } else if other.w_xy > 0.0 && bin.w_xy <= parent * f64::EPSILON.sqrt() {
+                stable = false;
+            }
+        }
+        stable
+    }
+}
+
+#[derive(Debug, Default)]
+struct ProjectedColumn {
+    histogram: OnceLock<Arc<XHistogram>>,
+    source: Option<Arc<Mutex<Option<SiblingSource>>>>,
 }
 
 #[derive(Debug)]
-struct XHistogram {
-    bins: Vec<PartitionBinStats>,
-    missing_mass: f64,
+struct SiblingSource {
+    kind: SplitKind,
+    parent: Arc<XHistogram>,
+    first: Option<Arc<XHistogram>>,
+}
+
+impl ProjectedColumn {
+    fn get_or_init(&self, scan: impl FnOnce(Option<XHistogram>) -> XHistogram) -> &XHistogram {
+        self.histogram.get_or_init(|| {
+            let Some(source) = &self.source else {
+                return Arc::new(scan(None));
+            };
+            let mut slot = source.lock().unwrap();
+            let mut source = slot.take().unwrap();
+            if let Some(first) = &source.first {
+                let mut sibling = Arc::unwrap_or_clone(source.parent);
+                if sibling.subtract(source.kind, first) {
+                    return Arc::new(sibling);
+                }
+                return Arc::new(scan(Some(sibling.marginal())));
+            }
+            let x = (source.kind == SplitKind::YSplit).then(|| (*source.parent).clone().marginal());
+            let histogram = Arc::new(scan(x));
+            source.first = Some(Arc::clone(&histogram));
+            *slot = Some(source);
+            histogram
+        })
+    }
 }
 
 impl HistogramXSplitStrategy {
+    pub(crate) fn projected_root(&self) -> Self {
+        Self {
+            bins: Arc::clone(&self.bins),
+            x_histograms: None,
+            projected: Some(Arc::new(
+                (0..self.bins.columns.len())
+                    .map(|_| ProjectedColumn::default())
+                    .collect(),
+            )),
+        }
+    }
+
+    pub(crate) fn projected_children(self, kind: SplitKind) -> (Self, Self) {
+        let columns = self.projected.as_ref().unwrap();
+        let (left, right) = columns
+            .iter()
+            .map(|column| {
+                let source = column.histogram.get().map(|parent| {
+                    Arc::new(Mutex::new(Some(SiblingSource {
+                        kind,
+                        parent: Arc::clone(parent),
+                        first: None,
+                    })))
+                });
+                let child = || ProjectedColumn {
+                    histogram: OnceLock::new(),
+                    source: source.clone(),
+                };
+                (child(), child())
+            })
+            .unzip();
+        let strategy = |columns| Self {
+            bins: Arc::clone(&self.bins),
+            x_histograms: None,
+            projected: Some(Arc::new(columns)),
+        };
+        (strategy(left), strategy(right))
+    }
+
     fn inherited_x(&self) -> Self {
         Self {
             bins: Arc::clone(&self.bins),
+            projected: None,
             x_histograms: Some(self.x_histograms.clone().unwrap_or_else(|| {
                 Arc::new(
                     (0..self.bins.columns.len())
@@ -59,6 +197,7 @@ impl HistogramXSplitStrategy {
         Ok(Self {
             bins: Arc::new(bins),
             x_histograms: None,
+            projected: None,
         })
     }
 
@@ -72,6 +211,7 @@ impl HistogramXSplitStrategy {
         Ok(Self {
             bins: Arc::new(bins),
             x_histograms: None,
+            projected: None,
         })
     }
 
@@ -101,6 +241,7 @@ impl XSplitStrategy for HistogramXSplitStrategy {
             SplitKind::XSplit => Self {
                 bins: Arc::clone(&self.bins),
                 x_histograms: None,
+                projected: None,
             },
         }))
     }
@@ -162,49 +303,38 @@ impl HistogramXSplitStrategy {
         } = *ctx;
         let col_name = col.name();
         let (feature_index, feature) = self.bins.column_with_index(col_name)?;
-        let sx = node.sorted.sorted_x.get(col_name)?;
-        let sxy = node.sorted.sorted_xy.get(col_name)?;
-        let weights_x = dataset.weights_x();
-        let weights_xy = dataset.weights_xy();
-
-        let build_x = || {
-            let mut bins = vec![PartitionBinStats::default(); feature.n_bins()];
-            let mut missing_mass = 0.0;
-            for &row in sx {
-                let bin = feature.bin_for_row(row);
-                if bin == MISSING_BIN {
-                    missing_mass += weights_x[row as usize];
-                } else {
-                    let stats = &mut bins[bin as usize];
-                    stats.w_x += weights_x[row as usize];
-                    stats.x_occurrences += 1;
-                }
-            }
-            XHistogram { bins, missing_mass }
+        let membership = if self.projected.is_some() {
+            crate::flow::flow_target_name()
+        } else {
+            col_name
         };
-        let (mut bins, w_x_missing) = if let Some(cache) = self
-            .x_histograms
+        let sx = node.sorted.sorted_x.get(membership)?;
+        let sxy = node.sorted.sorted_xy.get(membership)?;
+        let build_x = || XHistogram::build(feature, sx, dataset.weights_x());
+        let scan = |inherited: Option<XHistogram>| {
+            let mut histogram = inherited.unwrap_or_else(build_x);
+            histogram.add_xy(feature, sxy, dataset.weights_xy());
+            histogram
+        };
+        let local;
+        let histogram = if let Some(columns) = self
+            .projected
             .as_ref()
             .filter(|_| sx.len() > feature.n_bins())
         {
-            let x = cache[feature_index].get_or_init(build_x);
-            (x.bins.clone(), x.missing_mass)
+            columns[feature_index].get_or_init(scan)
         } else {
-            let x = build_x();
-            (x.bins, x.missing_mass)
+            let inherited = self
+                .x_histograms
+                .as_ref()
+                .filter(|_| sx.len() > feature.n_bins())
+                .map(|cache| cache[feature_index].get_or_init(build_x).clone());
+            local = scan(inherited);
+            &local
         };
-
-        let mut has_xy_missing = false;
-        let mut w_xy_missing = 0.0;
-        for &row in sxy {
-            let bin = feature.bin_for_row(row);
-            if bin == MISSING_BIN {
-                has_xy_missing = true;
-                w_xy_missing += weights_xy[row as usize];
-                continue;
-            }
-            bins[bin as usize].w_xy += weights_xy[row as usize];
-        }
+        let bins = &histogram.bins;
+        let w_x_missing = histogram.missing.w_x;
+        let w_xy_missing = histogram.missing.w_xy;
 
         let mut w_x_prefix = vec![0.0; bins.len() + 1];
         let mut w_xy_prefix = vec![0.0; bins.len() + 1];
@@ -259,7 +389,8 @@ impl HistogramXSplitStrategy {
         let mut candidate_right =
             crate::column_split::RightMass::new(node.w_x, sx.len(), restrictions.min_samples_x);
         let mut best = None;
-        let has_nulls = has_xy_missing || sx.len() != n_x_non_missing;
+        // XY membership is a subset of X, including bootstrap occurrences.
+        let has_nulls = histogram.missing.x_occurrences > 0;
 
         for &none_to_left in &[true, false] {
             for &candidate_position in &candidate_positions {
@@ -536,6 +667,91 @@ mod tests {
                 NativeDataset::presorted(&df, &overrides).unwrap()
             }
         }
+    }
+
+    #[test]
+    fn projected_children_match_direct_scans_with_repeated_and_missing_rows() {
+        let dataset = numeric_dataset(NumericCase::Continuous, true);
+        let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
+        let feature = &strategy.bins.columns[0];
+        let rows = &[0, 1, 1, 2, 3, 3, 5];
+        let weights = [0.5, 0.25, 0.75, 0.5, 0.0, 1.0];
+        let direct = |x: &[u32], xy: &[u32], weights: &[f64]| {
+            let mut histogram = XHistogram::build(feature, x, &[1.0; 8]);
+            histogram.add_xy(feature, xy, weights);
+            histogram
+        };
+        for kind in [SplitKind::XSplit, SplitKind::YSplit] {
+            let parent = strategy.projected_root();
+            parent.projected.as_ref().unwrap()[0].get_or_init(|_| direct(rows, rows, &weights));
+            let (left, right) = parent.projected_children(kind);
+            let (left_x, right_x, left_weights, right_weights) = match kind {
+                SplitKind::XSplit => (&rows[..3], &rows[3..], weights, weights),
+                SplitKind::YSplit => (
+                    &rows[..],
+                    &rows[..],
+                    [0.25, 0.125, 0.25, 0.125, 0.0, 0.5],
+                    [0.25, 0.125, 0.5, 0.375, 0.0, 0.5],
+                ),
+            };
+            let actual = left.projected.as_ref().unwrap()[0].get_or_init(|inherited| {
+                assert_eq!(inherited.is_some(), kind == SplitKind::YSplit);
+                let mut histogram =
+                    inherited.unwrap_or_else(|| XHistogram::build(feature, left_x, &[1.0; 8]));
+                histogram.add_xy(feature, left_x, &left_weights);
+                histogram
+            });
+            assert_eq!(actual, &direct(left_x, left_x, &left_weights));
+            let sibling = right.projected.as_ref().unwrap()[0]
+                .get_or_init(|_| panic!("sibling should use subtraction"));
+            assert_eq!(sibling, &direct(right_x, right_x, &right_weights));
+        }
+    }
+
+    #[test]
+    fn projected_column_first_scanned_below_root_uses_local_membership() {
+        let dataset = numeric_dataset(NumericCase::Integer, true);
+        let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
+        let feature = &strategy.bins.columns[0];
+        let (_, child) = strategy
+            .projected_root()
+            .projected_children(SplitKind::XSplit);
+        let rows = [1, 1, 3, 5];
+        let direct = |xy: &[u32], mass| {
+            let mut histogram = XHistogram::build(feature, &rows, &[1.0; 8]);
+            histogram.add_xy(feature, xy, &[mass; 8]);
+            histogram
+        };
+        child.projected.as_ref().unwrap()[0].get_or_init(|_| direct(&[1, 1, 3], 0.75));
+        let (left, right) = child.projected_children(SplitKind::YSplit);
+        right.projected.as_ref().unwrap()[0].get_or_init(|_| direct(&[1, 1], 0.5));
+        let actual =
+            left.projected.as_ref().unwrap()[0].get_or_init(|_| panic!("expected subtraction"));
+        let mut expected = direct(&[1, 1], 0.25);
+        expected.missing.w_xy = 0.75;
+        assert_eq!(actual, &expected);
+    }
+
+    #[test]
+    fn projected_subtraction_recovers_tiny_joint_mass_by_scanning() {
+        let dataset = numeric_dataset(NumericCase::Continuous, true);
+        let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
+        let feature = &strategy.bins.columns[0];
+        let direct = |mass| {
+            let mut histogram = XHistogram::build(feature, &[0, 3], &[1.0; 4]);
+            histogram.add_xy(feature, &[0, 3], &[mass; 4]);
+            histogram
+        };
+        let root = strategy.projected_root();
+        root.projected.as_ref().unwrap()[0].get_or_init(|_| direct(1.0));
+        let (left, right) = root.projected_children(SplitKind::YSplit);
+        left.projected.as_ref().unwrap()[0].get_or_init(|_| direct(1.0));
+        let actual = right.projected.as_ref().unwrap()[0].get_or_init(|x| {
+            let mut histogram = x.expect("Y split preserves marginal");
+            histogram.add_xy(feature, &[0, 3], &[1e-20; 4]);
+            histogram
+        });
+        assert_eq!(actual, &direct(1e-20));
     }
 
     fn root_cell(dataset: &dyn DatasetView) -> Cell {

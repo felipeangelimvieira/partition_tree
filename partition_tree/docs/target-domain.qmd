@@ -56,6 +56,21 @@ the base CDF. Every layer, including the first, uses a uniform reference on
 $[0, 1]$, so an interval $[a, b]$ has reference probability $b - a$.
 Saved models keep their fitted domains. Refit to apply this training rule.
 
+## Quantized Flow targets
+
+An observation recorded at a fixed resolution represents an interval. When
+a target cut crosses that interval, each child receives its share of the
+probability mass. A point mass at the cut goes to the right child.
+
+Random-pair members consider a single available break even on binary targets.
+With three or more candidate slots, they include both outer breaks so the tree
+can separate empty tails from occupied bins. Minimum mass and volume constraints
+still apply. Use `member_pair_budget=None` for exhaustive target search.
+
+For mean predictions, Flow integrates each member's probability over the
+recorded values and averages the member means with equal weights. This gives
+the expectation of the full mixture without building its distribution.
+
 ## sklearn classifiers
 
 Pass class labels to `PartitionTreeClassifier` or `PartitionForestClassifier`.

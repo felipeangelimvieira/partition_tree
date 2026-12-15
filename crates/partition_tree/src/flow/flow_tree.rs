@@ -102,8 +102,9 @@ pub struct FlowPartitionTree {
     /// Row and feature subsampling decorrelate exhaustive members.
     pub n_exhaustive_members: usize,
     /// Maximum random-pair candidates per node in random-pair members (default 32).
-    /// Continuous targets pair observations; quantized targets pair candidate
-    /// break positions and snap midpoints to legal cuts. `None` uses exhaustive
+    /// Continuous targets pair observations. Quantized targets consider a lone
+    /// break and reserve both extremes when at least three slots are available,
+    /// snapping paired midpoints to interior breaks. `None` uses exhaustive
     /// candidates for every member. A supplied budget must be at least one.
     pub member_pair_budget: Option<usize>,
     pub learning_rate: LearningRateSchedule,
@@ -863,10 +864,7 @@ impl FlowPartitionTree {
                                     }
                                 },
                             }),
-                        x_strategy: prepared
-                            .histogram_strategy
-                            .as_ref()
-                            .map(|strategy| strategy as &dyn XSplitStrategy),
+                        x_strategy: prepared.histogram_strategy.as_ref(),
                         registry: Arc::new(DTypeRegistry::default()),
                         resolved_seed: member_seed(prepared.resolved_seed, member_index),
                     },
@@ -1671,15 +1669,12 @@ impl FlowPartitionTree {
                 let features = self.prediction_features(x)?;
                 predict::ensemble_means(&self.members, &features, base)?
             }
-            FlowOutcomeBase::Quantized(_) => self
-                .predict_quantized_proba(x)?
-                .iter()
-                .map(|distribution| {
-                    distribution
-                        .quantized_mean()
-                        .map_err(PredictError::Numerical)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
+            FlowOutcomeBase::Quantized(base) => {
+                self.n_jobs.install(PredictError::InvalidInput, || {
+                    let features = self.prediction_features(x)?;
+                    predict::ensemble_quantized_means(&self.members, &features, base)
+                })?
+            }
         };
         PTFrame::from_columns([(
             original_target_name(&y_col),
@@ -3240,6 +3235,24 @@ mod tests {
             ],
             y_col: Some("y".to_string()),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn quantized_prediction_averages_all_three_member_means() {
+        let mut estimator = hand_built_two_member_quantized_estimator();
+        estimator.members.push(estimator.members[1].clone());
+        let x = PTFrame::from_columns([("x", floats([1., 2.]))]).unwrap();
+        let predictions = estimator.predict(&x).unwrap();
+        let values = predictions
+            .batch()
+            .column(0)
+            .as_primitive::<arrow_array::types::Float64Type>();
+        for (mean, law) in values
+            .iter()
+            .zip(estimator.predict_quantized_proba(&x).unwrap())
+        {
+            assert!((mean.unwrap() - law.quantized_mean().unwrap()).abs() < 1e-12);
         }
     }
 

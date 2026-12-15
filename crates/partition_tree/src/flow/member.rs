@@ -22,6 +22,7 @@ use crate::flow::validation::{
 };
 use crate::split_searcher::XSplitStrategy;
 use crate::tree_builder::TreeBuilder;
+use crate::x_split::histogram::HistogramXSplitStrategy;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlowMember {
@@ -286,7 +287,7 @@ pub(super) struct ProjectedMemberFitInputs<'a> {
     pub training_features: &'a NativeDataset,
     pub initial_train: &'a [ProjectedObservation],
     pub validation: Option<QuantizedValidationInputs<'a>>,
-    pub x_strategy: Option<&'a dyn XSplitStrategy>,
+    pub x_strategy: Option<&'a HistogramXSplitStrategy>,
     pub registry: Arc<DTypeRegistry>,
     pub resolved_seed: Option<u64>,
 }
@@ -499,34 +500,10 @@ mod tests {
     use crate::flow::test_frame::floats;
 
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use crate::dataset_view::LogicalDTypeKind;
     use crate::flow::flow_tree::FlowPartitionTree;
 
     use super::*;
-
-    struct CountingNoSplitStrategy {
-        calls: AtomicUsize,
-    }
-
-    impl XSplitStrategy for CountingNoSplitStrategy {
-        fn supports(&self, kind: LogicalDTypeKind) -> bool {
-            kind == LogicalDTypeKind::Continuous
-        }
-
-        fn select(
-            &self,
-            _: &crate::column_split::ColumnScanContext<'_>,
-            _: crate::selection::SelectionRequest,
-        ) -> crate::selection::SelectionSummary {
-            self.calls.fetch_add(1, Ordering::Relaxed);
-            crate::selection::SelectionSummary {
-                split: None,
-                count: 0,
-            }
-        }
-    }
 
     fn fitted_member_fixture(n_rounds: usize) -> (FlowMember, PTFrame) {
         let x0 = (0..96).map(|row| row as f64 / 95.0).collect::<Vec<_>>();
@@ -688,9 +665,7 @@ mod tests {
             ProjectedObservation::new(0.75, 1.0).unwrap(),
         ];
         let validation_state = [ProjectedObservation::new(0.25, 0.75).unwrap()];
-        let strategy = CountingNoSplitStrategy {
-            calls: AtomicUsize::new(0),
-        };
+        let strategy = HistogramXSplitStrategy::fit(&training_features, 4).unwrap();
         let estimator = FlowPartitionTree {
             n_rounds: 10,
             max_leaves: 1,
@@ -718,7 +693,6 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(strategy.calls.load(Ordering::Relaxed), 3);
         assert_eq!(fitted.layers.len(), 1);
         assert_eq!(fitted.validation_losses.len(), 3);
         assert_eq!(

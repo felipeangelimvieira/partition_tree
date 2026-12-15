@@ -14,6 +14,46 @@ use crate::rules::QuantizedContinuousInterval;
 #[cfg(test)]
 use std::collections::HashMap;
 
+fn knot_edges(knot: f64, bins: f64) -> (f64, f64) {
+    let scaled = knot * bins;
+    let (mut left, mut right) = (scaled.floor(), scaled.ceil());
+    // Scaling can round an interior knot onto a bin edge and hide the kink.
+    if left == right {
+        let edge = scaled / bins;
+        if knot < edge {
+            left -= 1.0;
+        } else if knot > edge {
+            right += 1.0;
+        }
+    }
+    (left, right)
+}
+
+pub(super) fn terminal_map_mean(base: &QuantizedFlowBase, map: &PiecewiseLinearMap) -> f64 {
+    let bins = base.n_bins() as f64;
+    let (low, high) = base.domain_indices();
+    // Keep small offsets distinct when the entire lattice is far from zero.
+    let anchor = 0_i64.clamp(low, high);
+    let origin = (low - anchor) as f64;
+    let mut mean = 0.0;
+    let mut first = 0.0;
+    for (x, y) in map.knots_x.windows(2).zip(map.knots_y.windows(2)) {
+        let (lo, hi) = (x[0], x[1]);
+        let (end, next_first) = knot_edges(hi, bins);
+        // Complete bins [first, end) have equal mass. The two partial bins
+        // lie symmetrically around their midpoint.
+        let mut center = origin + (first + end - 1.0) * 0.5;
+        if first <= end {
+            let left = first / bins - lo;
+            let right = hi - end / bins;
+            center += 0.5 * (end - first + 1.0) * ((right - left) / (hi - lo));
+        }
+        mean += (y[1] - y[0]) * center;
+        first = next_first;
+    }
+    (anchor as f64 + mean).clamp(low as f64, high as f64) * base.resolution()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct RelativeQuantizedMassRun {
     pub(super) start_offset: usize,
@@ -35,9 +75,9 @@ pub(super) fn mass_runs_from_map(
     let n_bins_f64 = n_bins as f64;
     let mut edges = vec![0_usize, n_bins];
     for &knot in map.interior_knots() {
-        let scaled = (knot.clamp(0.0, 1.0) * n_bins_f64).clamp(0.0, n_bins_f64);
-        edges.push(scaled.floor() as usize);
-        edges.push(scaled.ceil() as usize);
+        let (left, right) = knot_edges(knot.clamp(0.0, 1.0), n_bins_f64);
+        edges.push(left as usize);
+        edges.push(right as usize);
     }
     edges.sort_unstable();
     edges.dedup();
@@ -169,13 +209,105 @@ mod tests {
     use crate::rule::DynRule;
     use crate::rules::QuantizedContinuousInterval;
 
-    use super::{reference_distribution_from_map, run_distribution_from_map};
+    use super::{reference_distribution_from_map, run_distribution_from_map, terminal_map_mean};
 
     fn one_knot_map() -> PiecewiseLinearMap {
         PiecewiseLinearMap::from_density_segments(&[
             (0.6, 0.0, 0.37),
             ((1.0 - 0.6 * 0.37) / 0.63, 0.37, 1.0),
         ])
+    }
+
+    #[test]
+    fn quantized_mean_matches_bin_probabilities_and_their_mixture() {
+        let maps = [
+            PiecewiseLinearMap::identity(),
+            one_knot_map(),
+            PiecewiseLinearMap {
+                knots_x: vec![0.0, f64::from_bits(1), 0.5, 0.5_f64.next_up(), 1.0],
+                knots_y: vec![0.0, 0.1, 0.2, 0.9, 1.0],
+            },
+        ];
+        for domain in [(-3, -3), (-3, 4), (-5, 5)] {
+            let base = QuantizedFlowBase::from_uniform_domain(0.25, domain).unwrap();
+            let mut sum = 0.0;
+            for map in &maps {
+                let expected = (domain.0..=domain.1)
+                    .map(|index| {
+                        let y = index as f64 * base.resolution();
+                        let (lo, hi) = base.query_edges(y).unwrap();
+                        y * (map.eval(hi) - map.eval(lo))
+                    })
+                    .sum();
+                let mean = terminal_map_mean(&base, map);
+                assert_close(mean, expected);
+                sum += mean;
+            }
+            let mixture =
+                PiecewiseLinearMap::convex_combination(&maps.each_ref(), &[1.0; 3]).unwrap();
+            let dist = run_distribution_from_map(&base, &mixture, "y").unwrap();
+            assert_close(sum / 3.0, dist.quantized_mean().unwrap());
+        }
+    }
+
+    #[test]
+    fn quantized_runs_isolate_mass_one_ulp_from_a_bin_edge() {
+        let base = QuantizedFlowBase::from_uniform_domain(1.0, (0, 5)).unwrap();
+        let (a, b) = (1.0_f64 / 6.0, 5.0_f64 / 6.0);
+        let map = PiecewiseLinearMap {
+            knots_x: vec![0.0, a, a.next_up(), b.next_down(), b, 1.0],
+            knots_y: vec![0.0, 0.125, 0.375, 0.625, 0.875, 1.0],
+        };
+        let dist = run_distribution_from_map(&base, &map, "y").unwrap();
+        for i in 0..6 {
+            let (lo, hi) = base.query_edges(i as f64).unwrap();
+            assert_close(
+                dist.quantized_mass(i as f64).unwrap(),
+                map.eval(hi) - map.eval(lo),
+            );
+        }
+        assert_eq!(dist.quantized_quantile(0.875).unwrap(), 4.0);
+        assert_eq!(dist.quantized_quantile(0.875_f64.next_up()).unwrap(), 5.0);
+        assert_close(
+            terminal_map_mean(&base, &map),
+            dist.quantized_mean().unwrap(),
+        );
+    }
+
+    #[test]
+    fn quantized_mean_preserves_small_offsets_on_a_large_index() {
+        let low = (1_i64 << 52) - 1024;
+        let base = QuantizedFlowBase::from_uniform_domain(0.5, (low, low + 3)).unwrap();
+        let map = PiecewiseLinearMap {
+            knots_x: vec![0.0, 0.25, 0.5, 0.75, 1.0],
+            knots_y: vec![0.0, 0.25, 0.5, 0.75, 1.0],
+        };
+        assert_eq!(terminal_map_mean(&base, &map), 0.5 * (low as f64 + 1.5));
+    }
+
+    #[test]
+    fn quantized_mean_weights_complete_bins_equally_on_a_wide_lattice() {
+        let n = 3_i64 << 50;
+        let k = n / 2;
+        let base = QuantizedFlowBase::from_uniform_domain(1.0, (-k, k - 1)).unwrap();
+        let map = PiecewiseLinearMap {
+            knots_x: vec![0.0, 0.5, (k + 2) as f64 / n as f64, 1.0],
+            knots_y: vec![0.0, f64::EPSILON, 1.0 - f64::EPSILON, 1.0],
+        };
+        let dist = run_distribution_from_map(&base, &map, "y").unwrap();
+        assert_close(dist.quantized_mean().unwrap(), 0.5);
+        assert_close(terminal_map_mean(&base, &map), 0.5);
+    }
+
+    #[test]
+    fn quantized_mean_integrates_a_wide_signed_lattice() {
+        let half = 1_i64 << 40;
+        let base = QuantizedFlowBase::from_uniform_domain(0.5, (-half, half - 1)).unwrap();
+        let map = PiecewiseLinearMap {
+            knots_x: vec![0.0, 0.25 / half as f64, 0.5 / half as f64, 1.0],
+            knots_y: vec![0.0, 0.5, 0.75, 1.0],
+        };
+        assert_eq!(terminal_map_mean(&base, &map), -0.375 * half as f64);
     }
 
     #[test]
