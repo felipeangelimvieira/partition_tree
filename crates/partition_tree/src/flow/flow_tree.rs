@@ -42,7 +42,6 @@ use crate::predict::conditioned_cell::ConditionedCell;
 use crate::rule::DynRule;
 use crate::rules::ContinuousInterval;
 use crate::split_result::SplitKind;
-use crate::split_searcher::XSplitStrategy;
 use crate::tree_builder::{TreeBuilderConfig, validate_sampling_fraction};
 pub use crate::validation::ValidationCriterion;
 use crate::x_split::XSplitBackend;
@@ -272,10 +271,7 @@ impl PreparedFlowFit {
                     },
                 },
             ),
-            x_strategy: self
-                .histogram_strategy
-                .as_ref()
-                .map(|strategy| strategy as &dyn XSplitStrategy),
+            x_strategy: self.histogram_strategy.as_ref(),
             registry,
             resolved_seed: self.resolved_seed,
         }

@@ -20,7 +20,6 @@ use crate::flow::validation::{
     ContinuousValidationPayload, ContinuousValidationScorer, EarlyStoppingMonitor,
     ProjectedValidationScorer, QuantizedValidationPayload,
 };
-use crate::split_searcher::XSplitStrategy;
 use crate::tree_builder::TreeBuilder;
 use crate::x_split::histogram::HistogramXSplitStrategy;
 
@@ -272,7 +271,7 @@ pub(super) struct MemberFitInputs<'a> {
     pub training_features: &'a NativeDataset,
     pub initial_u_train: &'a [f64],
     pub validation: Option<ContinuousValidationInputs<'a>>,
-    pub x_strategy: Option<&'a dyn XSplitStrategy>,
+    pub x_strategy: Option<&'a HistogramXSplitStrategy>,
     pub registry: Arc<DTypeRegistry>,
     pub resolved_seed: Option<u64>,
 }

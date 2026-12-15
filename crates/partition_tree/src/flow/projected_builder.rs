@@ -61,7 +61,7 @@ pub(super) fn build_projected_tree(
         };
         root_cell.set_rule(column.name(), rule);
     }
-    let root = projected_root(dataset, root_cell, &config, &mut rng, x_strategy);
+    let (root, membership) = config.root(dataset, root_cell, &registry, x_strategy, &mut rng);
     let n_features =
         split_searcher.sample_tree_features(dataset, config.col_subsample_per_tree, &mut rng);
     let col_subsample_per_node = sampled_feature_count(config.col_subsample_per_node, n_features);
@@ -69,7 +69,7 @@ pub(super) fn build_projected_tree(
     crate::growth::best_first(
         root,
         (
-            x_strategy.map(HistogramXSplitStrategy::projected_root),
+            x_strategy.zip(membership).map(|(s, key)| s.lazy_root(key)),
             Rc::new(OnceCell::new()),
         ),
         &config,
@@ -90,15 +90,16 @@ pub(super) fn build_projected_tree(
                 selection.for_index(index as u64),
             )
         },
-        |parent, (strategy, marginal), split, left_cell, right_cell| {
+        |parent, (strategy, marginal), split, left_cell, right_cell, need_x| {
             let (left, right) = if split.split_kind == SplitKind::YSplit {
-                propagate_projected_y(&parent, split, dataset, left_cell, right_cell)?
+                propagate_projected_y(parent, split, dataset, left_cell, right_cell)?
             } else {
                 let weights = dataset.node_weights(&parent)?;
                 parent.into_children(split, &weights, left_cell, right_cell)
             };
             let (left_strategy, right_strategy) = strategy
-                .map(|s| s.projected_children(split.split_kind))
+                .filter(|_| need_x)
+                .map(|s| s.lazy_children(split.split_kind))
                 .unzip();
             // Only X splits preserve the target population, interval and mass.
             let (left_y, right_y) = match split.split_kind {
@@ -111,35 +112,6 @@ pub(super) fn build_projected_tree(
             ))
         },
     )
-}
-
-fn projected_root(
-    dataset: &ProjectedFlowDataset<'_>,
-    root_cell: Cell,
-    config: &TreeBuilderConfig,
-    rng: &mut StdRng,
-    strategy: Option<&HistogramXSplitStrategy>,
-) -> Node {
-    // Binned columns share the target's row lists. Exact scanners need their own order.
-    let columns = dataset
-        .columns()
-        .into_iter()
-        .filter(|c| {
-            c.is_target() || !strategy.is_some_and(|s| s.supports(c.logical_dtype().kind()))
-        })
-        .map(|c| c.name())
-        .collect();
-    match config.row_subsampling_per_tree {
-        Some(row_subsampling_per_tree) => Node::root_bootstrap_for_columns(
-            dataset,
-            root_cell,
-            columns,
-            row_subsampling_per_tree,
-            config.row_subsampling_per_tree_with_replacement,
-            rng,
-        ),
-        None => Node::root_for_columns(dataset, root_cell, columns),
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -200,7 +172,7 @@ fn candidate_for_node(
 }
 
 fn propagate_projected_y(
-    parent: &Node,
+    parent: Node,
     split: &SplitPoint,
     dataset: &ProjectedFlowDataset<'_>,
     left_cell: Cell,
@@ -253,15 +225,11 @@ fn propagate_projected_y(
     }
     let mut left_sorted = SortedIndices::new();
     let mut right_sorted = SortedIndices::new();
+    left_sorted.sorted_x = parent.sorted.sorted_x.clone();
+    right_sorted.sorted_x = parent.sorted.sorted_x;
     let mut column_names = parent.sorted.sorted_xy.keys().cloned().collect::<Vec<_>>();
     column_names.sort();
     for name in column_names {
-        left_sorted
-            .sorted_x
-            .insert(name.clone(), parent.sorted.sorted_x[&name].clone());
-        right_sorted
-            .sorted_x
-            .insert(name.clone(), parent.sorted.sorted_x[&name].clone());
         for (source, left_target, right_target) in [
             (
                 &parent.sorted.sorted_xy[&name],
@@ -374,13 +342,15 @@ mod tests {
                 ..Default::default()
             };
             let root = |strategy| {
-                projected_root(
-                    &dataset,
-                    Cell::new(),
-                    &config,
-                    &mut StdRng::seed_from_u64(17),
-                    strategy,
-                )
+                config
+                    .root(
+                        &dataset,
+                        Cell::new(),
+                        &DTypeRegistry::default(),
+                        strategy,
+                        &mut StdRng::seed_from_u64(17),
+                    )
+                    .0
             };
             let compact = root(Some(&bins));
             let full = root(None);
@@ -491,8 +461,10 @@ mod tests {
         assert!((direct_left - split.left_stats.w_y).abs() < 1e-12);
         assert!((direct_right - split.right_stats.w_y).abs() < 1e-12);
 
+        let x_rows = parent.sorted.sorted_x.clone();
+        let x_buffer = parent.sorted.sorted_x["x"].as_ptr();
         let (left, right) =
-            propagate_projected_y(&parent, &split, &dataset, left_cell, right_cell).unwrap();
+            propagate_projected_y(parent, &split, &dataset, left_cell, right_cell).unwrap();
 
         assert_eq!(left.sorted.sorted_xy[flow_target_name()], vec![0, 2, 2, 3]);
         assert_eq!(
@@ -508,16 +480,16 @@ mod tests {
         assert_eq!(right.sorted.sorted_xy["x"], vec![1, 3, 4, 2, 2]);
         assert_eq!(left.sorted.sorted_y["x"], vec![3, 2, 2, 0]);
         assert_eq!(right.sorted.sorted_y["x"], vec![1, 3, 4, 2, 2]);
-        for column in ["x", flow_target_name()] {
-            assert_eq!(left.sorted.sorted_x[column], parent.sorted.sorted_x[column]);
-            assert_eq!(
-                right.sorted.sorted_x[column],
-                parent.sorted.sorted_x[column]
-            );
-        }
+        assert_eq!(left.sorted.sorted_x, x_rows);
+        assert_eq!(right.sorted.sorted_x, x_rows);
+        assert!(
+            [&left, &right]
+                .iter()
+                .any(|child| child.sorted.sorted_x["x"].as_ptr() == x_buffer)
+        );
         assert_eq!((left.w_xy, left.w_y), (2.8, 2.8));
         assert_eq!((right.w_xy, right.w_y), (3.2, 3.2));
-        assert_eq!((left.w_x, right.w_x), (parent.w_x, parent.w_x));
+        assert_eq!((left.w_x, right.w_x), (6.0, 6.0));
     }
 
     #[test]

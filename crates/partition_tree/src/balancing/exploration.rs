@@ -272,23 +272,30 @@ fn visit_numeric_ops(
     cap: Option<usize>,
     mut visit: impl FnMut(super::histogram::BinBoundaryOp),
 ) {
-    use super::histogram::{BinBoundaryOp, visit_clipped};
+    use super::histogram::BinBoundaryOp;
+    use crate::column_split::visit_clipped;
     let rows = match kind {
         SplitKind::XSplit => &node.sorted.sorted_x[column.name()],
         SplitKind::YSplit => &node.sorted.sorted_y[column.name()],
     };
-    let indices = 0..rows.len().saturating_sub(1);
+    fn boundaries<T: Copy + PartialOrd>(
+        rows: &[u32],
+        value: impl Fn(usize) -> Option<T> + Clone,
+    ) -> impl Iterator<Item = (usize, T, T)> + Clone {
+        let mut previous = None;
+        rows.iter().enumerate().filter_map(move |(i, &row)| {
+            let right = value(row as usize);
+            let left = std::mem::replace(&mut previous, right)?;
+            let right = right?;
+            (left < right).then_some((i - 1, left, right))
+        })
+    }
     match column.logical_dtype() {
         LogicalDType::Continuous => {
-            let at = |i: usize| column.get_f64(rows[i] as usize);
-            let valid = indices.filter(|&i| matches!((at(i),at(i+1)), (Some(l),Some(r)) if l<r));
-            visit_clipped(valid, cap, |i| {
+            let valid = boundaries(rows, |i| column.get_f64(i));
+            visit_clipped(valid, cap, |(i, left, right)| {
                 if let Some(threshold) =
-                    crate::column_split::continuous::interpolate_strictly_between(
-                        at(i).unwrap(),
-                        at(i + 1).unwrap(),
-                        0.5,
-                    )
+                    crate::column_split::continuous::interpolate_strictly_between(left, right, 0.5)
                 {
                     visit(BinBoundaryOp::Continuous(ContinuousSplitOp {
                         threshold,
@@ -298,24 +305,19 @@ fn visit_numeric_ops(
             });
         }
         LogicalDType::Integer => {
-            let at = |i: usize| column.get_i64(rows[i] as usize);
-            let valid = indices.filter(|&i| matches!((at(i),at(i+1)), (Some(l),Some(r)) if l<r));
-            visit_clipped(valid, cap, |i| {
+            let valid = boundaries(rows, |i| column.get_i64(i));
+            visit_clipped(valid, cap, |(i, left, right)| {
                 visit(BinBoundaryOp::Integer(IntegerSplitOp {
-                    threshold: crate::column_split::integer::integer_midpoint_cut(
-                        at(i).unwrap(),
-                        at(i + 1).unwrap(),
-                    ),
+                    threshold: crate::column_split::integer::integer_midpoint_cut(left, right),
                     k_candidate: i,
                 }))
             });
         }
         LogicalDType::QuantizedContinuous(spec) => {
-            let at = |i: usize| spec.quantize_value(column.get_f64(rows[i] as usize)?).ok();
-            let valid = indices.filter(|&i| matches!((at(i),at(i+1)), (Some(l),Some(r)) if l<r));
-            visit_clipped(valid, cap, |i| {
+            let valid = boundaries(rows, |i| spec.quantize_value(column.get_f64(i)?).ok());
+            visit_clipped(valid, cap, |(i, _, right)| {
                 visit(BinBoundaryOp::Quantized(QuantizedContinuousSplitOp {
-                    threshold_idx: at(i + 1).unwrap(),
+                    threshold_idx: right,
                     resolution: spec.resolution(),
                     k_candidate: i,
                 }))

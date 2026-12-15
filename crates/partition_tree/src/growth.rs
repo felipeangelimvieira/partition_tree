@@ -88,14 +88,21 @@ pub(crate) fn best_first<S, E>(
     state: S,
     config: &TreeBuilderConfig,
     mut select: impl FnMut(usize, &Node, &S, SplitKinds) -> Result<Option<SplitPoint>, E>,
-    mut propagate: impl FnMut(Node, S, &SplitPoint, Cell, Cell) -> Result<((Node, S), (Node, S)), E>,
+    mut propagate: impl FnMut(
+        Node,
+        S,
+        &SplitPoint,
+        Cell,
+        Cell,
+        bool,
+    ) -> Result<((Node, S), (Node, S)), E>,
 ) -> Result<Tree, E> {
     let mut tree = GrowingTree::new(root.fitted(None), config.max_x_splits, config.max_y_splits);
     let mut states = vec![Some((root, state))];
     let mut heap = BinaryHeap::new();
     let mut kinds = tree.kinds();
     let mut search_from = 0;
-    while kinds.any() {
+    while kinds.any() && tree.leaf_count() < config.max_leaves {
         for (index, state) in states.iter().enumerate().skip(search_from) {
             if let Some((node, local)) = state
                 && config.restrictions.can_split(node.w_xy, node.depth)
@@ -106,9 +113,6 @@ pub(crate) fn best_first<S, E>(
                     split,
                 });
             }
-        }
-        if tree.leaf_count() >= config.max_leaves {
-            break;
         }
         let Some(candidate) = heap.pop() else {
             break;
@@ -122,7 +126,9 @@ pub(crate) fn best_first<S, E>(
             parent
                 .cell
                 .apply_split(&split.col_name, split.op.as_ref(), split.none_to_left);
-        let (left, right) = propagate(parent, local, &split, left_cell, right_cell)?;
+        let need_x = tree.leaf_count() + 1 < config.max_leaves
+            && tree.remaining_x > usize::from(split.split_kind == SplitKind::XSplit);
+        let (left, right) = propagate(parent, local, &split, left_cell, right_cell, need_x)?;
         let (left_index, _) = tree.commit(
             index,
             split,

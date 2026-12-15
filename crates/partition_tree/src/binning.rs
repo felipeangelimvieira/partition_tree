@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::dataset_view::{ColumnView, DatasetView};
+use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
 use crate::rules::QuantizedContinuousInterval;
 
 /// Default number of histogram bins per ordered column.
@@ -60,6 +60,50 @@ impl BinningColumn {
             kind: BinnedColumnKind::Quantized { resolution },
         }
     }
+}
+
+pub(crate) fn ordered_columns(columns: Vec<&dyn ColumnView>) -> Vec<BinningColumn> {
+    columns
+        .into_iter()
+        .filter_map(|column| match column.logical_dtype() {
+            LogicalDType::Continuous => Some(BinningColumn::continuous(column.name())),
+            LogicalDType::Integer => Some(BinningColumn::integer(column.name())),
+            LogicalDType::QuantizedContinuous(spec) => {
+                Some(BinningColumn::quantized(column.name(), spec.resolution()))
+            }
+            LogicalDType::Categorical => None,
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct BinCut {
+    pub(crate) left_bin: usize,
+    pub(crate) right_bin: usize,
+    /// Last non-missing marginal occurrence routed left.
+    pub(crate) candidate_index: usize,
+}
+
+pub(crate) fn occupied_cuts(
+    occurrences: impl Iterator<Item = usize> + Clone,
+) -> impl Iterator<Item = BinCut> + Clone {
+    let mut previous = None;
+    let mut below = 0;
+    occurrences
+        .enumerate()
+        .filter_map(move |(right_bin, count)| {
+            if count == 0 {
+                return None;
+            }
+            let left_bin = previous.replace(right_bin);
+            let end = below;
+            below += count;
+            left_bin.map(|left_bin| BinCut {
+                left_bin,
+                right_bin,
+                candidate_index: end - 1,
+            })
+        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

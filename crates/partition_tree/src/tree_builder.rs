@@ -118,6 +118,59 @@ impl Default for TreeBuilderConfig {
     }
 }
 
+impl TreeBuilderConfig {
+    pub(crate) fn root<'a>(
+        &self,
+        dataset: &'a dyn DatasetView,
+        cell: Cell,
+        registry: &DTypeRegistry,
+        strategy: Option<&HistogramXSplitStrategy>,
+        rng: &mut StdRng,
+    ) -> (Node, Option<&'a str>) {
+        // Weighted sums depend on traversal order. Keep each column's order in that case.
+        let shared = strategy
+            .filter(|_| {
+                [
+                    dataset.weights_xy(),
+                    dataset.weights_x(),
+                    dataset.weights_y(),
+                ]
+                .into_iter()
+                .flatten()
+                .all(|&w| w == 1.0)
+            })
+            .and_then(|s| dataset.target_columns().first().map(|col| (s, col.name())));
+        let columns = match shared {
+            None => dataset.column_names(),
+            Some((s, _)) => dataset
+                .columns()
+                .into_iter()
+                .filter(|col| {
+                    col.is_target()
+                        || !crate::split_searcher::uses_histogram(
+                            *col,
+                            registry.get_or_panic(col.logical_dtype()).split_searcher(),
+                            s,
+                        )
+                })
+                .map(|col| col.name())
+                .collect(),
+        };
+        let root = match self.row_subsampling_per_tree {
+            Some(fraction) => Node::root_bootstrap_for_columns(
+                dataset,
+                cell,
+                columns,
+                fraction,
+                self.row_subsampling_per_tree_with_replacement,
+                rng,
+            ),
+            None => Node::root_for_columns(dataset, cell, columns),
+        };
+        (root, shared.map(|(_, key)| key))
+    }
+}
+
 /// Best-first partition tree builder.
 ///
 /// Owns the loss function and dtype registry (shared via `Arc`). Call
@@ -164,12 +217,16 @@ impl TreeBuilder {
     pub(crate) fn build_with_x_strategy(
         &self,
         dataset: &dyn DatasetView,
-        strategy: &dyn XSplitStrategy,
+        strategy: &HistogramXSplitStrategy,
     ) -> Tree {
         self.build_impl(dataset, Some(strategy))
     }
 
-    fn build_impl(&self, dataset: &dyn DatasetView, strategy: Option<&dyn XSplitStrategy>) -> Tree {
+    fn build_impl(
+        &self,
+        dataset: &dyn DatasetView,
+        strategy: Option<&HistogramXSplitStrategy>,
+    ) -> Tree {
         // Bins are fitted on the whole dataset, not on the bootstrap sample:
         // bin edges discretize the feature axis and are meant to be shared by
         // every tree grown from this dataset.
@@ -180,7 +237,7 @@ impl TreeBuilder {
             ),
             _ => None,
         };
-        let strategy = strategy.or(fitted_histogram.as_ref().map(|s| s as &dyn XSplitStrategy));
+        let strategy = strategy.or(fitted_histogram.as_ref());
 
         let mut split_searcher = SplitSearcher::new(Arc::clone(&self.registry));
         let context = self
@@ -200,16 +257,9 @@ impl TreeBuilder {
         let root_cell = self.create_root_cell(dataset);
 
         // 2. Create root node (with optional bootstrap sampling)
-        let root_node = match self.config.row_subsampling_per_tree {
-            Some(row_subsampling_per_tree) => Node::root_bootstrap(
-                dataset,
-                root_cell,
-                row_subsampling_per_tree,
-                self.config.row_subsampling_per_tree_with_replacement,
-                &mut rng,
-            ),
-            None => Node::root(dataset, root_cell),
-        };
+        let (root_node, membership) =
+            self.config
+                .root(dataset, root_cell, &self.registry, strategy, &mut rng);
 
         // Resolve col_subsample_per_node fraction to an absolute column count
         let n_features = split_searcher.sample_tree_features(
@@ -222,7 +272,9 @@ impl TreeBuilder {
 
         let result = crate::growth::best_first(
             root_node,
-            None::<Arc<dyn XSplitStrategy>>,
+            strategy
+                .zip(membership)
+                .map(|(s, key)| s.ordinary_root(key, node_feature_count.is_some())),
             &self.config,
             |index, node, inherited, kinds| {
                 Ok::<_, std::convert::Infallible>(
@@ -236,7 +288,10 @@ impl TreeBuilder {
                                 col_subsample_per_node: node_feature_count,
                                 max_candidate_split_points: self.config.max_candidate_split_points,
                                 context,
-                                x_strategy: inherited.as_deref().or(strategy),
+                                x_strategy: inherited
+                                    .as_ref()
+                                    .or(strategy)
+                                    .map(|s| s as &dyn XSplitStrategy),
                                 split_kinds: kinds,
                                 selection: selection.for_index(index as u64),
                             },
@@ -245,13 +300,13 @@ impl TreeBuilder {
                         .split,
                 )
             },
-            |node, inherited, split, left_cell, right_cell| {
-                let child_strategy = inherited
-                    .as_deref()
-                    .or(strategy)
-                    .and_then(|strategy| strategy.for_children(split.split_kind));
+            |node, inherited, split, left_cell, right_cell, need_x| {
                 let (left, right) = node.into_children(split, dataset, left_cell, right_cell);
-                Ok(((left, child_strategy.clone()), (right, child_strategy)))
+                let (left_state, right_state) = inherited
+                    .filter(|_| need_x)
+                    .map(|s| s.ordinary_children(split.split_kind, &left, &right, dataset))
+                    .unzip();
+                Ok(((left, left_state), (right, right_state)))
             },
         );
         result.unwrap_or_else(|never| match never {})
@@ -302,6 +357,59 @@ mod tests {
         ])
         .unwrap();
         NativeDataset::presorted(&df, &Default::default()).unwrap()
+    }
+
+    #[test]
+    fn histogram_root_shares_membership_only_for_binned_unit_weight_features() {
+        let column = Arc::new(Float64Array::from(vec![3., 1., 2., 0.])) as ArrayRef;
+        let group = Arc::new(arrow_array::StringArray::from(vec!["a", "a", "b", "b"])) as ArrayRef;
+        let target = target_name("y");
+        let frame = PTFrame::from_columns([
+            ("z", column.clone()),
+            ("group", group),
+            ("a", column.clone()),
+            (target.as_str(), column),
+        ])
+        .unwrap();
+        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
+        let histogram = HistogramXSplitStrategy::fit(&dataset, 4).unwrap();
+        let config = TreeBuilderConfig {
+            row_subsampling_per_tree: Some(1.0),
+            row_subsampling_per_tree_with_replacement: true,
+            ..Default::default()
+        };
+        let root = |dataset: &NativeDataset, strategy| {
+            let (node, key) = config.root(
+                dataset,
+                Cell::new(),
+                &DTypeRegistry::default(),
+                strategy,
+                &mut StdRng::seed_from_u64(23),
+            );
+            (node, key.map(str::to_owned))
+        };
+        let (compact, key) = root(&dataset, Some(&histogram));
+        assert_eq!(key.as_deref(), Some(target.as_str()));
+        let (full, _) = root(&dataset, None);
+        for rows in [
+            &compact.sorted.sorted_x,
+            &compact.sorted.sorted_y,
+            &compact.sorted.sorted_xy,
+        ] {
+            assert_eq!(rows.len(), 2);
+            for name in [target.as_str(), "group"] {
+                assert_eq!(rows[name], full.sorted.sorted_xy[name]);
+            }
+        }
+        let weighted = dataset
+            .with_measure_weights([Some(vec![0.2, 0.3, 1., 2.]), None, None])
+            .unwrap();
+        let (direct, key) = root(&weighted, Some(&histogram));
+        assert!(key.is_none());
+        assert_eq!(
+            direct.sorted.sorted_xy,
+            root(&weighted, None).0.sorted.sorted_xy
+        );
     }
 
     #[test]

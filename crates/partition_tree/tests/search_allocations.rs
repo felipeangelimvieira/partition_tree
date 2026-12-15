@@ -11,6 +11,7 @@ use partition_tree::{
 };
 
 thread_local! {
+    static SCORED: Cell<bool> = const { Cell::new(false) };
     static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
@@ -49,6 +50,7 @@ struct FlatGain;
 #[typetag::serde(name = "SearchAllocationFlatGain")]
 impl LossFunc for FlatGain {
     fn cell_loss(&self, _: &CellStats, _: partition_tree::ScoreContext) -> f64 {
+        SCORED.set(true);
         0.0
     }
     fn clone_box(&self) -> Box<dyn LossFunc> {
@@ -88,7 +90,12 @@ fn root_search_allocations(categories: Option<usize>, bins: usize) -> usize {
     let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
     let builder = TreeBuilder::new(
         TreeBuilderConfig {
-            max_leaves: 1,
+            // Score every root candidate, excluding child construction from the measurement.
+            max_leaves: 2,
+            restrictions: partition_tree::SplitRestrictions {
+                min_gain: 1.0,
+                ..Default::default()
+            },
             seed: Some(7),
             x_split_backend: XSplitBackend::Histogram,
             x_histogram: XHistogramConfig { max_bins: bins },
@@ -103,9 +110,11 @@ fn root_search_allocations(categories: Option<usize>, bins: usize) -> usize {
         .build()
         .unwrap();
     pool.install(|| {
+        SCORED.set(false);
         ALLOCATIONS.with(|count| count.set(Some(0)));
         let tree = builder.build(&dataset);
         let count = ALLOCATIONS.with(|count| count.replace(None).unwrap());
+        assert!(SCORED.get());
         assert_eq!(tree.n_leaves(), 1);
         count
     })

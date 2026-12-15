@@ -1,9 +1,12 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::binning::{BinBoundary, BinnedColumn, BinnedColumns, BinningColumn, MISSING_BIN};
-use crate::column_split::clip_candidate_positions;
-use crate::dataset_view::{DatasetView, LogicalDType, LogicalDTypeKind};
+use crate::binning::{
+    BinBoundary, BinnedColumn, BinnedColumns, MISSING_BIN, occupied_cuts, ordered_columns,
+};
+use crate::column_split::visit_clipped;
+use crate::dataset_view::{DatasetView, LogicalDTypeKind};
 use crate::loss::CellStats;
+use crate::node::Node;
 use crate::split_result::{
     ContinuousSplitOp, IntegerSplitOp, QuantizedContinuousSplitOp, SplitKind, SplitOp, SplitPoint,
 };
@@ -17,20 +20,22 @@ struct PartitionBinStats {
     x_occurrences: usize,
 }
 
-#[allow(dead_code)]
-#[derive(Clone, Copy)]
-struct HistogramCandidate {
-    left_bin: usize,
-    right_bin: usize,
-    candidate_index: usize,
+impl PartitionBinStats {
+    fn subtract(&mut self, kind: SplitKind, other: &Self) {
+        if kind == SplitKind::XSplit {
+            self.x_occurrences -= other.x_occurrences;
+            self.w_x -= other.w_x;
+        }
+        self.w_xy -= other.w_xy;
+    }
 }
 
-#[allow(dead_code)]
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct HistogramXSplitStrategy {
     bins: Arc<BinnedColumns>,
-    x_histograms: Option<Arc<Vec<OnceLock<XHistogram>>>>,
-    projected: Option<Arc<Vec<ProjectedColumn>>>,
+    membership: Option<Arc<str>>,
+    eager: Option<Vec<OnceLock<XHistogram>>>,
+    lazy: Option<Vec<LazyColumn>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,27 +72,25 @@ impl XHistogram {
         }
     }
 
+    fn bins_mut(&mut self) -> impl Iterator<Item = &mut PartitionBinStats> {
+        self.bins.iter_mut().chain([&mut self.missing])
+    }
+
     fn marginal(mut self) -> Self {
-        for bin in self.bins.iter_mut().chain([&mut self.missing]) {
+        for bin in self.bins_mut() {
             bin.w_xy = 0.0;
         }
         self
     }
 
-    fn subtract(&mut self, kind: SplitKind, sibling: &Self) -> bool {
+    fn subtract_sibling(&mut self, kind: SplitKind, sibling: &Self) -> bool {
         let mut stable = true;
         for (bin, other) in self
-            .bins
-            .iter_mut()
-            .chain([&mut self.missing])
+            .bins_mut()
             .zip(sibling.bins.iter().chain([&sibling.missing]))
         {
-            if kind == SplitKind::XSplit {
-                bin.x_occurrences -= other.x_occurrences;
-                bin.w_x -= other.w_x;
-            }
             let parent = bin.w_xy;
-            bin.w_xy -= other.w_xy;
+            bin.subtract(kind, other);
             // Even an exact floating-point zero can hide positive overlap.
             if bin.x_occurrences == 0 {
                 bin.w_xy = 0.0;
@@ -97,10 +100,28 @@ impl XHistogram {
         }
         stable
     }
+
+    fn near_joint_minimum(&self, minimum: f64, total: f64, tolerance: f64) -> bool {
+        if minimum <= 0.0 {
+            return false;
+        }
+        let mut prefix = 0.0;
+        for bin in &self.bins {
+            prefix += bin.w_xy;
+            for left in [prefix, prefix + self.missing.w_xy] {
+                if (left - minimum).abs() <= tolerance
+                    || (total - left - minimum).abs() <= tolerance
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 #[derive(Debug, Default)]
-struct ProjectedColumn {
+struct LazyColumn {
     histogram: OnceLock<Arc<XHistogram>>,
     source: Option<Arc<Mutex<Option<SiblingSource>>>>,
 }
@@ -112,8 +133,12 @@ struct SiblingSource {
     first: Option<Arc<XHistogram>>,
 }
 
-impl ProjectedColumn {
-    fn get_or_init(&self, scan: impl FnOnce(Option<XHistogram>) -> XHistogram) -> &XHistogram {
+impl LazyColumn {
+    fn get_or_init(
+        &self,
+        near_minimum: impl FnOnce(&XHistogram) -> bool,
+        scan: impl FnOnce(Option<XHistogram>) -> XHistogram,
+    ) -> &XHistogram {
         self.histogram.get_or_init(|| {
             let Some(source) = &self.source else {
                 return Arc::new(scan(None));
@@ -122,7 +147,7 @@ impl ProjectedColumn {
             let mut source = slot.take().unwrap();
             if let Some(first) = &source.first {
                 let mut sibling = Arc::unwrap_or_clone(source.parent);
-                if sibling.subtract(source.kind, first) {
+                if sibling.subtract_sibling(source.kind, first) && !near_minimum(&sibling) {
                     return Arc::new(sibling);
                 }
                 return Arc::new(scan(Some(sibling.marginal())));
@@ -137,31 +162,32 @@ impl ProjectedColumn {
 }
 
 impl HistogramXSplitStrategy {
-    pub(crate) fn projected_root(&self) -> Self {
+    pub(crate) fn lazy_root(&self, key: &str) -> Self {
         Self {
             bins: Arc::clone(&self.bins),
-            x_histograms: None,
-            projected: Some(Arc::new(
+            membership: Some(key.into()),
+            eager: None,
+            lazy: Some(
                 (0..self.bins.columns.len())
-                    .map(|_| ProjectedColumn::default())
+                    .map(|_| LazyColumn::default())
                     .collect(),
-            )),
+            ),
         }
     }
 
-    pub(crate) fn projected_children(self, kind: SplitKind) -> (Self, Self) {
-        let columns = self.projected.as_ref().unwrap();
+    pub(crate) fn lazy_children(self, kind: SplitKind) -> (Self, Self) {
+        let columns = self.lazy.unwrap();
         let (left, right) = columns
-            .iter()
+            .into_iter()
             .map(|column| {
-                let source = column.histogram.get().map(|parent| {
+                let source = column.histogram.into_inner().map(|parent| {
                     Arc::new(Mutex::new(Some(SiblingSource {
                         kind,
-                        parent: Arc::clone(parent),
+                        parent,
                         first: None,
                     })))
                 });
-                let child = || ProjectedColumn {
+                let child = || LazyColumn {
                     histogram: OnceLock::new(),
                     source: source.clone(),
                 };
@@ -170,34 +196,106 @@ impl HistogramXSplitStrategy {
             .unzip();
         let strategy = |columns| Self {
             bins: Arc::clone(&self.bins),
-            x_histograms: None,
-            projected: Some(Arc::new(columns)),
+            membership: self.membership.clone(),
+            eager: None,
+            lazy: Some(columns),
         };
         (strategy(left), strategy(right))
     }
 
-    fn inherited_x(&self) -> Self {
+    pub(crate) fn ordinary_root(&self, key: &str, lazy: bool) -> Self {
+        if lazy {
+            return self.lazy_root(key);
+        }
         Self {
             bins: Arc::clone(&self.bins),
-            projected: None,
-            x_histograms: Some(self.x_histograms.clone().unwrap_or_else(|| {
-                Arc::new(
-                    (0..self.bins.columns.len())
-                        .map(|_| OnceLock::new())
-                        .collect(),
-                )
-            })),
+            membership: Some(key.into()),
+            eager: Some(vec![OnceLock::new(); self.bins.columns.len()]),
+            lazy: None,
         }
     }
 
-    #[allow(dead_code)]
+    pub(crate) fn ordinary_children(
+        mut self,
+        kind: SplitKind,
+        left: &Node,
+        right: &Node,
+        dataset: &dyn DatasetView,
+    ) -> (Self, Self) {
+        let Some(columns) = self.eager.take() else {
+            return self.lazy_children(kind);
+        };
+        let key = self.membership.as_deref().unwrap();
+        let (lx, rx) = (&left.sorted.sorted_x[key], &right.sorted.sorted_x[key]);
+        let (lxy, rxy) = (&left.sorted.sorted_xy[key], &right.sorted.sorted_xy[key]);
+        let left_xy = lxy.len() <= rxy.len();
+        let left_x = if kind == SplitKind::YSplit {
+            left_xy
+        } else {
+            lx.len() <= rx.len()
+        };
+        let (left, right) = columns
+            .into_iter()
+            .zip(&self.bins.columns)
+            .map(|(column, feature)| {
+                if lx.len().max(rx.len()) <= feature.n_bins() {
+                    return Default::default();
+                }
+                let Some(mut parent) = column.into_inner() else {
+                    return Default::default();
+                };
+                let mut child = match kind {
+                    SplitKind::XSplit => XHistogram::build(
+                        feature,
+                        if left_x { lx } else { rx },
+                        dataset.weights_x(),
+                    ),
+                    SplitKind::YSplit => parent.clone().marginal(),
+                };
+                child.add_xy(
+                    feature,
+                    if left_xy { lxy } else { rxy },
+                    dataset.weights_xy(),
+                );
+                for (a, b) in parent.bins_mut().zip(child.bins_mut()) {
+                    a.subtract(kind, b);
+                    // The smaller X and XY populations can be on opposite sides.
+                    if left_x != left_xy {
+                        std::mem::swap(&mut a.w_xy, &mut b.w_xy);
+                    }
+                }
+                let (left, right) = if left_x {
+                    (child, parent)
+                } else {
+                    (parent, child)
+                };
+                let keep = |n, h| {
+                    if n > feature.n_bins() {
+                        OnceLock::from(h)
+                    } else {
+                        OnceLock::new()
+                    }
+                };
+                (keep(lx.len(), left), keep(rx.len(), right))
+            })
+            .unzip();
+        let strategy = |columns| Self {
+            bins: Arc::clone(&self.bins),
+            membership: self.membership.clone(),
+            eager: Some(columns),
+            lazy: None,
+        };
+        (strategy(left), strategy(right))
+    }
+
     pub(crate) fn fit(dataset: &dyn DatasetView, max_bins: usize) -> Result<Self, String> {
-        let columns = Self::binning_columns(dataset);
+        let columns = ordered_columns(dataset.feature_columns());
         let bins = BinnedColumns::fit(dataset, &columns, max_bins)?;
         Ok(Self {
             bins: Arc::new(bins),
-            x_histograms: None,
-            projected: None,
+            membership: None,
+            eager: None,
+            lazy: None,
         })
     }
 
@@ -206,46 +304,18 @@ impl HistogramXSplitStrategy {
         max_bins: usize,
         row_ids: &[usize],
     ) -> Result<Self, String> {
-        let columns = Self::binning_columns(dataset);
+        let columns = ordered_columns(dataset.feature_columns());
         let bins = BinnedColumns::fit(dataset, &columns, max_bins)?.take_rows(row_ids)?;
         Ok(Self {
             bins: Arc::new(bins),
-            x_histograms: None,
-            projected: None,
+            membership: None,
+            eager: None,
+            lazy: None,
         })
-    }
-
-    fn binning_columns(dataset: &dyn DatasetView) -> Vec<BinningColumn> {
-        dataset
-            .feature_columns()
-            .into_iter()
-            .filter_map(|column| match column.logical_dtype() {
-                LogicalDType::Continuous => Some(BinningColumn::continuous(column.name())),
-                LogicalDType::Integer => Some(BinningColumn::integer(column.name())),
-                LogicalDType::QuantizedContinuous(spec) => {
-                    Some(BinningColumn::quantized(column.name(), spec.resolution()))
-                }
-                LogicalDType::Categorical => None,
-            })
-            .collect()
     }
 }
 
 impl XSplitStrategy for HistogramXSplitStrategy {
-    fn for_children(&self, kind: SplitKind) -> Option<Arc<dyn XSplitStrategy>> {
-        if self.bins.columns.is_empty() {
-            return None;
-        }
-        Some(Arc::new(match kind {
-            SplitKind::YSplit => self.inherited_x(),
-            SplitKind::XSplit => Self {
-                bins: Arc::clone(&self.bins),
-                x_histograms: None,
-                projected: None,
-            },
-        }))
-    }
-
     fn supports(&self, kind: LogicalDTypeKind) -> bool {
         matches!(
             kind,
@@ -303,11 +373,7 @@ impl HistogramXSplitStrategy {
         } = *ctx;
         let col_name = col.name();
         let (feature_index, feature) = self.bins.column_with_index(col_name)?;
-        let membership = if self.projected.is_some() {
-            crate::flow::flow_target_name()
-        } else {
-            col_name
-        };
+        let membership = self.membership.as_deref().unwrap_or(col_name);
         let sx = node.sorted.sorted_x.get(membership)?;
         let sxy = node.sorted.sorted_xy.get(membership)?;
         let build_x = || XHistogram::build(feature, sx, dataset.weights_x());
@@ -317,64 +383,47 @@ impl HistogramXSplitStrategy {
             histogram
         };
         let local;
-        let histogram = if let Some(columns) = self
-            .projected
-            .as_ref()
-            .filter(|_| sx.len() > feature.n_bins())
+        let histogram = if let Some(columns) =
+            self.lazy.as_ref().filter(|_| sx.len() > feature.n_bins())
         {
-            columns[feature_index].get_or_init(scan)
+            columns[feature_index].get_or_init(
+                |h| {
+                    // Each overlapping law contributes at most one to each sum at every depth.
+                    let n = dataset.n_rows() as f64;
+                    let tolerance = (node.depth + 1) as f64 * (n + 8.0) * n * 8.0 * f64::EPSILON;
+                    h.near_joint_minimum(restrictions.min_samples_xy, node.w_xy, tolerance)
+                },
+                scan,
+            )
+        } else if let Some(columns) = &self.eager
+            && sx.len() > feature.n_bins()
+        {
+            columns[feature_index].get_or_init(|| scan(None))
         } else {
-            let inherited = self
-                .x_histograms
-                .as_ref()
-                .filter(|_| sx.len() > feature.n_bins())
-                .map(|cache| cache[feature_index].get_or_init(build_x).clone());
-            local = scan(inherited);
+            local = scan(None);
             &local
         };
         let bins = &histogram.bins;
         let w_x_missing = histogram.missing.w_x;
         let w_xy_missing = histogram.missing.w_xy;
 
-        let mut w_x_prefix = vec![0.0; bins.len() + 1];
-        let mut w_xy_prefix = vec![0.0; bins.len() + 1];
-        let mut occurrence_prefix = vec![0_usize; bins.len() + 1];
-        for (bin_idx, stats) in bins.iter().enumerate() {
-            w_x_prefix[bin_idx + 1] = w_x_prefix[bin_idx] + stats.w_x;
-            w_xy_prefix[bin_idx + 1] = w_xy_prefix[bin_idx] + stats.w_xy;
-            occurrence_prefix[bin_idx + 1] = occurrence_prefix[bin_idx] + stats.x_occurrences;
-        }
-
-        let active_bins: Vec<usize> = bins
-            .iter()
-            .enumerate()
-            .filter_map(|(bin_idx, stats)| (stats.x_occurrences > 0).then_some(bin_idx))
-            .collect();
-        if active_bins.len() < 2 {
-            return None;
-        }
-
-        let candidates: Vec<HistogramCandidate> = active_bins
-            .windows(2)
-            .filter(|pair| {
-                is_valid_candidate_boundary(
-                    feature.boundaries[pair[0]],
-                    feature.boundaries[pair[1]],
-                )
-            })
-            .map(|pair| {
-                let left_bin = pair[0];
-                HistogramCandidate {
-                    left_bin,
-                    right_bin: pair[1],
-                    candidate_index: occurrence_prefix[left_bin + 1] - 1,
-                }
-            })
-            .collect();
-        let valid_candidate_positions: Vec<usize> = (0..candidates.len()).collect();
-        let candidate_positions =
-            clip_candidate_positions(&valid_candidate_positions, max_candidate_split_points);
-        if candidate_positions.is_empty() {
+        let mut w_x = 0.0;
+        let mut w_xy = 0.0;
+        let cuts = occupied_cuts(bins.iter().map(|bin| bin.x_occurrences)).filter_map(move |cut| {
+            w_x += bins[cut.left_bin].w_x;
+            w_xy += bins[cut.left_bin].w_xy;
+            is_valid_candidate_boundary(
+                feature.boundaries[cut.left_bin],
+                feature.boundaries[cut.right_bin],
+            )
+            .then_some((cut, w_x, w_xy))
+        });
+        let n_x_non_missing = sx.len() - histogram.missing.x_occurrences;
+        let max_cuts = bins.len().min(n_x_non_missing).saturating_sub(1);
+        let mut candidates =
+            Vec::with_capacity(max_candidate_split_points.unwrap_or(max_cuts).min(max_cuts));
+        visit_clipped(cuts, max_candidate_split_points, |cut| candidates.push(cut));
+        if candidates.is_empty() {
             return None;
         }
 
@@ -382,7 +431,6 @@ impl HistogramXSplitStrategy {
         let target_volume = parent_stats.volume;
         let domain_volume = cell.target_continuous_domain_volume();
         let continuous_volumes = cell.target_continuous_volume().map(|v| (v, v));
-        let n_x_non_missing = *occurrence_prefix.last().unwrap_or(&0);
         let tie_break_start = (n_x_non_missing - 1) / 2;
         let mut joint_right =
             crate::column_split::RightMass::new(node.w_xy, sxy.len(), restrictions.min_samples_xy);
@@ -393,12 +441,9 @@ impl HistogramXSplitStrategy {
         let has_nulls = histogram.missing.x_occurrences > 0;
 
         for &none_to_left in &[true, false] {
-            for &candidate_position in &candidate_positions {
-                let candidate = candidates[candidate_position];
-                let w_x_left = w_x_prefix[candidate.left_bin + 1]
-                    + if none_to_left { w_x_missing } else { 0.0 };
-                let w_xy_left = w_xy_prefix[candidate.left_bin + 1]
-                    + if none_to_left { w_xy_missing } else { 0.0 };
+            for &(candidate, w_x, w_xy) in &candidates {
+                let w_x_left = w_x + if none_to_left { w_x_missing } else { 0.0 };
+                let w_xy_left = w_xy + if none_to_left { w_xy_missing } else { 0.0 };
                 let left_stats = CellStats::new(w_xy_left, w_x_left, node.w_y, target_volume);
                 let right_stats = CellStats::new(
                     joint_right.get(
@@ -516,7 +561,7 @@ mod tests {
     use crate::node::Node;
     use crate::split_result::{ContinuousSplitOp, SplitKind, SplitPoint, SplitRestrictions};
     use crate::split_searcher::{SplitSearcher, XSplitStrategy};
-    use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
+    use arrow_array::{ArrayRef, Float64Array, Int64Array};
     use rand::SeedableRng;
     use rand::rngs::StdRng;
     use std::collections::HashMap;
@@ -682,9 +727,10 @@ mod tests {
             histogram
         };
         for kind in [SplitKind::XSplit, SplitKind::YSplit] {
-            let parent = strategy.projected_root();
-            parent.projected.as_ref().unwrap()[0].get_or_init(|_| direct(rows, rows, &weights));
-            let (left, right) = parent.projected_children(kind);
+            let parent = strategy.lazy_root("x");
+            parent.lazy.as_ref().unwrap()[0]
+                .get_or_init(|_| false, |_| direct(rows, rows, &weights));
+            let (left, right) = parent.lazy_children(kind);
             let (left_x, right_x, left_weights, right_weights) = match kind {
                 SplitKind::XSplit => (&rows[..3], &rows[3..], weights, weights),
                 SplitKind::YSplit => (
@@ -694,16 +740,19 @@ mod tests {
                     [0.25, 0.125, 0.5, 0.375, 0.0, 0.5],
                 ),
             };
-            let actual = left.projected.as_ref().unwrap()[0].get_or_init(|inherited| {
-                assert_eq!(inherited.is_some(), kind == SplitKind::YSplit);
-                let mut histogram =
-                    inherited.unwrap_or_else(|| XHistogram::build(feature, left_x, &[1.0; 8]));
-                histogram.add_xy(feature, left_x, &left_weights);
-                histogram
-            });
+            let actual = left.lazy.as_ref().unwrap()[0].get_or_init(
+                |_| false,
+                |inherited| {
+                    assert_eq!(inherited.is_some(), kind == SplitKind::YSplit);
+                    let mut histogram =
+                        inherited.unwrap_or_else(|| XHistogram::build(feature, left_x, &[1.0; 8]));
+                    histogram.add_xy(feature, left_x, &left_weights);
+                    histogram
+                },
+            );
             assert_eq!(actual, &direct(left_x, left_x, &left_weights));
-            let sibling = right.projected.as_ref().unwrap()[0]
-                .get_or_init(|_| panic!("sibling should use subtraction"));
+            let sibling = right.lazy.as_ref().unwrap()[0]
+                .get_or_init(|_| false, |_| panic!("sibling should use subtraction"));
             assert_eq!(sibling, &direct(right_x, right_x, &right_weights));
         }
     }
@@ -713,20 +762,18 @@ mod tests {
         let dataset = numeric_dataset(NumericCase::Integer, true);
         let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
         let feature = &strategy.bins.columns[0];
-        let (_, child) = strategy
-            .projected_root()
-            .projected_children(SplitKind::XSplit);
+        let (_, child) = strategy.lazy_root("x").lazy_children(SplitKind::XSplit);
         let rows = [1, 1, 3, 5];
         let direct = |xy: &[u32], mass| {
             let mut histogram = XHistogram::build(feature, &rows, &[1.0; 8]);
             histogram.add_xy(feature, xy, &[mass; 8]);
             histogram
         };
-        child.projected.as_ref().unwrap()[0].get_or_init(|_| direct(&[1, 1, 3], 0.75));
-        let (left, right) = child.projected_children(SplitKind::YSplit);
-        right.projected.as_ref().unwrap()[0].get_or_init(|_| direct(&[1, 1], 0.5));
-        let actual =
-            left.projected.as_ref().unwrap()[0].get_or_init(|_| panic!("expected subtraction"));
+        child.lazy.as_ref().unwrap()[0].get_or_init(|_| false, |_| direct(&[1, 1, 3], 0.75));
+        let (left, right) = child.lazy_children(SplitKind::YSplit);
+        right.lazy.as_ref().unwrap()[0].get_or_init(|_| false, |_| direct(&[1, 1], 0.5));
+        let actual = left.lazy.as_ref().unwrap()[0]
+            .get_or_init(|_| false, |_| panic!("expected subtraction"));
         let mut expected = direct(&[1, 1], 0.25);
         expected.missing.w_xy = 0.75;
         assert_eq!(actual, &expected);
@@ -742,16 +789,38 @@ mod tests {
             histogram.add_xy(feature, &[0, 3], &[mass; 4]);
             histogram
         };
-        let root = strategy.projected_root();
-        root.projected.as_ref().unwrap()[0].get_or_init(|_| direct(1.0));
-        let (left, right) = root.projected_children(SplitKind::YSplit);
-        left.projected.as_ref().unwrap()[0].get_or_init(|_| direct(1.0));
-        let actual = right.projected.as_ref().unwrap()[0].get_or_init(|x| {
-            let mut histogram = x.expect("Y split preserves marginal");
-            histogram.add_xy(feature, &[0, 3], &[1e-20; 4]);
-            histogram
-        });
+        let root = strategy.lazy_root("x");
+        root.lazy.as_ref().unwrap()[0].get_or_init(|_| false, |_| direct(1.0));
+        let (left, right) = root.lazy_children(SplitKind::YSplit);
+        left.lazy.as_ref().unwrap()[0].get_or_init(|_| false, |_| direct(1.0));
+        let actual = right.lazy.as_ref().unwrap()[0].get_or_init(
+            |_| false,
+            |x| {
+                let mut histogram = x.expect("Y split preserves marginal");
+                histogram.add_xy(feature, &[0, 3], &[1e-20; 4]);
+                histogram
+            },
+        );
         assert_eq!(actual, &direct(1e-20));
+    }
+
+    #[test]
+    fn projected_subtraction_rescans_a_cut_at_the_joint_minimum() {
+        let dataset = numeric_dataset(NumericCase::Continuous, true);
+        let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
+        let feature = &strategy.bins.columns[0];
+        let direct = |mass| {
+            let mut histogram = XHistogram::build(feature, &[0, 1], &[1.0; 2]);
+            histogram.add_xy(feature, &[0, 1], &[mass; 2]);
+            histogram
+        };
+        let root = strategy.lazy_root("x");
+        root.lazy.as_ref().unwrap()[0].get_or_init(|_| false, |_| direct(0.7));
+        let (left, right) = root.lazy_children(SplitKind::YSplit);
+        right.lazy.as_ref().unwrap()[0].get_or_init(|_| false, |_| direct(0.2));
+        let actual = left.lazy.as_ref().unwrap()[0]
+            .get_or_init(|h| h.near_joint_minimum(0.5, 1.0, 1e-14), |_| direct(0.5));
+        assert!(actual.bins[0].w_xy >= 0.5);
     }
 
     fn root_cell(dataset: &dyn DatasetView) -> Cell {
@@ -1031,9 +1100,9 @@ mod tests {
             &PTFrame::from_columns([
                 (
                     "x".to_owned(),
-                    Arc::new(Float64Array::from(
-                        (0..8).map(f64::from).collect::<Vec<_>>(),
-                    )) as ArrayRef,
+                    Arc::new(Float64Array::from(vec![
+                        0.0, 1e-17, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0,
+                    ])) as ArrayRef,
                 ),
                 (
                     target_name("y"),
@@ -1051,8 +1120,8 @@ mod tests {
         let loss = PreferredLeftMassLoss { preferred: 1.0 };
 
         for (cap, expected_left_rows) in [
-            (None, Some(vec![0])),
-            (Some(1), Some(vec![0, 1, 2, 3])),
+            (None, Some(vec![0, 1])),
+            (Some(1), Some(vec![0, 1, 2, 3, 4])),
             (Some(0), None),
         ] {
             let split = histogram_x_candidate_with(
@@ -1538,103 +1607,52 @@ mod tests {
     }
 
     #[test]
-    fn target_children_share_lazy_x_histograms() {
-        for case in [
-            NumericCase::Continuous,
-            NumericCase::Integer,
-            NumericCase::Quantized,
-        ] {
-            let dataset = numeric_dataset(case, true);
-            let left = target_left_child(&dataset, 30.0);
-            let right = target_left_child(&dataset, 44.5);
-            let uncached = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
-            let cached = uncached.inherited_x();
-            let sibling = cached.inherited_x();
-            let entries = cached
-                .x_histograms
-                .as_ref()
-                .expect("Y children retain X histograms");
-            assert!(Arc::ptr_eq(entries, sibling.x_histograms.as_ref().unwrap()));
-            assert!(entries.iter().all(|entry| entry.get().is_none()));
-            for node in [&left, &right] {
-                let expected = histogram_x_candidate(&uncached, &dataset, node);
-                let actual = histogram_x_candidate(&cached, &dataset, node);
-                assert_eq!(actual.op.to_string(), expected.op.to_string());
-                assert_eq!(actual.none_to_left, expected.none_to_left);
-                assert_eq!(actual.gain.to_bits(), expected.gain.to_bits());
-                assert_eq!(
-                    actual.left_stats.w_x.to_bits(),
-                    expected.left_stats.w_x.to_bits()
-                );
-                assert_eq!(
-                    actual.left_stats.w_xy.to_bits(),
-                    expected.left_stats.w_xy.to_bits()
-                );
-            }
-            assert!(entries[0].get().is_some());
-            let x_split = histogram_x_candidate(&cached, &dataset, &left);
-            let (left_cell, right_cell) =
-                left.cell
-                    .apply_split("x", x_split.op.as_ref(), x_split.none_to_left);
-            let (child, _) = left.propagate_children(&x_split, &dataset, left_cell, right_cell);
-            let reset = cached
-                .for_children(SplitKind::XSplit)
-                .expect("X children receive fresh statistics");
-            let expected = histogram_x_candidate_with(
-                &uncached,
-                &dataset,
-                &child,
-                &SplitObjective::Nll,
-                &SplitRestrictions::default(),
-                None,
-            );
-            let actual = reset
-                .select(
-                    &crate::column_split::ColumnScanContext {
-                        node: &child,
-                        cell: &child.cell,
-                        col: dataset.column("x").unwrap(),
-                        split_kind: crate::split_result::SplitKind::XSplit,
-                        dataset: &dataset,
-                        loss: &SplitObjective::Nll,
-                        restrictions: &SplitRestrictions::default(),
-                        max_candidate_split_points: None,
-                        context: crate::ReferenceMeasure::Geometric
-                            .context(dataset.n_rows() as f64),
-                        first_occurrence: false,
-                    },
-                    Default::default(),
-                )
-                .split;
-            assert_eq!(
-                actual
-                    .as_ref()
-                    .map(|s| (s.op.to_string(), s.gain.to_bits())),
-                expected
-                    .as_ref()
-                    .map(|s| (s.op.to_string(), s.gain.to_bits()))
-            );
-        }
-    }
-
-    #[test]
-    fn categorical_only_features_need_no_histogram_strategy_state() {
-        let x = (
-            "x".to_owned(),
-            Arc::new(StringArray::from(vec!["a", "b", "a", "b"])) as ArrayRef,
-        );
-        let frame = PTFrame::from_columns([
-            x.into(),
-            (
-                target_name("y"),
-                Arc::new(Float64Array::from(vec![0.0_f64, 1.0, 2.0, 3.0])) as ArrayRef,
-            ),
-        ])
-        .unwrap();
-        let dataset = NativeDataset::presorted(&frame, &Default::default()).unwrap();
-        let strategy = HistogramXSplitStrategy::fit(&dataset, MAX_BINS).unwrap();
+    fn ordinary_children_match_direct_scans_for_each_measure() {
+        let dataset = numeric_dataset(NumericCase::Continuous, true);
+        let strategy = HistogramXSplitStrategy::fit(&dataset, 2).unwrap();
+        let feature = &strategy.bins.columns[0];
+        let direct = |node: &Node| {
+            let mut h = XHistogram::build(feature, &node.sorted.sorted_x["x"], dataset.weights_x());
+            h.add_xy(feature, &node.sorted.sorted_xy["x"], dataset.weights_xy());
+            h
+        };
         for kind in [SplitKind::XSplit, SplitKind::YSplit] {
-            assert!(strategy.for_children(kind).is_none());
+            let root = Node::root(&dataset, root_cell(&dataset));
+            let mut left = root.clone();
+            let mut right = root.clone();
+            left.sorted.sorted_xy.insert("x".into(), vec![3, 3, 5]);
+            right.sorted.sorted_xy.insert("x".into(), vec![1]);
+            if kind == SplitKind::XSplit {
+                left.sorted.sorted_x.insert("x".into(), vec![3, 3, 5]);
+                right
+                    .sorted
+                    .sorted_x
+                    .insert("x".into(), vec![0, 1, 2, 4, 6]);
+            } else {
+                left.sorted
+                    .sorted_x
+                    .insert("x".into(), vec![0, 1, 2, 3, 3, 4, 5, 6]);
+                right.sorted.sorted_x = left.sorted.sorted_x.clone();
+            }
+            for (l, r) in [(&left, &right), (&right, &left)] {
+                let mut parent = root.clone();
+                parent
+                    .sorted
+                    .sorted_x
+                    .insert("x".into(), vec![0, 1, 2, 3, 3, 4, 5, 6]);
+                parent.sorted.sorted_xy.insert("x".into(), vec![1, 3, 3, 5]);
+                let cached = strategy.ordinary_root("x", false);
+                cached.eager.as_ref().unwrap()[0]
+                    .set(direct(&parent))
+                    .unwrap();
+                let (a, b) = cached.ordinary_children(kind, l, r, &dataset);
+                for (child, node) in [(a, l), (b, r)] {
+                    assert_eq!(
+                        child.eager.as_ref().unwrap()[0].get().unwrap(),
+                        &direct(node)
+                    );
+                }
+            }
         }
     }
 
