@@ -66,6 +66,7 @@ pub(super) fn build_projected_tree(
         split_searcher.sample_tree_features(dataset, config.col_subsample_per_tree, &mut rng);
     let col_subsample_per_node = sampled_feature_count(config.col_subsample_per_node, n_features);
 
+    let mut breaks = None;
     crate::growth::best_first(
         root,
         (
@@ -84,6 +85,7 @@ pub(super) fn build_projected_tree(
                 &mut rng,
                 context,
                 target_policy,
+                &mut breaks,
                 marginal,
                 strategy.as_ref().map(|s| s as &dyn XSplitStrategy),
                 kinds,
@@ -125,6 +127,7 @@ fn candidate_for_node(
     rng: &mut StdRng,
     context: crate::loss::ScoreContext,
     target_policy: ProjectedTargetCandidatePolicy,
+    breaks: &mut Option<Vec<f64>>,
     marginal: &OnceCell<Vec<ProjectedTargetCandidate>>,
     x_strategy: Option<&dyn XSplitStrategy>,
     split_kinds: SplitKinds,
@@ -156,6 +159,7 @@ fn candidate_for_node(
     let y = if split_kinds.allow_y {
         select_projected_y_split(
             selection.for_index(1),
+            breaks,
             marginal,
             node,
             dataset,
@@ -582,6 +586,7 @@ mod tests {
         root.w_y = f64::NAN;
         let result = select_projected_y_split(
             crate::selection::SelectionRequest::default(),
+            &mut None,
             &OnceCell::new(),
             &root,
             &dataset,

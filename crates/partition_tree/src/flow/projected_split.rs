@@ -1,5 +1,7 @@
 //! Exact split search for projected target laws.
 
+use std::cell::OnceCell;
+
 use crate::api::FitError;
 
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
@@ -77,7 +79,7 @@ fn all_candidate_positions(
             .for_each_candidate_break(low, high, |position| positions.push(position))
             .map_err(FitError::Numerical)?;
     }
-    positions.sort_by(f64::total_cmp);
+    positions.sort_unstable_by(f64::total_cmp);
     positions.dedup_by(|left, right| left.to_bits() == right.to_bits());
     Ok(positions)
 }
@@ -134,7 +136,14 @@ fn select_paired_positions(
     selected
 }
 
+fn interior_breaks(positions: &[f64], low: f64, high: f64) -> &[f64] {
+    let start = positions.partition_point(|&x| x <= low);
+    let rest = &positions[start..];
+    &rest[..rest.partition_point(|&x| x < high)]
+}
+
 fn target_candidates(
+    positions: &[f64],
     laws: &[ProjectedLaw],
     row_ids_y: &[u32],
     low: f64,
@@ -143,7 +152,7 @@ fn target_candidates(
     policy: ProjectedTargetCandidatePolicy,
     cap: Option<usize>,
 ) -> Result<Vec<ProjectedTargetCandidate>, FitError> {
-    let positions = all_candidate_positions(laws, row_ids_y, low, high)?;
+    let positions = interior_breaks(positions, low, high);
     if positions.is_empty() {
         return Ok(Vec::new());
     }
@@ -153,7 +162,7 @@ fn target_candidates(
             clip_candidate_positions(&indices, cap)
         }
         ProjectedTargetCandidatePolicy::RandomPairs { seed, max_pairs } => {
-            select_paired_positions(&positions, seed, max_pairs, cap)
+            select_paired_positions(positions, seed, max_pairs, cap)
         }
     };
     let cuts: Vec<_> = indices.into_iter().map(|index| positions[index]).collect();
@@ -198,9 +207,14 @@ fn mass_scan_at(
             match law {
                 ProjectedLaw::Uniform(observation) => law
                     .for_each_clipped_segment(low, high, |start, end, _| {
-                        total.add(observation.mass_in_bounds(start, end));
+                        let segment_mass = observation.mass_in_bounds(start, end);
+                        total.add(segment_mass);
                         for (&cut, mass) in candidates.iter().zip(&mut left) {
-                            mass.add(observation.mass_in_bounds(start, cut.min(end)));
+                            if cut >= end {
+                                mass.add(segment_mass);
+                            } else if cut > start {
+                                mass.add(observation.mass_in_bounds(start, cut));
+                            }
                         }
                     })
                     .map_err(FitError::Numerical)?,
@@ -455,7 +469,8 @@ fn scale_mass_fractions(fractions: &[f64], stored_mass: f64) -> Result<Vec<f64>,
 
 pub(super) fn select_projected_y_split(
     selection: crate::selection::SelectionRequest,
-    marginal: &std::cell::OnceCell<Vec<ProjectedTargetCandidate>>,
+    breaks: &mut Option<Vec<f64>>,
+    marginal: &OnceCell<Vec<ProjectedTargetCandidate>>,
     node: &Node,
     dataset: &ProjectedFlowDataset<'_>,
     loss: &dyn LossFunc,
@@ -480,7 +495,16 @@ pub(super) fn select_projected_y_split(
     let candidates = if let Some(cached) = marginal.get() {
         cached
     } else {
+        // Before the first Y split every node has the sampled root marginal.
+        // Each interior endpoint belongs to a law with support in that interval.
+        let positions = match breaks {
+            Some(positions) => positions,
+            None => breaks.insert(all_candidate_positions(
+                laws, row_ids_y, rule.low, rule.high,
+            )?),
+        };
         let computed = target_candidates(
+            positions,
             laws,
             row_ids_y,
             rule.low,
@@ -638,6 +662,28 @@ mod tests {
     }
 
     #[test]
+    fn interior_breaks_match_routed_laws_in_the_sample() {
+        let laws = [
+            projected_law(0.1, 0.4),
+            projected_law(0.2, 0.9),
+            projected_law(0.4, 0.4),
+            projected_law(0.6, 0.8),
+            projected_law(0.7, 0.7),
+        ];
+        let root = all_candidate_positions(&laws, &[0, 1, 1, 2, 3], 0.0, 1.0).unwrap();
+        for (low, high, rows) in [
+            (0.0, 0.4, &[0, 1, 1][..]),
+            (0.4, 0.8, &[1, 1, 2, 3]),
+            (0.8, 0.9, &[1, 1]),
+        ] {
+            assert_eq!(
+                interior_breaks(&root, low, high),
+                all_candidate_positions(&laws, rows, low, high).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn kin8nm_scan_and_candidate_masses_use_a_consistent_scale() {
         let (laws, rows, low, high, node_w_y) =
             projected_mass_kin8nm::kin8nm_projected_mass_fixture();
@@ -659,6 +705,7 @@ mod tests {
         assert!(raw.windows(2).all(|pair| pair[0] <= pair[1]));
 
         let candidates = target_candidates(
+            &cuts,
             &laws,
             &rows,
             low,
@@ -697,6 +744,7 @@ mod tests {
         let rows = [0, 1, 2, 3, 4];
 
         let candidates = target_candidates(
+            &all_candidate_positions(&laws, &rows, 0.0, 1.0).unwrap(),
             &laws,
             &rows,
             0.0,
