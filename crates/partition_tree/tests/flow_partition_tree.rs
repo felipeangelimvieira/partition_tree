@@ -127,6 +127,57 @@ fn split_signature(est: &FlowPartitionTree) -> Vec<Vec<(String, SplitKind)>> {
 }
 
 #[test]
+fn continuous_flow_uses_unit_reference_in_every_layer() {
+    let (x, y) = hetero_data(256, 17);
+    let mut violations = Vec::new();
+    for (x_split_backend, row_subsampling_per_tree) in [
+        (XSplitBackend::Exact, None),
+        (XSplitBackend::Histogram, Some(0.8)),
+    ] {
+        for base_cdf_kind in [BaseCdfKind::Affine, BaseCdfKind::MarginalExpanded] {
+            let mut model = FlowPartitionTree {
+                x_split_backend,
+                row_subsampling_per_tree,
+                base_cdf_kind,
+                boundaries_expansion_factor: 0.2,
+                seed: Some(17),
+                n_rounds: 4,
+                n_members: 2,
+                n_exhaustive_members: 1,
+                member_pair_budget: Some(4),
+                max_leaves: 8,
+                validation_fraction: Some(0.0),
+                early_stopping_rounds: None,
+                ..Default::default()
+            };
+            model.fit_frames(&x, &y).unwrap();
+            let case = format!("{x_split_backend:?} {base_cdf_kind:?}");
+            assert_eq!(model.member_layer_counts(), [4, 4], "{case}");
+            for (member, fitted) in model.members.iter().enumerate() {
+                for (round, layer) in fitted.layers.iter().enumerate() {
+                    let context = format!("{case} member={member} round={round}");
+                    let mut rules = layer.tree.nodes[0].cell.target_rules();
+                    let (_, rule) = rules.next().expect(&context);
+                    assert!(rules.next().is_none(), "{context}");
+                    let interval = rule
+                        .as_any()
+                        .downcast_ref::<partition_tree::rules::ContinuousInterval>()
+                        .expect(&context);
+                    let bounds = (interval.low, interval.high);
+                    if bounds != (0.0, 1.0) || interval.domain != (0.0, 1.0) {
+                        violations.push(format!(
+                            "{context} bounds={bounds:?} domain={:?}",
+                            interval.domain
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
 fn quantile_validation_histories_match_independent_prefix_predictions() {
     let (x, y) = hetero_data(160, 701);
     for validation_criterion in [ValidationCriterion::Mae, ValidationCriterion::Crps] {

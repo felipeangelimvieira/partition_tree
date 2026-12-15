@@ -49,6 +49,13 @@ Choose any of these constructors with the same `dtype_overrides=domains`:
 
 Use `Domain.continuous()` for a continuous target.
 
+## Continuous Flow targets
+
+Flow applies any boundary padding in the target's original units when fitting
+the base CDF. Every layer, including the first, uses a uniform reference on
+$[0, 1]$, so an interval $[a, b]$ has reference probability $b - a$.
+Saved models keep their fitted domains. Refit to apply this training rule.
+
 ## sklearn classifiers
 
 Pass class labels to `PartitionTreeClassifier` or `PartitionForestClassifier`.

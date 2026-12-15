@@ -3,8 +3,8 @@
 //! Handles `Float64`, `Float32`, `Int32`, `Int64` and similar numeric columns.
 //!
 //! - **Feature columns**: creates an unbounded interval $(-\infty, +\infty)$.
-//! - **Target columns**: scans for `[min, max]` and applies the boundary
-//!   expansion factor to produce a finite interval.
+//! - **Target columns**: uses a fixed domain when supplied, otherwise expands
+//!   the observed range.
 use std::sync::Arc;
 
 use crate::conf::TARGET_PREFIX;
@@ -23,25 +23,32 @@ use crate::rule::DynRule;
 /// Plugin for continuous (`Float64`, `Float32`, `Int32`, `Int64`) columns.
 ///
 /// - **Feature columns**: creates an unbounded interval $(-\infty, +\infty)$.
-/// - **Target columns**: scans for `[min, max]` and applies the boundary
-///   expansion factor to produce a finite interval.
+/// - **Target columns**: uses a fixed domain when supplied, otherwise expands
+///   the observed range.
 pub struct ContinuousPlugin {
     searcher: ContinuousColumnSplitSearcher,
+    target_domain: Option<(f64, f64)>,
 }
 
 impl ContinuousPlugin {
     /// Create a new `ContinuousPlugin`.
     pub fn new() -> Self {
         Self {
+            target_domain: None,
             searcher: ContinuousColumnSplitSearcher::new(),
         }
     }
 
-    #[allow(dead_code)] // Reserved for flow-specific target candidate policies.
+    pub(crate) fn with_target_domain(mut self, domain: (f64, f64)) -> Self {
+        self.target_domain = Some(domain);
+        self
+    }
+
     pub(crate) fn with_target_candidate_generator(
         generator: Arc<dyn ContinuousTargetCandidateGenerator>,
     ) -> Self {
         Self {
+            target_domain: None,
             searcher: ContinuousColumnSplitSearcher::with_target_candidate_generator(generator),
         }
     }
@@ -66,7 +73,17 @@ impl DTypePlugin for ContinuousPlugin {
         let is_target = col.name().starts_with(TARGET_PREFIX);
 
         if is_target {
-            // For target columns: scan for min/max and expand
+            if let Some((low, high)) = self.target_domain {
+                return Box::new(ContinuousInterval::new(
+                    low,
+                    high,
+                    true,
+                    true,
+                    self.target_domain,
+                    true,
+                ));
+            }
+
             let mut min_val = f64::INFINITY;
             let mut max_val = f64::NEG_INFINITY;
             for i in 0..col.len() {
@@ -155,12 +172,12 @@ mod tests {
     #[test]
     fn continuous_plugin_creates_bounded_target_rule() {
         let df = PTFrame::from_columns([(
-            target_name("y1"),
+            target_name("u"),
             Arc::new(Float64Array::from(vec![10.0_f64, 20.0, 30.0])) as ArrayRef,
         )])
         .unwrap();
         let view = NativeDataset::presorted(&df, &Default::default()).unwrap();
-        let col = view.column(target_name("y1").as_str()).unwrap();
+        let col = view.column(target_name("u").as_str()).unwrap();
 
         let plugin = ContinuousPlugin::new();
         let rule = plugin.default_rule(col, 0.1);

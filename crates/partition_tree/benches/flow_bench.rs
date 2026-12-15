@@ -234,6 +234,40 @@ fn bench_fit_rounds(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_affine(c: &mut Criterion) {
+    let mut group = c.benchmark_group("flow_affine");
+    configure(&mut group);
+    let (x, y) = flow_data(3_000, 12);
+    let query = x.slice(0, 250);
+    let backend = benchmark_x_backend();
+    for members in [1, 9] {
+        let make_model = || {
+            let mut model = flow_member_model(24, backend, BaseCdfKind::Affine, members);
+            model.n_exhaustive_members = 1;
+            model.member_pair_budget = Some(4);
+            model.boundaries_expansion_factor = 0.2;
+            model.validation_fraction = Some(0.0);
+            model.early_stopping_rounds = None;
+            model
+        };
+        let mut fitted = make_model();
+        fitted.fit_frames(&x, &y).unwrap();
+        assert_eq!(fitted.member_layer_counts(), vec![24; members]);
+
+        group.bench_function(BenchmarkId::new("fit", members), |b| {
+            b.iter_batched(
+                make_model,
+                |mut model| black_box(model.fit_frames(black_box(&x), black_box(&y)).unwrap()),
+                BatchSize::SmallInput,
+            )
+        });
+        group.bench_function(BenchmarkId::new("mean", members), |b| {
+            b.iter(|| black_box(fitted.predict(black_box(&query)).unwrap()))
+        });
+    }
+    group.finish();
+}
+
 fn bench_prediction(c: &mut Criterion) {
     // Each backend is fitted before the timed loop. These cases compare
     // end-to-end prediction for the resulting exact/histogram model shapes;
@@ -581,6 +615,7 @@ criterion_group!(
     bench_fit_rows,
     bench_fit_width,
     bench_fit_rounds,
+    bench_affine,
     bench_prediction,
     bench_prediction_member,
     bench_quantized_targets,
