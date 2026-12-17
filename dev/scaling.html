@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-571acde573a3a9828925b70c56ca5ce3.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-45685a071a8e43491ae7fdae2d750d0e.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -297,7 +297,7 @@ window.Quarto = {
 <section id="fitting" class="level2">
 <h2 class="anchored" data-anchor-id="fitting">Fitting</h2>
 <p>Fit time includes constructing a fresh estimator and calling <code>fit</code> on pandas inputs. It excludes data generation. Each tree has a limit of 16 leaves. Forests use eight trees.</p>
-<div id="25a5dab1" class="cell" data-execution_count="1">
+<div id="0044aeea" class="cell" data-execution_count="1">
 <div class="cell-output cell-output-display">
 <div>
 <figure class="figure">
@@ -310,7 +310,7 @@ window.Quarto = {
 <section id="prediction" class="level2">
 <h2 class="anchored" data-anchor-id="prediction">Prediction</h2>
 <p>Every call to <code>predict_proba</code> returns conditional distributions for the same 100 held-out rows. The training set size changes on the left, while the prediction batch size stays fixed. The timings include the skpro adapter for Tree and Forest. Compare scaling within a family when deciding how much data to use.</p>
-<div id="33a364ec" class="cell" data-execution_count="2">
+<div id="7ee1f138" class="cell" data-execution_count="2">
 <div class="cell-output cell-output-display">
 <div>
 <figure class="figure">
