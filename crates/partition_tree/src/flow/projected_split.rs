@@ -4,9 +4,9 @@ use std::cell::OnceCell;
 
 use crate::api::FitError;
 
-use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
+use rand::{Rng, SeedableRng, rngs::StdRng, seq::index};
 
-use crate::column_split::clip_candidate_positions;
+use crate::column_split::visit_clipped;
 use crate::loss::{CellStats, LossFunc};
 use crate::node::Node;
 use crate::rules::ContinuousInterval;
@@ -54,11 +54,7 @@ impl NeumaierSum {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ProjectedTargetCandidatePolicy {
     Exhaustive,
-    /// Sample projected break positions, giving the tails dedicated slots.
-    RandomPairs {
-        seed: u64,
-        max_pairs: usize,
-    },
+    RandomPairs { seed: u64, max_pairs: usize },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -84,56 +80,35 @@ fn all_candidate_positions(
     Ok(positions)
 }
 
-/// Preserve a chance to sample interior midpoints even with one or two slots.
-fn select_paired_positions(
-    positions: &[f64],
+fn sampled_midpoints(
+    laws: &[ProjectedLaw],
+    rows: &[u32],
+    low: f64,
+    high: f64,
     seed: u64,
-    max_pairs: usize,
-    cap: Option<usize>,
-) -> Vec<usize> {
-    let budget = max_pairs
-        .min(cap.unwrap_or(usize::MAX))
-        .min(positions.len());
-    if budget == 0 {
+    budget: usize,
+) -> Vec<f64> {
+    let count = budget.min(rows.len() / 2);
+    if count == 0 {
         return Vec::new();
     }
     let mut rng = StdRng::seed_from_u64(seed);
-    if positions.len() <= 2 {
-        return if budget == positions.len() {
-            (0..budget).collect()
-        } else {
-            vec![rng.random_range(0..2)]
-        };
-    }
-    let last = positions.len() - 1;
-    let mut selected = match budget {
-        1 => match rng.random_range(0..3) {
-            0 => return vec![0],
-            1 => return vec![last],
-            _ => Vec::new(),
-        },
-        2 => vec![if rng.random() { 0 } else { last }],
-        _ => vec![0, last],
+    let chosen = index::sample(&mut rng, rows.len(), 2 * count);
+    let mut draw = |i| {
+        let (start, end) = laws[rows[chosen.index(i)] as usize].support();
+        let left = start.max(low);
+        rng.random::<f64>().mul_add(end.min(high) - left, left)
     };
-    let count = (budget - selected.len()).min(positions.len() / 2);
-    let mut indices = (0..positions.len()).collect::<Vec<_>>();
-    let (chosen, _) = indices.partial_shuffle(&mut rng, 2 * count);
-    for pair in chosen.chunks_exact(2) {
-        let midpoint = positions[pair[0]].midpoint(positions[pair[1]]);
-        let above = positions
-            .partition_point(|&position| position < midpoint)
-            .clamp(1, last);
-        let below = above - 1;
-        let index = if midpoint - positions[below] <= positions[above] - midpoint {
-            below
-        } else {
-            above
-        };
-        selected.push(index.clamp(1, last - 1));
+    let mut cuts = Vec::with_capacity(count);
+    for i in 0..count {
+        let cut = draw(2 * i).midpoint(draw(2 * i + 1));
+        if low < cut && cut < high {
+            cuts.push(cut);
+        }
     }
-    selected.sort_unstable();
-    selected.dedup();
-    selected
+    cuts.sort_unstable_by(f64::total_cmp);
+    cuts.dedup();
+    cuts
 }
 
 fn interior_breaks(positions: &[f64], low: f64, high: f64) -> &[f64] {
@@ -143,7 +118,7 @@ fn interior_breaks(positions: &[f64], low: f64, high: f64) -> &[f64] {
 }
 
 fn target_candidates(
-    positions: &[f64],
+    breaks: &mut Option<Vec<f64>>,
     laws: &[ProjectedLaw],
     row_ids_y: &[u32],
     low: f64,
@@ -152,20 +127,29 @@ fn target_candidates(
     policy: ProjectedTargetCandidatePolicy,
     cap: Option<usize>,
 ) -> Result<Vec<ProjectedTargetCandidate>, FitError> {
-    let positions = interior_breaks(positions, low, high);
-    if positions.is_empty() {
+    let cuts = match policy {
+        ProjectedTargetCandidatePolicy::Exhaustive => {
+            let positions = match breaks {
+                Some(positions) => positions,
+                None => breaks.insert(all_candidate_positions(laws, row_ids_y, low, high)?),
+            };
+            let positions = interior_breaks(positions, low, high);
+            let mut cuts = Vec::with_capacity(positions.len().min(cap.unwrap_or(usize::MAX)));
+            visit_clipped(positions.iter().copied(), cap, |cut| cuts.push(cut));
+            cuts
+        }
+        ProjectedTargetCandidatePolicy::RandomPairs { seed, max_pairs } => sampled_midpoints(
+            laws,
+            row_ids_y,
+            low,
+            high,
+            seed,
+            max_pairs.min(cap.unwrap_or(usize::MAX)),
+        ),
+    };
+    if cuts.is_empty() {
         return Ok(Vec::new());
     }
-    let indices = match policy {
-        ProjectedTargetCandidatePolicy::Exhaustive => {
-            let indices = (0..positions.len()).collect::<Vec<_>>();
-            clip_candidate_positions(&indices, cap)
-        }
-        ProjectedTargetCandidatePolicy::RandomPairs { seed, max_pairs } => {
-            select_paired_positions(positions, seed, max_pairs, cap)
-        }
-    };
-    let cuts: Vec<_> = indices.into_iter().map(|index| positions[index]).collect();
     let scan = mass_scan_at(laws, row_ids_y, low, high, &cuts)?;
     let fractions = mass_fractions(&scan, node_w_y)?;
     let masses = scale_mass_fractions(&fractions, node_w_y)?;
@@ -495,16 +479,8 @@ pub(super) fn select_projected_y_split(
     let candidates = if let Some(cached) = marginal.get() {
         cached
     } else {
-        // Before the first Y split every node has the sampled root marginal.
-        // Each interior endpoint belongs to a law with support in that interval.
-        let positions = match breaks {
-            Some(positions) => positions,
-            None => breaks.insert(all_candidate_positions(
-                laws, row_ids_y, rule.low, rule.high,
-            )?),
-        };
         let computed = target_candidates(
-            positions,
+            breaks,
             laws,
             row_ids_y,
             rule.low,
@@ -605,30 +581,60 @@ mod projected_mass_kin8nm;
 #[cfg(test)]
 mod tests {
     #[test]
-    fn paired_positions_cover_extremes_and_sample_the_interior_within_budget() {
-        let positions: Vec<f64> = (0..16).map(|i| 2_f64.powi(i)).collect();
-        assert_eq!(select_paired_positions(&positions[..1], 7, 1, None), [0]);
-        assert_eq!(select_paired_positions(&positions[..2], 7, 2, None), [0, 1]);
-        for budget in 1..=4 {
-            let mut seen = std::collections::BTreeSet::new();
-            for seed in 0..64 {
-                let cuts = select_paired_positions(&positions, seed, budget, None);
-                assert_eq!(
-                    cuts,
-                    select_paired_positions(&positions, seed, 8, Some(budget))
-                );
-                assert!(!cuts.is_empty() && cuts.len() <= budget);
-                assert!(cuts.windows(2).all(|pair| pair[0] < pair[1]));
-                if budget >= 3 {
-                    assert_eq!(cuts[0], 0);
-                    assert_eq!(cuts.last(), Some(&15));
-                    assert!(cuts.len() >= 3);
-                }
-                seen.extend(cuts);
+    fn sampled_midpoints_use_independent_uniform_draws_in_the_node_interval() {
+        let laws = [projected_law(0.0, 1.0)];
+        let rows = [0; 8];
+        let mut squared_deviation = 0.0;
+        for seed in 0..256 {
+            let candidates = target_candidates(
+                &mut None,
+                &laws,
+                &rows,
+                0.25,
+                0.5,
+                2.0,
+                ProjectedTargetCandidatePolicy::RandomPairs { seed, max_pairs: 4 },
+                None,
+            )
+            .unwrap();
+            assert_eq!(candidates.len(), 4);
+            for candidate in candidates {
+                let u = (candidate.cut - 0.25) / 0.25;
+                assert!(0.0 < u && u < 1.0);
+                assert!((candidate.w_y_left - 2.0 * u).abs() < 1e-12);
+                squared_deviation += (u - 0.5).powi(2);
             }
-            assert!(seen.contains(&0) && seen.contains(&15));
-            assert!(seen.len() > 4);
         }
+        // The midpoint of two independent unit uniforms has variance 1/24.
+        assert!((squared_deviation / 1024.0 - 1.0 / 24.0).abs() < 0.006);
+    }
+
+    #[test]
+    fn sampled_point_pairs_use_each_observation_once_and_respect_the_cap() {
+        let points = [0.0625, 0.125, 0.25, 0.5];
+        let laws = points.map(|x| projected_law(x, x));
+        let candidates = |rows: &[u32], cap| {
+            target_candidates(
+                &mut None,
+                &laws,
+                rows,
+                0.0,
+                1.0,
+                rows.len() as f64,
+                ProjectedTargetCandidatePolicy::RandomPairs {
+                    seed: 17,
+                    max_pairs: 4,
+                },
+                cap,
+            )
+            .unwrap()
+        };
+        let rows = [0, 1, 2, 3];
+        let cuts = candidates(&rows, None);
+        assert_eq!(cuts.len(), 2);
+        assert_eq!(cuts[0].cut + cuts[1].cut, points.iter().sum::<f64>() / 2.0);
+        assert_eq!(candidates(&rows, Some(1)).len(), 1);
+        assert!(candidates(&rows[..1], None).is_empty());
     }
 
     #[test]
@@ -705,7 +711,7 @@ mod tests {
         assert!(raw.windows(2).all(|pair| pair[0] <= pair[1]));
 
         let candidates = target_candidates(
-            &cuts,
+            &mut None,
             &laws,
             &rows,
             low,
@@ -744,7 +750,7 @@ mod tests {
         let rows = [0, 1, 2, 3, 4];
 
         let candidates = target_candidates(
-            &all_candidate_positions(&laws, &rows, 0.0, 1.0).unwrap(),
+            &mut None,
             &laws,
             &rows,
             0.0,

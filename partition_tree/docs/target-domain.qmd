@@ -62,10 +62,15 @@ An observation recorded at a fixed resolution represents an interval. When
 a target cut crosses that interval, each child receives its share of the
 probability mass. A point mass at the cut goes to the right child.
 
-Random-pair members consider a single available break even on binary targets.
-With three or more candidate slots, they include both outer breaks so the tree
-can separate empty tails from occupied bins. Minimum mass and volume constraints
-still apply. Use `member_pair_budget=None` for exhaustive target search.
+With `member_pair_budget=4`, a random-pair member samples up to eight
+observations without replacement and groups them into pairs. For each selected
+observation, Flow draws one value uniformly from the part of its projected
+interval inside the node. Each pair proposes the midpoint of its two draws.
+Even observations in the same bin can propose a cut inside it.
+
+Only the proposed cuts are random. Flow scores each distinct cut using the
+full interval masses. Minimum mass and volume constraints still apply.
+Use `member_pair_budget=None` for exhaustive search over interval boundaries.
 
 For mean predictions, Flow integrates each member's probability over the
 recorded values and averages the member means with equal weights. This gives

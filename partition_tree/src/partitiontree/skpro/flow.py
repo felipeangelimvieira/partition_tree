@@ -225,13 +225,12 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         member_pair_budget : int or None, default=4
             Maximum target cuts per node in random-pair members. Continuous
             targets use midpoints of paired observations. Quantized targets
-            always consider a lone break. With at least three slots, they
-            reserve both outer breaks and snap paired midpoints to interior
-            breaks. With two slots and more than two breaks, they sample one
-            outer and one interior break. One slot samples a single break.
-            Ties and candidate caps can reduce the count. Sampling is
-            reproducible with ``random_state``. ``None`` uses exhaustive
-            target candidates for every member.
+            pair observations without replacement and draw one value
+            uniformly from each projected interval within the node. Each
+            pair proposes its midpoint, which can fall inside a bin.
+            Small samples, ties and candidate caps can reduce the count.
+            Sampling is reproducible with ``random_state``. ``None`` uses
+            exhaustive target candidates for every member.
         dtype_overrides : mapping, "auto", or None, default=None
             Use ``{target_name: Domain.quantized_continuous(resolution)}`` for an
             explicit width. Use ``"auto"`` for the target, or as a mapping value
