@@ -350,7 +350,7 @@ pub(super) fn fit_member(
             let validation_maps = layer
                 .damped_maps(*validation_view)
                 .map_err(|error| FitError::Numerical(error.to_string()))?;
-            let loss = scorer.update(&validation_maps, layer_count)?;
+            let loss = scorer.update(validation_maps, layer_count)?;
             if !loss.is_finite() {
                 return Err(FitError::Numerical(format!(
                     "Flow validation loss is non-finite at layer {layer_count}"
@@ -437,7 +437,7 @@ pub(super) fn fit_projected_member(
             let maps = layer
                 .damped_maps(*view)
                 .map_err(|error| FitError::Numerical(error.to_string()))?;
-            let loss = scorer.update(&maps, layer_count)?;
+            let loss = scorer.update(maps, layer_count)?;
             if !loss.is_finite() {
                 return Err(FitError::Numerical(format!(
                     "projected validation loss is non-finite at layer {layer_count}"

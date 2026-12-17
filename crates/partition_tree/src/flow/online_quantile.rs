@@ -1,6 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::flow::transport::PiecewiseLinearMap;
+use crate::validation::CRPS_QUANTILE_LEVELS;
 
 #[derive(Debug, Clone, PartialEq)]
 struct CompositionBlock {
@@ -19,15 +20,15 @@ impl OnlineQuantileState {
         Self::default()
     }
 
-    pub(super) fn append(&mut self, layer: &PiecewiseLinearMap) -> Result<(), String> {
-        validate_map(layer).map_err(|error| format!("incoming layer is invalid: {error}"))?;
+    pub(super) fn append(&mut self, layer: PiecewiseLinearMap) -> Result<(), String> {
+        validate_map(&layer).map_err(|error| format!("incoming layer is invalid: {error}"))?;
         let next_total = self
             .layer_count
             .checked_add(1)
             .ok_or_else(|| "online quantile layer count overflowed".to_string())?;
         let mut pending = CompositionBlock {
             layer_count: 1,
-            map: layer.clone(),
+            map: layer,
         };
 
         let mut merged_suffix_len = 0usize;
@@ -92,6 +93,26 @@ impl OnlineQuantileState {
             probability,
             self.blocks.iter().rev().map(|block| (&block.map, true)),
         )
+    }
+
+    pub(super) fn invert_crps_levels(&self) -> Result<[f64; 10], String> {
+        if self.blocks.is_empty() {
+            return Err("online quantile state has no layers".to_string());
+        }
+        let mut levels = CRPS_QUANTILE_LEVELS;
+        for block in self.blocks.iter().rev() {
+            // Ten ordered queries can share a cursor, but scanning a large block gets expensive.
+            let map = &block.map;
+            let mut cursor = 0;
+            for value in &mut levels {
+                *value = checked_unit_value(if map.knots_y.len() <= 64 {
+                    map.invert_with_cursor(*value, &mut cursor)
+                } else {
+                    map.invert(*value)
+                })?;
+            }
+        }
+        Ok(levels)
     }
 
     #[cfg(test)]
@@ -201,14 +222,18 @@ where
         } else {
             map.eval(value)
         };
-        if next.is_finite() && (0.0..=1.0).contains(&next) {
-            Ok(next)
-        } else {
-            Err(format!(
-                "online quantile map produced invalid unit value {next}"
-            ))
-        }
+        checked_unit_value(next)
     })
+}
+
+fn checked_unit_value(value: f64) -> Result<f64, String> {
+    if value.is_finite() && (0.0..=1.0).contains(&value) {
+        Ok(value)
+    } else {
+        Err(format!(
+            "online quantile map produced invalid unit value {value}"
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -239,7 +264,7 @@ mod tests {
             vec![8, 2],
         ];
         for (depth, expected_lengths) in expected.into_iter().enumerate() {
-            state.append(&map(0.6 + 0.05 * depth as f64)).unwrap();
+            state.append(map(0.6 + 0.05 * depth as f64)).unwrap();
             assert_eq!(state.block_layer_counts(), expected_lengths);
             assert_eq!(state.layer_count(), depth + 1);
         }
@@ -262,7 +287,7 @@ mod tests {
         let crps_levels = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95];
         let mut state = OnlineQuantileState::new();
         for depth in 1..=maps.len() {
-            state.append(&maps[depth - 1]).unwrap();
+            state.append(maps[depth - 1].clone()).unwrap();
             let direct_map = PiecewiseLinearMap::compose_sequence(maps[..depth].iter());
             let mut forward_probes = crps_levels.to_vec();
             forward_probes.extend(
@@ -349,7 +374,7 @@ mod tests {
         let layers = [inner, outer];
         let mut state = OnlineQuantileState::new();
         for layer in &layers {
-            state.append(layer).unwrap();
+            state.append(layer.clone()).unwrap();
         }
         assert_matches_serial(&state, &layers, 16.0 * f64::EPSILON);
     }
@@ -378,13 +403,31 @@ mod tests {
                 (left, 0.0, split),
                 (right, split, 1.0),
             ]);
-            state.append(&layer).unwrap();
+            state.append(layer.clone()).unwrap();
             layers.push(layer);
             state.validate_invariants().unwrap();
             assert_eq!(state.layer_count(), k + 1);
             assert_matches_serial(&state, &layers, 1e-13);
         }
         assert_eq!(state.block_layer_counts(), vec![16, 4]);
+    }
+
+    #[test]
+    fn crps_inversion_matches_scalar_queries_across_blocks() {
+        let mut state = OnlineQuantileState::new();
+        let knots_x: Vec<_> = (0..=128).map(|i| i as f64 / 128.0).collect();
+        state
+            .append(PiecewiseLinearMap {
+                knots_y: knots_x.iter().map(|x| x * x).collect(),
+                knots_x,
+            })
+            .unwrap();
+        state.append(map(1.2)).unwrap();
+        state.append(map(0.7)).unwrap();
+        assert_eq!(
+            state.invert_crps_levels().unwrap(),
+            CRPS_QUANTILE_LEVELS.map(|tau| state.invert(tau).unwrap())
+        );
     }
 
     #[test]
@@ -395,7 +438,7 @@ mod tests {
     #[test]
     fn query_domains_handle_endpoints_and_non_finite_values() {
         let mut state = OnlineQuantileState::new();
-        state.append(&map(0.8)).unwrap();
+        state.append(map(0.8)).unwrap();
 
         assert_eq!(state.eval(0.0).unwrap(), 0.0);
         assert_eq!(state.eval(1.0).unwrap(), 1.0);
@@ -421,11 +464,11 @@ mod tests {
             },
         ];
         let mut state = OnlineQuantileState::new();
-        state.append(&map(0.8)).unwrap();
+        state.append(map(0.8)).unwrap();
 
         for malformed_map in malformed_maps {
             let before = state.clone();
-            assert!(state.append(&malformed_map).is_err());
+            assert!(state.append(malformed_map).is_err());
             assert_eq!(state, before);
         }
     }
@@ -444,7 +487,7 @@ mod tests {
         };
         let before = state.clone();
 
-        assert!(state.append(&map(0.8)).is_err());
+        assert!(state.append(map(0.8)).is_err());
         assert_eq!(state, before);
     }
 
@@ -468,7 +511,7 @@ mod tests {
     fn append_labels_incoming_failures() {
         let mut state = OnlineQuantileState::new();
         let error = state
-            .append(&PiecewiseLinearMap {
+            .append(PiecewiseLinearMap {
                 knots_x: vec![0.0, f64::NAN, 1.0],
                 knots_y: vec![0.0, 0.5, 1.0],
             })
