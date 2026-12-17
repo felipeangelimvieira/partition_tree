@@ -34,10 +34,15 @@ pub fn segments_to_unit_domain(
     segments: &[(f64, f64, f64)],
     density_floor: f64,
 ) -> Vec<(f64, f64, f64)> {
-    let mut segs: Vec<(f64, f64, f64)> = segments
-        .iter()
-        .map(|&(d, lo, hi)| (d.max(density_floor), lo, hi))
-        .collect();
+    let mut segs = segments.to_vec();
+    prepare_unit_segments(&mut segs, density_floor);
+    segs
+}
+
+fn prepare_unit_segments(segs: &mut [(f64, f64, f64)], density_floor: f64) {
+    for (density, _, _) in segs.iter_mut() {
+        *density = density.max(density_floor);
+    }
     segs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
     if let Some(first) = segs.first_mut() {
         first.1 = 0.0;
@@ -45,7 +50,6 @@ pub fn segments_to_unit_domain(
     if let Some(last) = segs.last_mut() {
         last.2 = 1.0;
     }
-    segs
 }
 
 impl FlowLayer {
@@ -73,13 +77,13 @@ impl FlowLayer {
                 self.smoothing_lambda,
             )?
         };
-        row_segments
+        Ok(row_segments
             .into_iter()
-            .map(|segments| {
-                let segments = segments_to_unit_domain(&segments, self.density_floor);
-                Ok(PiecewiseLinearMap::from_density_segments(&segments).damp(self.eta))
+            .map(|mut segments| {
+                prepare_unit_segments(&mut segments, self.density_floor);
+                PiecewiseLinearMap::from_sorted_density_segments(&segments).into_damped(self.eta)
             })
-            .collect()
+            .collect())
     }
 }
 
