@@ -1,8 +1,10 @@
-//! Exact hinge-event split scan for projected target laws.
+//! Exact split search for projected target laws.
+
+use std::cell::OnceCell;
 
 use crate::api::FitError;
 
-use rand::{SeedableRng, rngs::StdRng, seq::SliceRandom};
+use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 
 use crate::column_split::clip_candidate_positions;
 use crate::loss::{CellStats, LossFunc};
@@ -52,15 +54,7 @@ impl NeumaierSum {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ProjectedTargetCandidatePolicy {
     Exhaustive,
-    /// Quantized analogue of `PairMidpointCandidates`. A projected row is a law
-    /// over lattice cells, not a scalar, so there is no `y` to average: pairs
-    /// are drawn from the node's candidate break POSITIONS and each midpoint is
-    /// snapped back to the nearest legal position, since a cut off the break
-    /// set has no exact left mass. That keeps both properties the continuous
-    /// generator is defined by -- at most `max_pairs` cuts, and a centre-biased
-    /// cut distribution rather than a uniform-in-rank one -- and deviates in
-    /// one: sampling is unweighted over positions, so a row with a wider law
-    /// contributes more of them, where the continuous path samples rows.
+    /// Sample projected break positions, giving the tails dedicated slots.
     RandomPairs {
         seed: u64,
         max_pairs: usize,
@@ -68,7 +62,7 @@ pub(super) enum ProjectedTargetCandidatePolicy {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ProjectedTargetCandidate {
+pub(super) struct ProjectedTargetCandidate {
     cut: f64,
     w_y_left: f64,
 }
@@ -85,58 +79,71 @@ fn all_candidate_positions(
             .for_each_candidate_break(low, high, |position| positions.push(position))
             .map_err(FitError::Numerical)?;
     }
-    positions.sort_by(f64::total_cmp);
+    positions.sort_unstable_by(f64::total_cmp);
     positions.dedup_by(|left, right| left.to_bits() == right.to_bits());
     Ok(positions)
 }
 
-/// Random-pair midpoints over `positions`, snapped to the nearest legal cut.
-///
-/// `positions` is sorted ascending and deduplicated by the caller. Returns
-/// sorted, deduplicated indices into it; the caller drops the ones whose left
-/// mass is degenerate, which is where an empty child would come from.
+/// Preserve a chance to sample interior midpoints even with one or two slots.
 fn select_paired_positions(
     positions: &[f64],
     seed: u64,
     max_pairs: usize,
     cap: Option<usize>,
 ) -> Vec<usize> {
-    let count = max_pairs
-        .min(positions.len() / 2)
-        .min(cap.unwrap_or(usize::MAX));
-    if count == 0 {
+    let budget = max_pairs
+        .min(cap.unwrap_or(usize::MAX))
+        .min(positions.len());
+    if budget == 0 {
         return Vec::new();
     }
-    let mut indices = (0..positions.len()).collect::<Vec<_>>();
     let mut rng = StdRng::seed_from_u64(seed);
-    // Pair randomly before taking midpoints. Never order positions to choose
-    // the pairs -- they arrive sorted, so pairing adjacent entries would make
-    // every midpoint a local one and destroy the centre bias.
+    if positions.len() <= 2 {
+        return if budget == positions.len() {
+            (0..budget).collect()
+        } else {
+            vec![rng.random_range(0..2)]
+        };
+    }
+    let last = positions.len() - 1;
+    let mut selected = match budget {
+        1 => match rng.random_range(0..3) {
+            0 => return vec![0],
+            1 => return vec![last],
+            _ => Vec::new(),
+        },
+        2 => vec![if rng.random() { 0 } else { last }],
+        _ => vec![0, last],
+    };
+    let count = (budget - selected.len()).min(positions.len() / 2);
+    let mut indices = (0..positions.len()).collect::<Vec<_>>();
     let (chosen, _) = indices.partial_shuffle(&mut rng, 2 * count);
-    let mut selected = chosen
-        .chunks_exact(2)
-        .filter_map(|pair| {
-            let midpoint = positions[pair[0]].midpoint(positions[pair[1]]);
-            if !midpoint.is_finite() {
-                return None;
-            }
-            let above = positions.partition_point(|&position| position < midpoint);
-            Some(match above {
-                0 => 0,
-                above if above >= positions.len() => positions.len() - 1,
-                above if midpoint - positions[above - 1] <= positions[above] - midpoint => {
-                    above - 1
-                }
-                above => above,
-            })
-        })
-        .collect::<Vec<_>>();
+    for pair in chosen.chunks_exact(2) {
+        let midpoint = positions[pair[0]].midpoint(positions[pair[1]]);
+        let above = positions
+            .partition_point(|&position| position < midpoint)
+            .clamp(1, last);
+        let below = above - 1;
+        let index = if midpoint - positions[below] <= positions[above] - midpoint {
+            below
+        } else {
+            above
+        };
+        selected.push(index.clamp(1, last - 1));
+    }
     selected.sort_unstable();
     selected.dedup();
     selected
 }
 
+fn interior_breaks(positions: &[f64], low: f64, high: f64) -> &[f64] {
+    let start = positions.partition_point(|&x| x <= low);
+    let rest = &positions[start..];
+    &rest[..rest.partition_point(|&x| x < high)]
+}
+
 fn target_candidates(
+    positions: &[f64],
     laws: &[ProjectedLaw],
     row_ids_y: &[u32],
     low: f64,
@@ -145,42 +152,28 @@ fn target_candidates(
     policy: ProjectedTargetCandidatePolicy,
     cap: Option<usize>,
 ) -> Result<Vec<ProjectedTargetCandidate>, FitError> {
-    let positions = all_candidate_positions(laws, row_ids_y, low, high)?;
+    let positions = interior_breaks(positions, low, high);
     if positions.is_empty() {
         return Ok(Vec::new());
     }
-    match policy {
+    let indices = match policy {
         ProjectedTargetCandidatePolicy::Exhaustive => {
             let indices = (0..positions.len()).collect::<Vec<_>>();
-            let selected = clip_candidate_positions(&indices, cap);
-            let cuts = selected
-                .iter()
-                .map(|&index| positions[index])
-                .collect::<Vec<_>>();
-            let scan = mass_scan_at(laws, row_ids_y, low, high, &cuts)?;
-            let fractions = mass_fractions(&scan, node_w_y)?;
-            let masses = scale_mass_fractions(&fractions, node_w_y)?;
-            Ok(cuts
-                .into_iter()
-                .zip(masses)
-                .map(|(cut, w_y_left)| ProjectedTargetCandidate { cut, w_y_left })
-                .collect())
+            clip_candidate_positions(&indices, cap)
         }
         ProjectedTargetCandidatePolicy::RandomPairs { seed, max_pairs } => {
-            let scan = mass_scan_at(laws, row_ids_y, low, high, &positions)?;
-            let fractions = mass_fractions(&scan, node_w_y)?;
-            let masses = scale_mass_fractions(&fractions, node_w_y)?;
-            Ok(select_paired_positions(&positions, seed, max_pairs, cap)
-                .into_iter()
-                // Drop snapped cuts with an empty child.
-                .filter(|&index| masses[index] > 0.0 && masses[index] < node_w_y)
-                .map(|index| ProjectedTargetCandidate {
-                    cut: positions[index],
-                    w_y_left: masses[index],
-                })
-                .collect())
+            select_paired_positions(positions, seed, max_pairs, cap)
         }
-    }
+    };
+    let cuts: Vec<_> = indices.into_iter().map(|index| positions[index]).collect();
+    let scan = mass_scan_at(laws, row_ids_y, low, high, &cuts)?;
+    let fractions = mass_fractions(&scan, node_w_y)?;
+    let masses = scale_mass_fractions(&fractions, node_w_y)?;
+    Ok(cuts
+        .into_iter()
+        .zip(masses)
+        .map(|(cut, w_y_left)| ProjectedTargetCandidate { cut, w_y_left })
+        .collect())
 }
 
 fn mass_scan_at(
@@ -194,6 +187,52 @@ fn mass_scan_at(
         return Err(FitError::Numerical(
             "projected mass scan requires finite ordered bounds".to_string(),
         ));
+    }
+    let mut position = low;
+    for &cut in candidates {
+        if !cut.is_finite() || cut < low || cut > high || cut < position {
+            return Err(FitError::Numerical(
+                "projected mass scan candidates must be finite, sorted, and within bounds"
+                    .to_string(),
+            ));
+        }
+        position = cut;
+    }
+    // A few cuts cost less to integrate directly than to allocate and sort events.
+    if candidates.len() <= 8 {
+        let mut left: Vec<_> = candidates.iter().map(|_| NeumaierSum::default()).collect();
+        let mut total = NeumaierSum::default();
+        for &row in row_ids {
+            let law = &laws[row as usize];
+            match law {
+                ProjectedLaw::Uniform(observation) => law
+                    .for_each_clipped_segment(low, high, |start, end, _| {
+                        let segment_mass = observation.mass_in_bounds(start, end);
+                        total.add(segment_mass);
+                        for (&cut, mass) in candidates.iter().zip(&mut left) {
+                            if cut >= end {
+                                mass.add(segment_mass);
+                            } else if cut > start {
+                                mass.add(observation.mass_in_bounds(start, cut));
+                            }
+                        }
+                    })
+                    .map_err(FitError::Numerical)?,
+                ProjectedLaw::Atom { at } if *at >= low && *at <= high => {
+                    total.add(1.0);
+                    for (&cut, mass) in candidates.iter().zip(&mut left) {
+                        if *at < cut {
+                            mass.add(1.0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return Ok(ProjectedMassScan {
+            left: left.iter().map(NeumaierSum::total).collect(),
+            total: total.total(),
+        });
     }
     let mut events = Vec::with_capacity(row_ids.len() * 2);
     for &row in row_ids {
@@ -229,12 +268,6 @@ fn mass_scan_at(
     let mut active_slope = NeumaierSum::default();
     let mut mass = NeumaierSum::default();
     for &cut in candidates {
-        if !cut.is_finite() || cut < low || cut > high || cut < position {
-            return Err(FitError::Numerical(
-                "projected mass scan candidates must be finite, sorted, and within bounds"
-                    .to_string(),
-            ));
-        }
         while event_index < events.len() && events[event_index].position < cut {
             let event_position = events[event_index].position;
             add_projected_mass_increment(
@@ -436,6 +469,8 @@ fn scale_mass_fractions(fractions: &[f64], stored_mass: f64) -> Result<Vec<f64>,
 
 pub(super) fn select_projected_y_split(
     selection: crate::selection::SelectionRequest,
+    breaks: &mut Option<Vec<f64>>,
+    marginal: &OnceCell<Vec<ProjectedTargetCandidate>>,
     node: &Node,
     dataset: &ProjectedFlowDataset<'_>,
     loss: &dyn LossFunc,
@@ -457,25 +492,46 @@ pub(super) fn select_projected_y_split(
         return Ok(Default::default());
     };
     let laws = dataset.laws();
-    let candidates = target_candidates(
-        laws,
-        row_ids_y,
-        rule.low,
-        rule.high,
-        node.w_y,
-        policy,
-        max_candidate_split_points,
-    )?;
+    let candidates = if let Some(cached) = marginal.get() {
+        cached
+    } else {
+        // Before the first Y split every node has the sampled root marginal.
+        // Each interior endpoint belongs to a law with support in that interval.
+        let positions = match breaks {
+            Some(positions) => positions,
+            None => breaks.insert(all_candidate_positions(
+                laws, row_ids_y, rule.low, rule.high,
+            )?),
+        };
+        let computed = target_candidates(
+            positions,
+            laws,
+            row_ids_y,
+            rule.low,
+            rule.high,
+            node.w_y,
+            policy,
+            max_candidate_split_points,
+        )?;
+        marginal.get_or_init(|| computed)
+    };
     if candidates.is_empty() {
         return Ok(Default::default());
     }
-    let cuts = candidates
-        .iter()
-        .map(|candidate| candidate.cut)
-        .collect::<Vec<_>>();
-    let joint_scan = mass_scan_at(laws, row_ids_xy, rule.low, rule.high, &cuts)?;
-    let joint_fractions = mass_fractions(&joint_scan, node.w_xy)?;
-    let left_xy = scale_mass_fractions(&joint_fractions, node.w_xy)?;
+    let left_xy = if node.w_xy == node.w_y && row_ids_xy == row_ids_y {
+        candidates
+            .iter()
+            .map(|candidate| candidate.w_y_left)
+            .collect()
+    } else {
+        let cuts = candidates
+            .iter()
+            .map(|candidate| candidate.cut)
+            .collect::<Vec<_>>();
+        let joint_scan = mass_scan_at(laws, row_ids_xy, rule.low, rule.high, &cuts)?;
+        let joint_fractions = mass_fractions(&joint_scan, node.w_xy)?;
+        scale_mass_fractions(&joint_fractions, node.w_xy)?
+    };
     let parent_stats = CellStats::new(node.w_xy, node.w_x, node.w_y, node.cell.target_volume());
     let feasible = candidates.iter().zip(&left_xy).enumerate().filter_map(
         |(candidate_index, (candidate, &w_xy_left))| {
@@ -549,51 +605,53 @@ mod projected_mass_kin8nm;
 #[cfg(test)]
 mod tests {
     #[test]
-    fn paired_positions_are_snapped_midpoints_not_neighbours() {
-        // Geometric spacing: the midpoint of two random entries is nowhere near
-        // either of them, so a generator that paired sorted neighbours instead
-        // would land on a different index set.
+    fn paired_positions_cover_extremes_and_sample_the_interior_within_budget() {
         let positions: Vec<f64> = (0..16).map(|i| 2_f64.powi(i)).collect();
-        let selected = select_paired_positions(&positions, 7, usize::MAX, None);
-
-        assert!(!selected.is_empty());
-        assert!(
-            selected.windows(2).all(|w| w[0] < w[1]),
-            "sorted and deduped"
-        );
-        for &index in &selected {
-            // Every kept index is the nearest position to SOME pair midpoint.
-            assert!(
-                positions
-                    .iter()
-                    .enumerate()
-                    .any(|(a, &va)| positions[a + 1..].iter().any(|&vb| {
-                        let mid = va.midpoint(vb);
-                        let above = positions.partition_point(|&p| p < mid);
-                        let nearest = match above {
-                            0 => 0,
-                            n if n >= positions.len() => positions.len() - 1,
-                            n if mid - positions[n - 1] <= positions[n] - mid => n - 1,
-                            n => n,
-                        };
-                        nearest == index
-                    })),
-                "index {index} is not the snap target of any pair"
-            );
+        assert_eq!(select_paired_positions(&positions[..1], 7, 1, None), [0]);
+        assert_eq!(select_paired_positions(&positions[..2], 7, 2, None), [0, 1]);
+        for budget in 1..=4 {
+            let mut seen = std::collections::BTreeSet::new();
+            for seed in 0..64 {
+                let cuts = select_paired_positions(&positions, seed, budget, None);
+                assert_eq!(
+                    cuts,
+                    select_paired_positions(&positions, seed, 8, Some(budget))
+                );
+                assert!(!cuts.is_empty() && cuts.len() <= budget);
+                assert!(cuts.windows(2).all(|pair| pair[0] < pair[1]));
+                if budget >= 3 {
+                    assert_eq!(cuts[0], 0);
+                    assert_eq!(cuts.last(), Some(&15));
+                    assert!(cuts.len() >= 3);
+                }
+                seen.extend(cuts);
+            }
+            assert!(seen.contains(&0) && seen.contains(&15));
+            assert!(seen.len() > 4);
         }
+    }
 
-        // The budget caps proposed pairs, and the same seed must reproduce.
-        assert!(select_paired_positions(&positions, 7, 3, None).len() <= 3);
-        assert_eq!(
-            select_paired_positions(&positions, 7, 4, None),
-            select_paired_positions(&positions, 7, 4, None)
-        );
-        assert_ne!(
-            select_paired_positions(&positions, 7, 4, None),
-            select_paired_positions(&positions, 99, 4, None)
-        );
-        // Fewer than two positions cannot make a pair.
-        assert!(select_paired_positions(&positions[..1], 7, 8, None).is_empty());
+    #[test]
+    fn projected_scans_integrate_repeated_intervals_and_atoms_at_cuts() {
+        let laws = [
+            projected_law(0.0, 0.75),
+            projected_law(0.5, 0.5),
+            projected_law(0.5, 0.5 + f64::EPSILON),
+            projected_law(0.875, 0.875),
+        ];
+        let rows = [0, 1, 0, 2, 3];
+        let cuts: Vec<_> = (9..56).map(|i| i as f64 / 64.0).collect();
+        for cuts in [&cuts[..], &cuts[22..26]] {
+            let scan = mass_scan_at(&laws, &rows, 0.125, 0.875, cuts).unwrap();
+            for (&cut, &mass) in cuts.iter().zip(&scan.left) {
+                let expected: f64 = rows
+                    .iter()
+                    .map(|&i| laws[i as usize].mass_in_bounds(0.125, cut).unwrap())
+                    .sum();
+                assert!((mass - expected).abs() < 1e-12);
+            }
+            assert!((scan.total - (3.0 + 2.0 * 0.625 / 0.75)).abs() < 1e-12);
+        }
     }
 
     use super::*;
@@ -601,6 +659,28 @@ mod tests {
 
     fn projected_law(left: f64, right: f64) -> ProjectedLaw {
         ProjectedLaw::from_observation(ProjectedObservation::new(left, right).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn interior_breaks_match_routed_laws_in_the_sample() {
+        let laws = [
+            projected_law(0.1, 0.4),
+            projected_law(0.2, 0.9),
+            projected_law(0.4, 0.4),
+            projected_law(0.6, 0.8),
+            projected_law(0.7, 0.7),
+        ];
+        let root = all_candidate_positions(&laws, &[0, 1, 1, 2, 3], 0.0, 1.0).unwrap();
+        for (low, high, rows) in [
+            (0.0, 0.4, &[0, 1, 1][..]),
+            (0.4, 0.8, &[1, 1, 2, 3]),
+            (0.8, 0.9, &[1, 1]),
+        ] {
+            assert_eq!(
+                interior_breaks(&root, low, high),
+                all_candidate_positions(&laws, rows, low, high).unwrap()
+            );
+        }
     }
 
     #[test]
@@ -625,6 +705,7 @@ mod tests {
         assert!(raw.windows(2).all(|pair| pair[0] <= pair[1]));
 
         let candidates = target_candidates(
+            &cuts,
             &laws,
             &rows,
             low,
@@ -663,6 +744,7 @@ mod tests {
         let rows = [0, 1, 2, 3, 4];
 
         let candidates = target_candidates(
+            &all_candidate_positions(&laws, &rows, 0.0, 1.0).unwrap(),
             &laws,
             &rows,
             0.0,

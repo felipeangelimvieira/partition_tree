@@ -25,13 +25,17 @@ use crate::selection::{SelectionRequest, SelectionSummary, SplitSelection};
 use crate::split_result::{SplitKind, SplitRestrictions};
 
 pub trait XSplitStrategy: Send + Sync {
-    fn for_children(&self, _kind: SplitKind) -> Option<Arc<dyn XSplitStrategy>> {
-        None
-    }
-
     fn supports(&self, kind: LogicalDTypeKind) -> bool;
 
     fn select(&self, ctx: &ColumnScanContext<'_>, request: SelectionRequest) -> SelectionSummary;
+}
+
+pub(crate) fn uses_histogram(
+    column: &dyn crate::dataset_view::ColumnView,
+    provider: &dyn crate::column_split::ColumnSplitSearcher,
+    strategy: &dyn XSplitStrategy,
+) -> bool {
+    provider.supports_histogram() && strategy.supports(column.logical_dtype().kind())
 }
 
 /// Orchestrates split search across all columns of a dataset.
@@ -206,9 +210,7 @@ impl SplitSearcher {
                 };
                 let request = selection.for_index(index as u64);
                 let summary = if split_kind == SplitKind::XSplit
-                    && provider.supports_histogram()
-                    && let Some(strategy) =
-                        x_strategy.filter(|strategy| strategy.supports(col.logical_dtype().kind()))
+                    && let Some(strategy) = x_strategy.filter(|s| uses_histogram(col, provider, *s))
                 {
                     strategy.select(&ctx, request)
                 } else {

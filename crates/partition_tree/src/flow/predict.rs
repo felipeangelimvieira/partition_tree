@@ -120,19 +120,6 @@ pub(super) fn ensemble_transport_values(
     .map(|batch| batch.values)
 }
 
-fn member_means(
-    member: &FlowMember,
-    view: &dyn DatasetView,
-    base: &BaseCdf,
-    serial_layer_composition: bool,
-) -> Result<Vec<f64>, PredictError> {
-    Ok(member
-        .terminal_maps_with_parallelism(view, !serial_layer_composition)?
-        .iter()
-        .map(|map| terminal_map_mean(base, map))
-        .collect())
-}
-
 pub(super) fn terminal_map_mean(base: &BaseCdf, map: &PiecewiseLinearMap) -> f64 {
     let mut knots = map.knots_x.clone();
     knots.extend(base.u_knots());
@@ -153,10 +140,35 @@ pub(super) fn ensemble_means(
     view: &dyn DatasetView,
     base: &BaseCdf,
 ) -> Result<Vec<f64>, PredictError> {
-    let serial_layer_composition = view.n_rows() <= members.len();
+    ensemble_map_means(members, view, |map| terminal_map_mean(base, map))
+}
+
+pub(super) fn ensemble_quantized_means(
+    members: &[FlowMember],
+    view: &dyn DatasetView,
+    base: &super::QuantizedFlowBase,
+) -> Result<Vec<f64>, PredictError> {
+    base.physical_domain().map_err(PredictError::Numerical)?;
+    ensemble_map_means(members, view, |map| {
+        super::quantized_predict::terminal_map_mean(base, map)
+    })
+}
+
+fn ensemble_map_means(
+    members: &[FlowMember],
+    view: &dyn DatasetView,
+    mean: impl Fn(&PiecewiseLinearMap) -> f64 + Sync,
+) -> Result<Vec<f64>, PredictError> {
+    let parallel = view.n_rows() > members.len();
     reduce_members(
         members,
-        &|member| member_means(member, view, base, serial_layer_composition),
+        &|member| {
+            Ok(member
+                .terminal_maps_with_parallelism(view, parallel)?
+                .iter()
+                .map(&mean)
+                .collect())
+        },
         &combine_scalar_batches,
     )
     .map(|batch| batch.values)

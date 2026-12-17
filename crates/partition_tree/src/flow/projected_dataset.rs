@@ -100,18 +100,21 @@ impl<'a> ProjectedFlowDataset<'a> {
             .get_rule(flow_target_name())
             .and_then(|rule| rule.as_any().downcast_ref::<ContinuousInterval>())
             .expect("projected flow node requires a continuous unit target rule");
-        let target_weights = self
-            .laws
-            .iter()
-            .enumerate()
-            .map(|(row, law)| {
-                law.mass_in_rule(target_rule).map_err(|error| {
-                    FitError::Numerical(format!(
-                        "projected law mass query failed for row {row}: {error}"
-                    ))
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut target_weights = vec![0.0; self.laws.len()];
+        // Only exact feature scanners need the full Y marginal for X splits.
+        let rows = if node.sorted.sorted_xy.len() == 1 {
+            &node.sorted.sorted_xy
+        } else {
+            &node.sorted.sorted_y
+        };
+        for &row in &rows[flow_target_name()] {
+            let row = row as usize;
+            target_weights[row] = self.laws[row].mass_in_rule(target_rule).map_err(|error| {
+                FitError::Numerical(format!(
+                    "projected law mass query failed for row {row}: {error}"
+                ))
+            })?;
+        }
         Ok(ProjectedNodeWeights {
             base: self,
             target_weights,
@@ -229,7 +232,6 @@ mod tests {
     use crate::cell::Cell;
     use crate::flow::fiber_law::ProjectedLaw;
     use crate::flow::interval_state::ProjectedObservation;
-    use crate::node::SortedIndices;
 
     #[test]
     fn node_weights_integrate_projected_laws_inside_the_target_cell() {
@@ -242,14 +244,10 @@ mod tests {
         ];
         let dataset = ProjectedFlowDataset::new(&features, &laws).unwrap();
         let target_rule = ContinuousInterval::new(0.2, 0.6, false, true, Some((0.0, 1.0)), true);
-        let node = Node {
-            cell: Cell::new().with_rule(flow_target_name(), Box::new(target_rule.clone())),
-            w_xy: 0.0,
-            w_x: 0.0,
-            w_y: 0.0,
-            depth: 0,
-            sorted: SortedIndices::new(),
-        };
+        let mut node = Node::root(
+            &dataset,
+            Cell::new().with_rule(flow_target_name(), Box::new(target_rule.clone())),
+        );
 
         let weights = dataset.node_weights(&node).unwrap();
 
@@ -267,5 +265,24 @@ mod tests {
             assert!((actual - expected).abs() <= f64::EPSILON);
         }
         assert_eq!(weights.weights_x(), &[1.0, 1.0, 1.0]);
+
+        for rows in [&mut node.sorted.sorted_xy, &mut node.sorted.sorted_y] {
+            rows.get_mut(flow_target_name())
+                .unwrap()
+                .retain(|&row| row != 1);
+        }
+        let sampled = dataset.node_weights(&node).unwrap();
+        assert_eq!(sampled.weights_xy(), &[direct[0], 0.0, direct[2]]);
+
+        node.sorted
+            .sorted_xy
+            .retain(|name, _| name == flow_target_name());
+        node.sorted
+            .sorted_xy
+            .get_mut(flow_target_name())
+            .unwrap()
+            .retain(|&row| row == 2);
+        let compact = dataset.node_weights(&node).unwrap();
+        assert_eq!(compact.weights_xy(), &[0.0, 0.0, direct[2]]);
     }
 }

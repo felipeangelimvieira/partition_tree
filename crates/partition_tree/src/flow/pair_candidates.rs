@@ -12,7 +12,6 @@ impl ContinuousTargetCandidateGenerator for PairMidpointCandidates {
     fn generate(
         &self,
         rows: &[u32],
-        _valid: &[usize],
         column: &dyn ColumnView,
         cap: Option<usize>,
     ) -> Vec<ContinuousCandidate> {
@@ -68,9 +67,8 @@ mod tests {
         let data = NativeDataset::presorted(&frame, &Default::default()).unwrap();
         let col = data.column("target").unwrap();
         let rows: Vec<u32> = (0..16).collect();
-        let generate = |seed, max_pairs| {
-            PairMidpointCandidates { seed, max_pairs }.generate(&rows, &[], col, None)
-        };
+        let generate =
+            |seed, max_pairs| PairMidpointCandidates { seed, max_pairs }.generate(&rows, col, None);
         let all = generate(7, usize::MAX);
         assert_eq!(all.len(), 8);
         assert!(all.iter().all(|candidate| {
@@ -96,15 +94,15 @@ mod tests {
             seed: 7,
             max_pairs: 32,
         };
-        assert_eq!(generator.generate(&rows, &[], col, Some(2)).len(), 2);
-        assert!(generator.generate(&rows, &[], col, Some(0)).is_empty());
-        assert!(generator.generate(&[], &[], col, None).is_empty());
-        assert!(generator.generate(&rows[..1], &[], col, None).is_empty());
+        assert_eq!(generator.generate(&rows, col, Some(2)).len(), 2);
+        assert!(generator.generate(&rows, col, Some(0)).is_empty());
+        assert!(generator.generate(&[], col, None).is_empty());
+        assert!(generator.generate(&rows[..1], col, None).is_empty());
         let tied_frame = PTFrame::from_columns([("target", floats([1.0; 16]))]).unwrap();
         let tied_data = NativeDataset::presorted(&tied_frame, &Default::default()).unwrap();
         assert!(
             generator
-                .generate(&rows, &[], tied_data.column("target").unwrap(), None)
+                .generate(&rows, tied_data.column("target").unwrap(), None)
                 .is_empty()
         );
     }

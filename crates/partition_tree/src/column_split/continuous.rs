@@ -19,7 +19,6 @@ pub(crate) trait ContinuousTargetCandidateGenerator: Send + Sync {
     fn generate(
         &self,
         sorted_y: &[u32],
-        valid_boundaries: &[usize],
         column: &dyn ColumnView,
         max_candidates: Option<usize>,
     ) -> Vec<ContinuousCandidate>;
@@ -55,11 +54,18 @@ pub(crate) fn interpolate_strictly_between(left: f64, right: f64, fraction: f64)
 
 fn ordinary_continuous_candidates(
     candidates: &[u32],
-    valid_candidate_positions: &[usize],
     col: &dyn ColumnView,
     max_candidates: Option<usize>,
 ) -> Vec<ContinuousCandidate> {
-    clip_candidate_positions(valid_candidate_positions, max_candidates)
+    let valid: Vec<_> = (0..candidates.len() - 1)
+        .filter(|&k| {
+            matches!(
+                (col.get_f64(candidates[k] as usize), col.get_f64(candidates[k + 1] as usize)),
+                (Some(left), Some(right)) if (left - right).abs() >= f64::EPSILON && left.next_up() < right
+            )
+        })
+        .collect();
+    clip_candidate_positions(&valid, max_candidates)
         .into_iter()
         .filter_map(|boundary_position| {
             let left = col.get_f64(candidates[boundary_position] as usize)?;
@@ -177,34 +183,11 @@ impl super::BuiltInScanner for ContinuousColumnSplitSearcher {
             return None;
         }
 
-        // Only keep boundaries where the sorted column value actually changes.
-        // If adjacent candidates have the same value, their midpoint would not
-        // separate any rows and therefore cannot produce a real split.
-        let ordinary = split_kind == SplitKind::XSplit || self.target_candidate_generator.is_none();
-        let valid_candidate_positions: Vec<usize> = (0..candidates.len() - 1)
-            .filter(|&k| {
-                let i0 = candidates[k] as usize;
-                let i1 = candidates[k + 1] as usize;
-
-                matches!(
-                    (col.get_f64(i0), col.get_f64(i1)),
-                    (Some(v0), Some(v1)) if (v0 - v1).abs() >= f64::EPSILON && (!ordinary || v0.next_up() < v1)
-                )
-            })
-            .collect();
         let mut generated_candidates = match (split_kind, &self.target_candidate_generator) {
-            (SplitKind::YSplit, Some(generator)) => generator.generate(
-                &sy_some,
-                &valid_candidate_positions,
-                col,
-                max_candidate_split_points,
-            ),
-            _ => ordinary_continuous_candidates(
-                candidates,
-                &valid_candidate_positions,
-                col,
-                max_candidate_split_points,
-            ),
+            (SplitKind::YSplit, Some(generator)) => {
+                generator.generate(&sy_some, col, max_candidate_split_points)
+            }
+            _ => ordinary_continuous_candidates(candidates, col, max_candidate_split_points),
         };
         let interval = cell
             .get_rule(col_name)?
@@ -404,7 +387,6 @@ mod tests {
         fn generate(
             &self,
             _sorted_y: &[u32],
-            _valid_boundaries: &[usize],
             _column: &dyn ColumnView,
             _max_candidates: Option<usize>,
         ) -> Vec<ContinuousCandidate> {
@@ -531,7 +513,6 @@ mod tests {
             fn generate(
                 &self,
                 _: &[u32],
-                _: &[usize],
                 _: &dyn ColumnView,
                 _: Option<usize>,
             ) -> Vec<ContinuousCandidate> {

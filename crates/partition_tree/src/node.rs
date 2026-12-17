@@ -109,8 +109,14 @@ impl Node {
     /// All rows belong to the root node's X, Y, and XY sets.
     /// The presorted indices are initialized from the dataset's global sort.
     pub fn root(dataset: &dyn DatasetView, cell: Cell) -> Self {
-        let col_names = dataset.column_names();
+        Self::root_for_columns(dataset, cell, dataset.column_names())
+    }
 
+    pub(crate) fn root_for_columns(
+        dataset: &dyn DatasetView,
+        cell: Cell,
+        col_names: Vec<&str>,
+    ) -> Self {
         let w_xy: f64 = dataset.weights_xy().iter().sum();
         let w_x: f64 = dataset.weights_x().iter().sum();
         let w_y: f64 = dataset.weights_y().iter().sum();
@@ -163,6 +169,24 @@ impl Node {
         row_subsampling_per_tree_with_replacement: bool,
         rng: &mut StdRng,
     ) -> Self {
+        Self::root_bootstrap_for_columns(
+            dataset,
+            cell,
+            dataset.column_names(),
+            row_subsampling_per_tree,
+            row_subsampling_per_tree_with_replacement,
+            rng,
+        )
+    }
+
+    pub(crate) fn root_bootstrap_for_columns(
+        dataset: &dyn DatasetView,
+        cell: Cell,
+        col_names: Vec<&str>,
+        row_subsampling_per_tree: f64,
+        row_subsampling_per_tree_with_replacement: bool,
+        rng: &mut StdRng,
+    ) -> Self {
         let n = dataset.n_rows();
         let n_bootstrap = (n as f64 * row_subsampling_per_tree).floor().max(1.0) as usize;
         let mut counts: HashMap<u32, u32> = HashMap::new();
@@ -175,7 +199,7 @@ impl Node {
         } else {
             let k = n_bootstrap.min(n);
             if k >= n {
-                return Self::root(dataset, cell);
+                return Self::root_for_columns(dataset, cell, col_names);
             }
             let mut pool: Vec<u32> = (0..n as u32).collect();
             for i in 0..k {
@@ -187,16 +211,6 @@ impl Node {
             }
         }
 
-        Self::root_from_counts(dataset, cell, &counts, n_bootstrap)
-    }
-
-    fn root_from_counts(
-        dataset: &dyn DatasetView,
-        cell: Cell,
-        counts: &HashMap<u32, u32>,
-        sample_count: usize,
-    ) -> Self {
-        let col_names = dataset.column_names();
         let weights_xy = dataset.weights_xy();
         let weights_x = dataset.weights_x();
         let weights_y = dataset.weights_y();
@@ -212,7 +226,7 @@ impl Node {
 
         for &col_name in &col_names {
             let global_sorted = dataset.sorted_indices(col_name);
-            let mut col_sorted: Vec<u32> = Vec::with_capacity(sample_count);
+            let mut col_sorted: Vec<u32> = Vec::with_capacity(n_bootstrap);
 
             for &idx in global_sorted {
                 if let Some(&count) = counts.get(&idx) {

@@ -1294,6 +1294,75 @@ fn continuous_paired_probability_methods_keep_density_semantics() {
     }
 }
 
+fn fit_unconditional_ensemble(values: Vec<f64>, expansion: f64) -> FlowPartitionTree {
+    let x = PTFrame::from_columns([("x", floats(vec![0.0; values.len()]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats(values))]).unwrap();
+    let mut fitted = quantized_estimator(1.0);
+    fitted.n_members = 9;
+    fitted.n_exhaustive_members = 1;
+    fitted.member_pair_budget = Some(4);
+    fitted.n_rounds = 30;
+    fitted.max_depth = usize::MAX;
+    fitted.max_leaves = 32;
+    fitted.min_samples_xy = 0.0;
+    fitted.min_samples_split = 50.0;
+    fitted.min_gain = 1e-9;
+    fitted.min_volume_fraction = 0.01;
+    fitted.leaf_smoothing_lambda = 1.0;
+    fitted.base_cdf_kind = BaseCdfKind::Affine;
+    fitted.boundaries_expansion_factor = expansion;
+    fitted.fit_frames(&x, &y).unwrap();
+    fitted
+}
+
+#[test]
+fn quantized_tail_gain_respects_mass_and_volume_limits() {
+    let x = PTFrame::from_columns([("x", floats([0.0; 4]))]).unwrap();
+    let y = PTFrame::from_columns([("y", floats([0.0, 0.0, 1.0, 1.0]))]).unwrap();
+    for (xy, y_min, volume) in [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 0.3)] {
+        let mut fitted = quantized_estimator(1.0);
+        fitted.n_exhaustive_members = 0;
+        fitted.n_rounds = 1;
+        fitted.max_leaves = 2;
+        fitted.min_samples_xy = xy;
+        fitted.min_samples_y = y_min;
+        fitted.min_volume_fraction = volume;
+        fitted.min_gain = 1e-9;
+        fitted.boundaries_expansion_factor = 2.0;
+        fitted.fit_frames(&x, &y).unwrap();
+        // Four equal bins, with data in the middle two. Trimming one empty bin
+        // raises the remaining density by 4/3. The central cut has zero gain.
+        let splits = &fitted.members[0].layers[0].tree.split_history;
+        if xy == 0.0 && y_min == 0.0 && volume == 0.0 {
+            assert_close(splits[0].gain, (4.0_f64 / 3.0).ln(), "tail gain");
+        } else {
+            assert!(splits.is_empty());
+        }
+    }
+}
+
+#[test]
+fn quantized_ensemble_learns_binary_imbalance() {
+    let mut values = vec![0.0; 1000];
+    values[900..].fill(1.0);
+    let fitted = fit_unconditional_ensemble(values, 0.0);
+    let x = PTFrame::from_columns([("x", floats([0.0]))]).unwrap();
+    let mean = fitted.predict_pmf(&x, &[1.0]).unwrap()[0];
+    assert!((mean - 0.1).abs() < 0.001, "mean = {mean}");
+}
+
+#[test]
+fn quantized_ensemble_concentrates_on_skewed_observed_support() {
+    let values = (0..=1000)
+        .map(|i| (100.0 * (i as f64 / 1000.0).powi(4)).round())
+        .collect();
+    let fitted = fit_unconditional_ensemble(values, 0.2);
+    let x = PTFrame::from_columns([("x", floats(vec![0.0; 101]))]).unwrap();
+    let support: Vec<_> = (0..=100).map(f64::from).collect();
+    let mass: f64 = fitted.predict_pmf(&x, &support).unwrap().iter().sum();
+    assert!(mass > 0.95, "mass on observed support = {mass}");
+}
+
 #[test]
 fn quantized_target_fits_random_pair_members_and_preserves_anchor() {
     let x = PTFrame::from_columns([(

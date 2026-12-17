@@ -16,6 +16,53 @@ def test_default_boundaries_expansion_factor():
     assert FlowPartitionTreeRegressor().boundaries_expansion_factor == 0.2
 
 
+@pytest.fixture
+def affine_flow():
+    return FlowPartitionTreeRegressor(
+        base_cdf="affine",
+        boundaries_expansion_factor=0.2,
+        n_members=1,
+        n_exhaustive_members=1,
+        random_state=42,
+        n_jobs=1,
+        validation_fraction=0.0,
+        early_stopping_rounds=None,
+        row_subsampling_per_tree=None,
+        col_subsample_per_node=None,
+    )
+
+
+def test_flow_one_split_reference_mass(affine_flow):
+    y = np.repeat([0.0, 0.25, 1.0], [60, 20, 20])
+    x = np.zeros((len(y), 1))
+    model = affine_flow.set_params(
+        n_rounds=1, max_leaves=2, learning_rate=0.5, leaf_smoothing_lambda=0.0
+    ).fit(x, y)
+    expected = 0.5 * (0.125 + 0.2) / 1.4 + 0.5 * 0.6
+    assert model.predict_cdf(x[:1], [0.125])[0] == pytest.approx(expected, abs=1e-10)
+
+
+@pytest.mark.parametrize("power", [1, 2])
+def test_flow_recovers_bounded_law(affine_flow, power):
+    y = np.linspace(0.0, 1.0, 1001) ** power
+    x = np.zeros((len(y), 1))
+    model = affine_flow.set_params(
+        n_rounds=50,
+        learning_rate=0.3,
+        leaf_smoothing_lambda=1.0,
+        max_leaves=32,
+        min_samples_split=50,
+        min_volume_fraction=0.01,
+    ).fit(x, y)
+    q = np.array([0.1, 0.5, 0.9])
+    assert model.predict(x[:1])[0] == pytest.approx(1 / (power + 1), abs=0.01)
+    np.testing.assert_allclose(
+        model.predict_quantiles(x[:1], q)[0], q**power, atol=0.01, rtol=0
+    )
+    lo, hi = model.predict_cdf(x[:2], [0.0, 1.0])
+    assert lo + (1.0 - hi) < 0.03
+
+
 def test_existing_positional_arguments_remain_aligned_after_split_budgets():
     model = FlowPartitionTreeRegressor(
         3,

@@ -222,33 +222,49 @@ where
     result
 }
 
-/// Deterministically clip valid candidate split positions.
-///
-/// The input is assumed to already contain only valid split boundaries. When a
-/// cap is provided, we keep a deterministic subset that spans the full range of
-/// positions instead of taking the first `max` entries.
-pub(crate) fn clip_candidate_positions(
-    candidate_positions: &[usize],
-    max_candidate_split_points: Option<usize>,
-) -> Vec<usize> {
-    let total = candidate_positions.len();
+/// Spread retained ranks across both endpoints, or take the middle for one cut.
+fn clipped_ranks(total: usize, cap: usize) -> impl Iterator<Item = usize> {
+    (0..cap).map(move |i| {
+        if cap == 1 {
+            total / 2
+        } else {
+            i * (total - 1) / (cap - 1)
+        }
+    })
+}
 
-    match max_candidate_split_points {
-        _ if total == 0 => Vec::new(),
-        None => candidate_positions.to_vec(),
-        Some(0) => Vec::new(),
-        Some(max) if max >= total => candidate_positions.to_vec(),
-        // With a single retained candidate, choose the middle valid position.
-        Some(1) => vec![candidate_positions[total / 2]],
-        Some(max) => (0..max)
-            .map(|slot| {
-                // Map each output slot onto the closed interval [0, total - 1]
-                // so the retained candidates are spread across the full search
-                // range and remain stable across runs.
-                let idx = slot * (total - 1) / (max - 1);
-                candidate_positions[idx]
-            })
+pub(crate) fn clip_candidate_positions(positions: &[usize], cap: Option<usize>) -> Vec<usize> {
+    match cap {
+        Some(cap) if cap < positions.len() => clipped_ranks(positions.len(), cap)
+            .map(|i| positions[i])
             .collect(),
+        _ => positions.to_vec(),
+    }
+}
+
+/// Visit valid candidates in source order. The uncapped scan needs one pass.
+pub(crate) fn visit_clipped<T>(
+    values: impl Iterator<Item = T> + Clone,
+    cap: Option<usize>,
+    mut visit: impl FnMut(T),
+) {
+    let Some(cap) = cap else {
+        values.for_each(visit);
+        return;
+    };
+    if cap == 0 {
+        return;
+    }
+    let total = values.clone().count();
+    if cap >= total {
+        values.for_each(visit);
+        return;
+    }
+    let mut ranks = clipped_ranks(total, cap).peekable();
+    for (i, value) in values.enumerate() {
+        if ranks.next_if_eq(&i).is_some() {
+            visit(value);
+        }
     }
 }
 

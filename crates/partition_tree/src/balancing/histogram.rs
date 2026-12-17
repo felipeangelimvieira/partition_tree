@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
-use crate::binning::{BinBoundary, BinnedColumn, BinnedColumns, BinningColumn, MISSING_BIN};
+use crate::binning::{
+    BinBoundary, BinnedColumn, BinnedColumns, MISSING_BIN, occupied_cuts, ordered_columns,
+};
 use crate::column_split::continuous::interpolate_strictly_between;
-use crate::dataset_view::{ColumnView, DatasetView, LogicalDType};
+use crate::column_split::visit_clipped;
+use crate::dataset_view::{ColumnView, DatasetView};
 use crate::split_result::{
     ContinuousSplitOp, IntegerSplitOp, QuantizedContinuousSplitOp, SplitKind, SplitOp,
 };
@@ -11,41 +14,6 @@ use crate::split_result::{
 pub(crate) struct BalancingHistogramCache {
     x: Option<Arc<BinnedColumns>>,
     y: Option<Arc<BinnedColumns>>,
-}
-
-/// Visit a clipped range in source order. The uncapped scan needs one pass.
-pub(super) fn visit_clipped<T>(
-    values: impl Iterator<Item = T> + Clone,
-    cap: Option<usize>,
-    mut visit: impl FnMut(T),
-) {
-    let Some(cap) = cap else {
-        values.for_each(visit);
-        return;
-    };
-    let total = values.clone().count();
-    if cap >= total {
-        values.for_each(visit);
-        return;
-    }
-    let mut positions = (0..cap)
-        .map(|i| {
-            if cap == 1 {
-                total / 2
-            } else {
-                i * (total - 1) / (cap - 1)
-            }
-        })
-        .peekable();
-    for (i, value) in values.enumerate() {
-        if positions.peek() == Some(&i) {
-            positions.next();
-            visit(value);
-        }
-        if positions.peek().is_none() {
-            break;
-        }
-    }
 }
 
 impl BalancingHistogramCache {
@@ -96,21 +64,11 @@ impl BalancingHistogramCache {
             }
         }
 
-        let mut prefix = vec![0_usize; occurrences.len() + 1];
-        for (index, count) in occurrences.iter().enumerate() {
-            prefix[index + 1] = prefix[index] + count;
-        }
-        let active: Vec<usize> = occurrences
-            .iter()
-            .enumerate()
-            .filter_map(|(index, count)| (*count > 0).then_some(index))
-            .collect();
-
-        let boundaries = active.windows(2).filter_map(|pair| {
+        let boundaries = occupied_cuts(occurrences.iter().copied()).filter_map(|cut| {
             BinBoundaryOp::between(
-                binned_column.boundaries[pair[0]],
-                binned_column.boundaries[pair[1]],
-                prefix[pair[0] + 1] - 1,
+                binned_column.boundaries[cut.left_bin],
+                binned_column.boundaries[cut.right_bin],
+                cut.candidate_index,
             )
         });
         visit_clipped(boundaries, max_candidate_split_points, visit);
@@ -201,20 +159,6 @@ impl BinBoundaryOp {
     }
 }
 
-fn ordered_columns(columns: Vec<&dyn ColumnView>) -> Vec<BinningColumn> {
-    columns
-        .into_iter()
-        .filter_map(|column| match column.logical_dtype() {
-            LogicalDType::Continuous => Some(BinningColumn::continuous(column.name())),
-            LogicalDType::Integer => Some(BinningColumn::integer(column.name())),
-            LogicalDType::QuantizedContinuous(spec) => {
-                Some(BinningColumn::quantized(column.name(), spec.resolution()))
-            }
-            LogicalDType::Categorical => None,
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use crate::PTFrame;
@@ -276,7 +220,8 @@ mod tests {
         let all = cache.numeric_ops(x, SplitKind::XSplit, dataset.sorted_indices("x"), None);
         assert_eq!(all.len(), 3);
 
-        let active_gap = cache.numeric_ops(x, SplitKind::XSplit, &[0, 1, 8, 9], None);
+        let active_gap = cache.numeric_ops(x, SplitKind::XSplit, &[0, 0, 1, 8, 9], None);
+        assert_eq!(active_gap[0].boundary(), 2);
         assert_eq!(active_gap.len(), 1);
         assert_eq!(
             active_gap[0].as_op().to_string(),
@@ -296,7 +241,7 @@ mod tests {
 
     #[test]
     fn nonrepresentable_continuous_boundaries_are_removed_before_clipping() {
-        let adjacent_left = 1.0_f64.next_up();
+        let adjacent_left = 1e-17_f64;
         let adjacent_right = adjacent_left.next_up();
         let frame = PTFrame::from_columns([
             (

@@ -42,7 +42,6 @@ use crate::predict::conditioned_cell::ConditionedCell;
 use crate::rule::DynRule;
 use crate::rules::ContinuousInterval;
 use crate::split_result::SplitKind;
-use crate::split_searcher::XSplitStrategy;
 use crate::tree_builder::{TreeBuilderConfig, validate_sampling_fraction};
 pub use crate::validation::ValidationCriterion;
 use crate::x_split::XSplitBackend;
@@ -102,8 +101,9 @@ pub struct FlowPartitionTree {
     /// Row and feature subsampling decorrelate exhaustive members.
     pub n_exhaustive_members: usize,
     /// Maximum random-pair candidates per node in random-pair members (default 32).
-    /// Continuous targets pair observations; quantized targets pair candidate
-    /// break positions and snap midpoints to legal cuts. `None` uses exhaustive
+    /// Continuous targets pair observations. Quantized targets consider a lone
+    /// break and reserve both extremes when at least three slots are available,
+    /// snapping paired midpoints to interior breaks. `None` uses exhaustive
     /// candidates for every member. A supplied budget must be at least one.
     pub member_pair_budget: Option<usize>,
     pub learning_rate: LearningRateSchedule,
@@ -271,10 +271,7 @@ impl PreparedFlowFit {
                     },
                 },
             ),
-            x_strategy: self
-                .histogram_strategy
-                .as_ref()
-                .map(|strategy| strategy as &dyn XSplitStrategy),
+            x_strategy: self.histogram_strategy.as_ref(),
             registry,
             resolved_seed: self.resolved_seed,
         }
@@ -473,9 +470,6 @@ impl FlowPartitionTree {
         cfg.col_subsample_per_node = self.col_subsample_per_node;
         cfg.max_candidate_split_points = self.max_candidate_split_points;
         cfg.seed = self.layer_seed(resolved_seed, layer_index);
-        // Force the continuous-target domain to span [0,1]: with u ∈ (0,1] and a
-        // zero expansion factor the derived support is [min(u), max(u)]; the
-        // layer's `segments_to_unit_domain` snaps the outer edges to {0,1}.
         cfg.boundaries_expansion_factor = 0.0;
         cfg.restrictions.max_depth = self.max_depth;
         cfg.restrictions.min_samples_xy = self.min_samples_xy;
@@ -866,10 +860,7 @@ impl FlowPartitionTree {
                                     }
                                 },
                             }),
-                        x_strategy: prepared
-                            .histogram_strategy
-                            .as_ref()
-                            .map(|strategy| strategy as &dyn XSplitStrategy),
+                        x_strategy: prepared.histogram_strategy.as_ref(),
                         registry: Arc::new(DTypeRegistry::default()),
                         resolved_seed: member_seed(prepared.resolved_seed, member_index),
                     },
@@ -987,14 +978,16 @@ fn project_quantized_validation(
 
 fn registry_for_member(pair_budget: Option<usize>, seed: Option<u64>) -> Arc<DTypeRegistry> {
     let mut registry = DTypeRegistry::default();
-    if let Some(max_pairs) = pair_budget {
-        registry.register(Box::new(ContinuousPlugin::with_target_candidate_generator(
-            Arc::new(PairMidpointCandidates {
+    let plugin = match pair_budget {
+        Some(max_pairs) => {
+            ContinuousPlugin::with_target_candidate_generator(Arc::new(PairMidpointCandidates {
                 seed: seed.expect("random pairs require a resolved fit seed"),
                 max_pairs,
-            }),
-        )));
-    }
+            }))
+        }
+        None => ContinuousPlugin::new(),
+    };
+    registry.register(Box::new(plugin.with_target_domain((0.0, 1.0))));
     Arc::new(registry)
 }
 
@@ -1672,15 +1665,12 @@ impl FlowPartitionTree {
                 let features = self.prediction_features(x)?;
                 predict::ensemble_means(&self.members, &features, base)?
             }
-            FlowOutcomeBase::Quantized(_) => self
-                .predict_quantized_proba(x)?
-                .iter()
-                .map(|distribution| {
-                    distribution
-                        .quantized_mean()
-                        .map_err(PredictError::Numerical)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
+            FlowOutcomeBase::Quantized(base) => {
+                self.n_jobs.install(PredictError::InvalidInput, || {
+                    let features = self.prediction_features(x)?;
+                    predict::ensemble_quantized_means(&self.members, &features, base)
+                })?
+            }
         };
         PTFrame::from_columns([(
             original_target_name(&y_col),
@@ -1803,6 +1793,56 @@ mod tests {
     // the reference multiplies layer slopes. Deep stacks and narrow intervals
     // amplify their harmless difference in floating-point evaluation order.
     const DENSITY_EQUIVALENCE_RELATIVE_TOLERANCE: f64 = 1e-10;
+
+    #[test]
+    fn continuous_flow_root_needs_no_target_reads() {
+        use crate::dataset_view::ColumnView;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Default)]
+        struct CountingTarget {
+            reads: AtomicUsize,
+        }
+
+        impl ColumnView for CountingTarget {
+            fn name(&self) -> &str {
+                flow_target_name()
+            }
+
+            fn len(&self) -> usize {
+                100
+            }
+
+            fn logical_dtype(&self) -> LogicalDType {
+                LogicalDType::Continuous
+            }
+
+            fn get_f64(&self, idx: usize) -> Option<f64> {
+                self.reads.fetch_add(1, Ordering::Relaxed);
+                Some(if idx % 2 == 0 { 0.25 } else { 0.75 })
+            }
+
+            fn get_cat(&self, _: usize) -> Option<usize> {
+                None
+            }
+
+            fn get_i64(&self, _: usize) -> Option<i64> {
+                None
+            }
+
+            fn is_null(&self, _: usize) -> bool {
+                false
+            }
+        }
+
+        for budget in [None, Some(4)] {
+            let registry = registry_for_member(budget, Some(17));
+            let plugin = registry.get_or_panic(LogicalDType::Continuous);
+            let column = CountingTarget::default();
+            let _rule = plugin.default_rule(&column, 0.0);
+            assert_eq!(column.reads.load(Ordering::Relaxed), 0, "budget={budget:?}");
+        }
+    }
 
     fn quantized_override(resolution: f64) -> HashMap<String, LogicalDType> {
         HashMap::from([(
@@ -3191,6 +3231,24 @@ mod tests {
             ],
             y_col: Some("y".to_string()),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn quantized_prediction_averages_all_three_member_means() {
+        let mut estimator = hand_built_two_member_quantized_estimator();
+        estimator.members.push(estimator.members[1].clone());
+        let x = PTFrame::from_columns([("x", floats([1., 2.]))]).unwrap();
+        let predictions = estimator.predict(&x).unwrap();
+        let values = predictions
+            .batch()
+            .column(0)
+            .as_primitive::<arrow_array::types::Float64Type>();
+        for (mean, law) in values
+            .iter()
+            .zip(estimator.predict_quantized_proba(&x).unwrap())
+        {
+            assert!((mean.unwrap() - law.quantized_mean().unwrap()).abs() < 1e-12);
         }
     }
 

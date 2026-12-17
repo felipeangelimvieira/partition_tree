@@ -147,29 +147,35 @@ impl BalancingTreeBuilder {
         let selection = self.config.split_selection.for_tree(&rng);
         let order = CoordinateOrder::interleaved(dataset);
         let root_cell = self.create_root_cell(dataset)?;
+        let layout = histogram_growth
+            .then(|| HistogramLayout::new(&order, histogram_cache))
+            .flatten();
+        let mut columns = dataset.column_names();
+        if layout.is_some() {
+            // Histogram growth needs one multiset. The first column fixes bootstrap summation order.
+            columns.truncate(1);
+        }
         let root_node = match self.config.row_subsampling_per_tree {
-            Some(row_subsampling_per_tree) => Node::root_bootstrap(
+            Some(row_subsampling_per_tree) => Node::root_bootstrap_for_columns(
                 dataset,
                 root_cell,
+                columns,
                 row_subsampling_per_tree,
                 self.config.row_subsampling_per_tree_with_replacement,
                 &mut rng,
             ),
-            None => Node::root(dataset, root_cell),
+            None => Node::root_for_columns(dataset, root_cell, columns),
         };
         let score_context = self.config.reference.context(root_node.w_xy);
-        let growth = histogram_growth
-            .then(|| HistogramLayout::new(&order, histogram_cache))
-            .flatten()
-            .map(|layout| HistogramGrowth {
-                layout,
-                dataset,
-                order: &order,
-                restrictions: &self.config.restrictions,
-                max_candidate_split_points: self.config.max_candidate_split_points,
-                score_context,
-                loss: self.loss.as_ref(),
-            });
+        let growth = layout.map(|layout| HistogramGrowth {
+            layout,
+            dataset,
+            order: &order,
+            restrictions: &self.config.restrictions,
+            max_candidate_split_points: self.config.max_candidate_split_points,
+            score_context,
+            loss: self.loss.as_ref(),
+        });
         let root = match &growth {
             Some(growth) => LeafState::Histograms(growth.root(root_node)),
             None => LeafState::Sorted(root_node),
@@ -884,7 +890,11 @@ mod tests {
                 ("w_x", a.w_x, e.w_x),
                 ("w_y", a.w_y, e.w_y),
             ] {
-                assert!(close(a, e), "{label}: node {index} {what}: {a} != {e}");
+                if index == 0 {
+                    assert_eq!(a.to_bits(), e.to_bits(), "{label}: root {what}");
+                } else {
+                    assert!(close(a, e), "{label}: node {index} {what}: {a} != {e}");
+                }
             }
             assert_eq!(
                 (a.depth, a.parent),

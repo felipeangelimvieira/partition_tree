@@ -1,5 +1,7 @@
 //! Best-first tree growth for projected interval outcomes.
 
+use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::api::FitError;
@@ -17,10 +19,13 @@ use crate::split_result::{SplitKind, SplitPoint};
 use crate::split_searcher::{SplitKinds, SplitSearcher, XSplitStrategy, sampled_feature_count};
 use crate::tree::Tree;
 use crate::tree_builder::TreeBuilderConfig;
+use crate::x_split::histogram::HistogramXSplitStrategy;
 
 use super::flow_target_name;
 use super::projected_dataset::ProjectedFlowDataset;
-use super::projected_split::{ProjectedTargetCandidatePolicy, select_projected_y_split};
+use super::projected_split::{
+    ProjectedTargetCandidate, ProjectedTargetCandidatePolicy, select_projected_y_split,
+};
 
 pub(super) fn build_projected_tree(
     config: TreeBuilderConfig,
@@ -28,7 +33,7 @@ pub(super) fn build_projected_tree(
     registry: Arc<DTypeRegistry>,
     loss: &dyn LossFunc,
     target_policy: ProjectedTargetCandidatePolicy,
-    x_strategy: Option<&dyn XSplitStrategy>,
+    x_strategy: Option<&HistogramXSplitStrategy>,
 ) -> Result<Tree, FitError> {
     let mut split_searcher = SplitSearcher::new(Arc::clone(&registry));
     let context = config.reference.context(dataset.n_rows() as f64);
@@ -56,25 +61,20 @@ pub(super) fn build_projected_tree(
         };
         root_cell.set_rule(column.name(), rule);
     }
-    let root = match config.row_subsampling_per_tree {
-        Some(row_subsampling_per_tree) => Node::root_bootstrap(
-            dataset,
-            root_cell,
-            row_subsampling_per_tree,
-            config.row_subsampling_per_tree_with_replacement,
-            &mut rng,
-        ),
-        None => Node::root(dataset, root_cell),
-    };
+    let (root, membership) = config.root(dataset, root_cell, &registry, x_strategy, &mut rng);
     let n_features =
         split_searcher.sample_tree_features(dataset, config.col_subsample_per_tree, &mut rng);
     let col_subsample_per_node = sampled_feature_count(config.col_subsample_per_node, n_features);
 
+    let mut breaks = None;
     crate::growth::best_first(
         root,
-        (),
+        (
+            x_strategy.zip(membership).map(|(s, key)| s.lazy_root(key)),
+            Rc::new(OnceCell::new()),
+        ),
         &config,
-        |index, node, (), kinds| {
+        |index, node, (strategy, marginal), kinds| {
             candidate_for_node(
                 node,
                 dataset,
@@ -85,19 +85,33 @@ pub(super) fn build_projected_tree(
                 &mut rng,
                 context,
                 target_policy,
-                x_strategy,
+                &mut breaks,
+                marginal,
+                strategy.as_ref().map(|s| s as &dyn XSplitStrategy),
                 kinds,
                 selection.for_index(index as u64),
             )
         },
-        |parent, (), split, left_cell, right_cell| {
+        |parent, (strategy, marginal), split, left_cell, right_cell, need_x| {
             let (left, right) = if split.split_kind == SplitKind::YSplit {
-                propagate_projected_y(&parent, split, dataset, left_cell, right_cell)?
+                propagate_projected_y(parent, split, dataset, left_cell, right_cell)?
             } else {
                 let weights = dataset.node_weights(&parent)?;
                 parent.into_children(split, &weights, left_cell, right_cell)
             };
-            Ok(((left, ()), (right, ())))
+            let (left_strategy, right_strategy) = strategy
+                .filter(|_| need_x)
+                .map(|s| s.lazy_children(split.split_kind))
+                .unzip();
+            // Only X splits preserve the target population, interval and mass.
+            let (left_y, right_y) = match split.split_kind {
+                SplitKind::XSplit => (Rc::clone(&marginal), marginal),
+                SplitKind::YSplit => Default::default(),
+            };
+            Ok((
+                (left, (left_strategy, left_y)),
+                (right, (right_strategy, right_y)),
+            ))
         },
     )
 }
@@ -113,6 +127,8 @@ fn candidate_for_node(
     rng: &mut StdRng,
     context: crate::loss::ScoreContext,
     target_policy: ProjectedTargetCandidatePolicy,
+    breaks: &mut Option<Vec<f64>>,
+    marginal: &OnceCell<Vec<ProjectedTargetCandidate>>,
     x_strategy: Option<&dyn XSplitStrategy>,
     split_kinds: SplitKinds,
     selection: crate::selection::SelectionRequest,
@@ -143,6 +159,8 @@ fn candidate_for_node(
     let y = if split_kinds.allow_y {
         select_projected_y_split(
             selection.for_index(1),
+            breaks,
+            marginal,
             node,
             dataset,
             loss,
@@ -158,7 +176,7 @@ fn candidate_for_node(
 }
 
 fn propagate_projected_y(
-    parent: &Node,
+    parent: Node,
     split: &SplitPoint,
     dataset: &ProjectedFlowDataset<'_>,
     left_cell: Cell,
@@ -211,15 +229,11 @@ fn propagate_projected_y(
     }
     let mut left_sorted = SortedIndices::new();
     let mut right_sorted = SortedIndices::new();
+    left_sorted.sorted_x = parent.sorted.sorted_x.clone();
+    right_sorted.sorted_x = parent.sorted.sorted_x;
     let mut column_names = parent.sorted.sorted_xy.keys().cloned().collect::<Vec<_>>();
     column_names.sort();
     for name in column_names {
-        left_sorted
-            .sorted_x
-            .insert(name.clone(), parent.sorted.sorted_x[&name].clone());
-        right_sorted
-            .sorted_x
-            .insert(name.clone(), parent.sorted.sorted_x[&name].clone());
         for (source, left_target, right_target) in [
             (
                 &parent.sorted.sorted_xy[&name],
@@ -309,6 +323,53 @@ mod tests {
 
         fn clone_box(&self) -> Box<dyn LossFunc> {
             Box::new(self.clone())
+        }
+    }
+
+    #[test]
+    fn projected_histograms_share_sampled_membership_across_numeric_columns() {
+        let x = PTFrame::from_columns([
+            ("a", floats([1., 3., 2., 4.])),
+            ("b", floats([4., 1., 3., 2.])),
+        ])
+        .unwrap();
+        let features = NativeDataset::presorted(&x, &HashMap::new()).unwrap();
+        let law =
+            ProjectedLaw::from_observation(ProjectedObservation::new(0.2, 0.7).unwrap()).unwrap();
+        let laws = vec![law; 4];
+        let dataset = ProjectedFlowDataset::new(&features, &laws).unwrap();
+        let bins = crate::x_split::histogram::HistogramXSplitStrategy::fit(&features, 4).unwrap();
+        for (fraction, replace) in [(None, false), (Some(0.75), false), (Some(1.0), true)] {
+            let config = TreeBuilderConfig {
+                row_subsampling_per_tree: fraction,
+                row_subsampling_per_tree_with_replacement: replace,
+                ..Default::default()
+            };
+            let root = |strategy| {
+                config
+                    .root(
+                        &dataset,
+                        Cell::new(),
+                        &DTypeRegistry::default(),
+                        strategy,
+                        &mut StdRng::seed_from_u64(17),
+                    )
+                    .0
+            };
+            let compact = root(Some(&bins));
+            let full = root(None);
+            assert_eq!(compact.w_xy, full.w_xy);
+            for rows in [
+                &compact.sorted.sorted_xy,
+                &compact.sorted.sorted_x,
+                &compact.sorted.sorted_y,
+            ] {
+                assert_eq!(rows.len(), 1);
+                assert_eq!(
+                    rows[flow_target_name()],
+                    full.sorted.sorted_xy[flow_target_name()]
+                );
+            }
         }
     }
 
@@ -404,8 +465,10 @@ mod tests {
         assert!((direct_left - split.left_stats.w_y).abs() < 1e-12);
         assert!((direct_right - split.right_stats.w_y).abs() < 1e-12);
 
+        let x_rows = parent.sorted.sorted_x.clone();
+        let x_buffer = parent.sorted.sorted_x["x"].as_ptr();
         let (left, right) =
-            propagate_projected_y(&parent, &split, &dataset, left_cell, right_cell).unwrap();
+            propagate_projected_y(parent, &split, &dataset, left_cell, right_cell).unwrap();
 
         assert_eq!(left.sorted.sorted_xy[flow_target_name()], vec![0, 2, 2, 3]);
         assert_eq!(
@@ -421,16 +484,16 @@ mod tests {
         assert_eq!(right.sorted.sorted_xy["x"], vec![1, 3, 4, 2, 2]);
         assert_eq!(left.sorted.sorted_y["x"], vec![3, 2, 2, 0]);
         assert_eq!(right.sorted.sorted_y["x"], vec![1, 3, 4, 2, 2]);
-        for column in ["x", flow_target_name()] {
-            assert_eq!(left.sorted.sorted_x[column], parent.sorted.sorted_x[column]);
-            assert_eq!(
-                right.sorted.sorted_x[column],
-                parent.sorted.sorted_x[column]
-            );
-        }
+        assert_eq!(left.sorted.sorted_x, x_rows);
+        assert_eq!(right.sorted.sorted_x, x_rows);
+        assert!(
+            [&left, &right]
+                .iter()
+                .any(|child| child.sorted.sorted_x["x"].as_ptr() == x_buffer)
+        );
         assert_eq!((left.w_xy, left.w_y), (2.8, 2.8));
         assert_eq!((right.w_xy, right.w_y), (3.2, 3.2));
-        assert_eq!((left.w_x, right.w_x), (parent.w_x, parent.w_x));
+        assert_eq!((left.w_x, right.w_x), (6.0, 6.0));
     }
 
     #[test]
@@ -523,6 +586,8 @@ mod tests {
         root.w_y = f64::NAN;
         let result = select_projected_y_split(
             crate::selection::SelectionRequest::default(),
+            &mut None,
+            &OnceCell::new(),
             &root,
             &dataset,
             &ZeroGainLoss,

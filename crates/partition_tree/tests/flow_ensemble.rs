@@ -8,7 +8,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use partition_tree::api::{FitError, PredictError};
 use partition_tree::cell::Cell;
-use partition_tree::flow::{BaseCdfKind, FlowLayer, FlowPartitionTree, ValidationCriterion};
+use partition_tree::flow::{
+    BaseCdfKind, FlowLayer, FlowPartitionTree, FlowSplitGainMode, ValidationCriterion,
+};
+use partition_tree::parallelism::WorkerBudget;
 use partition_tree::rules::ContinuousInterval;
 use partition_tree::split_result::SplitKind;
 use partition_tree::{FittedNode, Tree};
@@ -627,48 +630,51 @@ fn random_pair_members_follow_independent_multilayer_trajectories() {
 
 #[test]
 fn seeded_parallel_mixed_fits_serialize_to_identical_ordered_members() {
-    let (x, y) = nonlinear_flow_data(240, 37);
-    let fit = || {
-        let mut estimator = FlowPartitionTree {
-            n_rounds: 5,
-            n_members: 11,
-            row_subsampling_per_tree: Some(0.8),
-            col_subsample_per_node: Some(0.5),
-            seed: Some(53),
-            ..Default::default()
-        };
-        estimator.fit_frames(&x, &y).unwrap();
-        estimator
-    };
+    for (rows, n_members, col_subsample_per_node) in [(240, 11, Some(0.5)), (6_000, 2, None)] {
+        let (x, y) = nonlinear_flow_data(rows, 37);
+        for leaf_smoothing_lambda in [0.0, 1.0] {
+            let fit = |workers| {
+                let mut estimator = FlowPartitionTree {
+                    n_jobs: WorkerBudget::new(Some(workers)).unwrap(),
+                    n_rounds: 5,
+                    n_members,
+                    row_subsampling_per_tree: Some(0.8),
+                    col_subsample_per_node,
+                    leaf_smoothing_lambda,
+                    split_gain_mode: FlowSplitGainMode::SmoothingAware,
+                    seed: Some(53),
+                    ..Default::default()
+                };
+                estimator.fit_frames(&x, &y).unwrap();
+                estimator
+            };
 
-    let first = fit();
-    let second = fit();
+            let first = fit(4);
+            let serial = fit(1);
+            let members = bincode::serialize(&first.members).unwrap();
+            assert_eq!(members, bincode::serialize(&fit(4).members).unwrap());
+            assert_eq!(members, bincode::serialize(&serial.members).unwrap());
+            assert_eq!(first.validation_losses(), serial.validation_losses());
+            assert_eq!(predicted_means(&first, &x), predicted_means(&serial, &x));
 
-    assert_eq!(
-        bincode::serialize(&first.members).unwrap(),
-        bincode::serialize(&second.members).unwrap()
-    );
+            let query = x.slice(0, 3);
+            let outcomes = [-2.0, 0.0, 2.0];
+            let probabilities = [0.1, 0.5, 0.9];
+            let bytes = bincode::serialize(&first).unwrap();
+            let restored: FlowPartitionTree = bincode::deserialize(&bytes).unwrap();
 
-    let query = PTFrame::from_columns([
-        ("x0", floats([-0.75, 0.0, 0.75])),
-        ("x1", floats([0.5, -0.25, 0.25])),
-    ])
-    .unwrap();
-    let outcomes = [-2.0, 0.0, 2.0];
-    let probabilities = [0.1, 0.5, 0.9];
-    let bytes = bincode::serialize(&first).unwrap();
-    let restored: FlowPartitionTree = bincode::deserialize(&bytes).unwrap();
-
-    assert_eq!(restored.member_layer_counts(), first.member_layer_counts());
-    assert_eq!(restored.validation_losses(), first.validation_losses());
-    assert_eq!(
-        restored.predict_cdf(&query, &outcomes).unwrap(),
-        first.predict_cdf(&query, &outcomes).unwrap()
-    );
-    assert_eq!(
-        restored.predict_quantiles(&query, &probabilities).unwrap(),
-        first.predict_quantiles(&query, &probabilities).unwrap()
-    );
+            assert_eq!(restored.member_layer_counts(), first.member_layer_counts());
+            assert_eq!(restored.validation_losses(), first.validation_losses());
+            assert_eq!(
+                restored.predict_cdf(&query, &outcomes).unwrap(),
+                first.predict_cdf(&query, &outcomes).unwrap()
+            );
+            assert_eq!(
+                restored.predict_quantiles(&query, &probabilities).unwrap(),
+                first.predict_quantiles(&query, &probabilities).unwrap()
+            );
+        }
+    }
 }
 
 #[test]

@@ -200,16 +200,15 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
             only by row or column sampling, so without sampling they are
             identical fits.
         member_pair_budget : int or None, default=4
-            Maximum random-pair candidates per node in random-pair members.
-            A positive budget samples up to twice that many items without
-            replacement, pairs them, and evaluates their midpoints. Ties, node
-            size, and candidate caps can reduce the usable threshold count.
-            Sampling is reproducible with ``random_state``. ``None`` uses
-            exhaustive target candidates for every member.
-
-            Continuous targets pair observed values. Quantized targets pair
-            candidate break positions and snap midpoints to the nearest legal
-            cut. Sampling positions gives wider projected laws more candidates.
+            Maximum target cuts per node in random-pair members. Continuous
+            targets use midpoints of paired observations. Quantized targets
+            always consider a lone break. With at least three slots, they
+            reserve both outer breaks and snap paired midpoints to interior
+            breaks. With two slots and more than two breaks, they sample one
+            outer and one interior break. One slot samples a single break.
+            Ties and candidate caps can reduce the count. Sampling is
+            reproducible with ``random_state``. ``None`` uses exhaustive
+            target candidates for every member.
         dtype_overrides : mapping, "auto", or None, default=None
             Use ``{target_name: Domain.quantized_continuous(resolution)}`` for an
             explicit width. Use ``"auto"`` for the target, or as a mapping value

@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use crate::binning::{BinnedColumn, MISSING_BIN};
+use crate::binning::{BinnedColumn, MISSING_BIN, occupied_cuts};
 use crate::cell::Cell;
 
 use crate::dataset_view::{ColumnView, DatasetView};
@@ -611,28 +611,20 @@ impl HistogramGrowth<'_> {
             n_joint_left: 0,
             candidate_end: 0,
         };
-        let mut n_candidate_below = 0_usize;
-        let mut previous: Option<usize> = None;
-        let cuts = (0..n_bins).filter_map(move |bin| {
-            if candidate[bin].rows == 0 {
-                return None;
-            }
-            let op = previous.and_then(|lower| {
-                BinBoundaryOp::between(
-                    binned_column.boundaries[lower],
+        let cuts =
+            occupied_cuts(candidate[..n_bins].iter().map(|bin| bin.rows)).filter_map(move |cut| {
+                let bin = cut.left_bin;
+                below.candidate_end = bin + 1;
+                below.w_joint_left += joint[bin].mass;
+                below.n_joint_left += joint[bin].rows;
+                below.w_candidate_left += candidate[bin].mass;
+                let op = BinBoundaryOp::between(
                     binned_column.boundaries[bin],
-                    n_candidate_below - 1,
-                )
+                    binned_column.boundaries[cut.right_bin],
+                    cut.candidate_index,
+                )?;
+                Some((op, below))
             });
-            let cut = op.map(|op| (op, below));
-            below.candidate_end = bin + 1;
-            below.w_joint_left += joint[bin].mass;
-            below.n_joint_left += joint[bin].rows;
-            below.w_candidate_left += candidate[bin].mass;
-            n_candidate_below += candidate[bin].rows;
-            previous = Some(bin);
-            cut
-        });
 
         let cell = &leaf.cell;
         let name = column.name();
@@ -662,7 +654,7 @@ impl HistogramGrowth<'_> {
         };
         let mut candidate_right =
             crate::column_split::RightMass::new(parent, family.rows.len(), minimum);
-        super::histogram::visit_clipped(
+        crate::column_split::visit_clipped(
             cuts,
             self.max_candidate_split_points,
             |(boundary, below)| {
