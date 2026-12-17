@@ -101,10 +101,10 @@ pub struct FlowPartitionTree {
     /// Row and feature subsampling decorrelate exhaustive members.
     pub n_exhaustive_members: usize,
     /// Maximum random-pair candidates per node in random-pair members (default 32).
-    /// Continuous targets pair observations. Quantized targets consider a lone
-    /// break and reserve both extremes when at least three slots are available,
-    /// snapping paired midpoints to interior breaks. `None` uses exhaustive
-    /// candidates for every member. A supplied budget must be at least one.
+    /// Each pair of observations proposes its midpoint. For quantized targets,
+    /// draw each coordinate uniformly from its projected interval inside the node.
+    /// `None` uses exhaustive candidates for every member. A supplied budget
+    /// must be at least one.
     pub member_pair_budget: Option<usize>,
     pub learning_rate: LearningRateSchedule,
     pub leaf_smoothing_lambda: f64,
@@ -2644,10 +2644,6 @@ mod tests {
         );
         pairs.seed = None;
         assert!(pairs.resolved_fit_seed().is_some());
-        // Quantized targets take random pairs too: the projected path pairs
-        // candidate BREAK POSITIONS, since a projected row is a law rather than
-        // a scalar. Members must still differ, or the policy is not reaching
-        // the split scan.
         let mut quantized = FlowPartitionTree {
             dtype_overrides: quantized_override(0.5),
             seed: Some(11),
