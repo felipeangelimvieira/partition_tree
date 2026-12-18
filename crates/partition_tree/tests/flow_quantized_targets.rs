@@ -1321,7 +1321,7 @@ fn quantized_tail_gain_respects_mass_and_volume_limits() {
     let y = PTFrame::from_columns([("y", floats([0.0, 0.0, 1.0, 1.0]))]).unwrap();
     for (xy, y_min, volume) in [(0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 0.3)] {
         let mut fitted = quantized_estimator(1.0);
-        fitted.n_exhaustive_members = 0;
+        fitted.n_members = 2;
         fitted.n_rounds = 1;
         fitted.max_leaves = 2;
         fitted.min_samples_xy = xy;
@@ -1337,6 +1337,21 @@ fn quantized_tail_gain_respects_mass_and_volume_limits() {
             assert_close(splits[0].gain, (4.0_f64 / 3.0).ln(), "tail gain");
         } else {
             assert!(splits.is_empty());
+        }
+
+        let sampled = &fitted.members[1].layers[0].tree;
+        if xy == 0.0 && y_min == 0.0 && volume == 0.0 {
+            assert_eq!(sampled.split_history.len(), 1);
+        }
+        for split in &sampled.split_history {
+            let left = &sampled.nodes[split.left_child_index];
+            let cut = left.cell.target_volume();
+            assert!(0.25 < cut && cut < 0.75 && cut != 0.5);
+            assert_close(left.w_xy, 8.0 * (cut - 0.25), "mass below sampled cut");
+            for child in [left, &sampled.nodes[split.right_child_index]] {
+                assert!(child.w_xy >= xy && child.w_y >= y_min);
+                assert!(child.cell.target_volume() >= volume);
+            }
         }
     }
 }

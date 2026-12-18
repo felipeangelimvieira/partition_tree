@@ -67,17 +67,20 @@ impl PiecewiseLinearMap {
     /// the running integral becomes `knots_y`. Densities need not sum to exactly
     /// 1 — the result is rescaled so `knots_y` ends at 1.
     pub fn from_density_segments(segments: &[(f64, f64, f64)]) -> Self {
-        assert!(!segments.is_empty(), "need at least one segment");
-        let mut segs: Vec<(f64, f64, f64)> = segments.to_vec();
+        let mut segs = segments.to_vec();
         segs.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        Self::from_sorted_density_segments(&segs)
+    }
 
+    pub(super) fn from_sorted_density_segments(segs: &[(f64, f64, f64)]) -> Self {
+        assert!(!segs.is_empty(), "need at least one segment");
         let mut knots_x = Vec::with_capacity(segs.len() + 1);
         let mut knots_y = Vec::with_capacity(segs.len() + 1);
         knots_x.push(0.0);
         knots_y.push(0.0);
 
         let mut acc = 0.0;
-        for &(d, lo, hi) in &segs {
+        for &(d, lo, hi) in segs {
             let width = hi - lo;
             debug_assert!(width > 0.0, "segment must have positive width");
             acc += d.max(0.0) * width;
@@ -376,7 +379,7 @@ impl PiecewiseLinearMap {
         Self { knots_x, knots_y }
     }
 
-    fn invert_with_cursor(&self, value: f64, cursor: &mut usize) -> f64 {
+    pub(super) fn invert_with_cursor(&self, value: f64, cursor: &mut usize) -> f64 {
         let value = value.clamp(self.knots_y[0], self.knots_y[self.knots_y.len() - 1]);
         while *cursor + 1 < self.knots_y.len() - 1 && self.knots_y[*cursor + 1] <= value {
             *cursor += 1;
@@ -501,19 +504,17 @@ impl PiecewiseLinearMap {
     /// `(1-eta)·id + eta·self`. Mixes the map with the identity, giving slopes
     /// bounded below by `1-eta` (invertibility floor). Knots (in x) are unchanged.
     pub fn damp(&self, eta: f64) -> Self {
-        let mut knots_y: Vec<_> = self
-            .knots_x
-            .iter()
-            .zip(&self.knots_y)
-            .map(|(&x, &y)| (1.0 - eta) * x + eta * y)
-            .collect();
-        if eta < 1.0 && !Self::has_strict_ordinates(&knots_y) {
-            Self::repair_ordinates_to_strict(&mut knots_y);
+        self.clone().into_damped(eta)
+    }
+
+    pub(super) fn into_damped(mut self, eta: f64) -> Self {
+        for (&x, y) in self.knots_x.iter().zip(&mut self.knots_y) {
+            *y = (1.0 - eta) * x + eta * *y;
         }
-        Self {
-            knots_x: self.knots_x.clone(),
-            knots_y,
+        if eta < 1.0 && !Self::has_strict_ordinates(&self.knots_y) {
+            Self::repair_ordinates_to_strict(&mut self.knots_y);
         }
+        self
     }
 
     pub fn interior_knots(&self) -> &[f64] {

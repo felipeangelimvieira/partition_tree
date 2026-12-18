@@ -5,7 +5,7 @@ use crate::flow::interval_state::ProjectedObservation;
 use crate::flow::online_quantile::OnlineQuantileState;
 use crate::flow::outcome_base::QuantizedFlowBase;
 use crate::flow::transport::PiecewiseLinearMap;
-use crate::validation::{CRPS_QUANTILE_LEVELS, pinball};
+use crate::validation::{CRPS_QUANTILE_LEVELS, crps10_from_quantiles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QuantileLossKind {
@@ -45,11 +45,57 @@ fn quantized_quantile(
     state: &OnlineQuantileState,
     base: &QuantizedFlowBase,
     probability: f64,
+    unit_quantile: f64,
 ) -> Result<f64, String> {
-    let offset = first_quantized_offset(base.n_bins(), probability, |edge| {
-        state.eval(base.cdf_edge(edge)?)
-    })?;
+    let transformed = |edge| state.eval(base.cdf_edge(edge)?);
+    let n_bins = base.n_bins();
+    let edge = ((unit_quantile * n_bins as f64).ceil() as usize).clamp(1, n_bins);
+    // Rounding can move the inverse across a bin or put it inside a plateau.
+    let offset = if transformed(edge)? >= probability
+        && (edge == 1 || transformed(edge - 1)? < probability)
+    {
+        edge - 1
+    } else {
+        first_quantized_offset(n_bins, probability, transformed)?
+    };
     base.representative_at_offset(offset)
+}
+
+fn scan_quantized_levels<const N: usize>(
+    state: &OnlineQuantileState,
+    base: &QuantizedFlowBase,
+    mut levels: [f64; N],
+) -> Result<[f64; N], String> {
+    let bins = base.n_bins();
+    let mut edge = 0;
+    let mut cumulative = 0.0;
+    for level in &mut levels {
+        while cumulative < *level {
+            edge += 1;
+            cumulative = if edge == bins {
+                1.0
+            } else {
+                state.eval(base.cdf_edge(edge)?)?
+            };
+        }
+        *level = base.representative_at_offset(edge - 1)?;
+    }
+    Ok(levels)
+}
+
+fn quantized_crps_quantiles(
+    state: &OnlineQuantileState,
+    base: &QuantizedFlowBase,
+) -> Result<[f64; 10], String> {
+    // The sweep visits at most one interior edge per bin, versus two checks per inverse.
+    if base.n_bins() <= 2 * CRPS_QUANTILE_LEVELS.len() {
+        return scan_quantized_levels(state, base, CRPS_QUANTILE_LEVELS);
+    }
+    let mut quantiles = state.invert_crps_levels()?;
+    for (quantile, tau) in quantiles.iter_mut().zip(CRPS_QUANTILE_LEVELS) {
+        *quantile = quantized_quantile(state, base, tau, *quantile)?;
+    }
+    Ok(quantiles)
 }
 
 pub(super) enum ContinuousValidationPayload<'a> {
@@ -322,17 +368,8 @@ fn continuous_row_loss(
                 .ok_or_else(|| "continuous MAE quantile or loss is non-finite".to_string())
         }
         QuantileLossKind::Crps => {
-            let sum = CRPS_QUANTILE_LEVELS.iter().try_fold(0.0, |sum, &tau| {
-                let quantile = base.inverse(state.invert(tau)?);
-                if !quantile.is_finite() {
-                    return Err("continuous CRPS10 quantile is non-finite".to_string());
-                }
-                let next = sum + pinball(tau, observation - quantile)?;
-                next.is_finite()
-                    .then_some(next)
-                    .ok_or_else(|| "continuous CRPS10 sum is non-finite".to_string())
-            })?;
-            Ok(0.2 * sum)
+            let quantiles = state.invert_crps_levels()?.map(|u| base.inverse(u));
+            crps10_from_quantiles(observation, &quantiles)
         }
     }
 }
@@ -345,21 +382,18 @@ fn quantized_row_loss(
 ) -> Result<f64, String> {
     match kind {
         QuantileLossKind::Mae => {
-            let median = quantized_quantile(state, base, 0.5)?;
+            let median = if base.n_bins() <= 3 {
+                scan_quantized_levels(state, base, [0.5])?[0]
+            } else {
+                quantized_quantile(state, base, 0.5, state.invert(0.5)?)?
+            };
             let loss = (observation - median).abs();
             loss.is_finite()
                 .then_some(loss)
                 .ok_or_else(|| "quantized MAE loss is non-finite".to_string())
         }
         QuantileLossKind::Crps => {
-            let sum = CRPS_QUANTILE_LEVELS.iter().try_fold(0.0, |sum, &tau| {
-                let quantile = quantized_quantile(state, base, tau)?;
-                let next = sum + pinball(tau, observation - quantile)?;
-                next.is_finite()
-                    .then_some(next)
-                    .ok_or_else(|| "quantized CRPS10 sum is non-finite".to_string())
-            })?;
-            Ok(0.2 * sum)
+            crps10_from_quantiles(observation, &quantized_crps_quantiles(state, base)?)
         }
     }
 }
@@ -376,7 +410,11 @@ fn checked_mean(total: f64, count: usize, context: &str) -> Result<f64, FitError
 }
 
 impl ContinuousQuantileScorer<'_> {
-    fn update(&mut self, maps: &[PiecewiseLinearMap], layer_count: usize) -> Result<f64, FitError> {
+    fn update(
+        &mut self,
+        maps: Vec<PiecewiseLinearMap>,
+        layer_count: usize,
+    ) -> Result<f64, FitError> {
         if maps.len() != self.rows.len() || self.rows.len() != self.outcomes.len() {
             return Err(FitError::Numerical(
                 "continuous quantile validation map count mismatch".to_string(),
@@ -413,7 +451,11 @@ impl ContinuousQuantileScorer<'_> {
 }
 
 impl QuantizedQuantileScorer<'_> {
-    fn update(&mut self, maps: &[PiecewiseLinearMap], layer_count: usize) -> Result<f64, FitError> {
+    fn update(
+        &mut self,
+        maps: Vec<PiecewiseLinearMap>,
+        layer_count: usize,
+    ) -> Result<f64, FitError> {
         if maps.len() != self.rows.len() || self.rows.len() != self.representatives.len() {
             return Err(FitError::Numerical(
                 "quantized quantile validation map count mismatch".to_string(),
@@ -451,7 +493,7 @@ impl QuantizedQuantileScorer<'_> {
 impl ContinuousValidationScorer<'_> {
     pub(super) fn update(
         &mut self,
-        maps: &[PiecewiseLinearMap],
+        maps: Vec<PiecewiseLinearMap>,
         layer_count: usize,
     ) -> Result<f64, FitError> {
         match self {
@@ -478,7 +520,7 @@ impl ContinuousValidationScorer<'_> {
                         "Flow validation map is malformed at layer {layer_count}"
                     )));
                 }
-                for (value, map) in u.iter_mut().zip(maps) {
+                for (value, map) in u.iter_mut().zip(&maps) {
                     let (next_u, slope) = map.eval_with_slope(*value);
                     if !slope.is_finite() || slope <= 0.0 {
                         return Err(FitError::Numerical(format!(
@@ -513,7 +555,7 @@ impl ContinuousValidationScorer<'_> {
 impl ProjectedValidationScorer<'_> {
     pub(super) fn update(
         &mut self,
-        maps: &[PiecewiseLinearMap],
+        maps: Vec<PiecewiseLinearMap>,
         layer_count: usize,
     ) -> Result<f64, FitError> {
         match self {
@@ -544,7 +586,7 @@ impl ProjectedValidationScorer<'_> {
                     )));
                 }
                 for ((state, probability), map) in
-                    states.iter_mut().zip(log_prob.iter_mut()).zip(maps)
+                    states.iter_mut().zip(log_prob.iter_mut()).zip(&maps)
                 {
                     if state.is_interval() {
                         let next = state
@@ -634,7 +676,7 @@ impl EarlyStoppingMonitor {
 mod tests {
     use super::*;
     use crate::dataset_view::QuantizedContinuousSpec;
-    use crate::validation::crps10_from_quantiles;
+    use crate::validation::pinball;
 
     fn approx_eq(actual: f64, expected: f64) {
         assert!(
@@ -700,6 +742,37 @@ mod tests {
     }
 
     #[test]
+    fn binary_median_selects_the_lower_bin_at_equal_mass() {
+        let base = QuantizedFlowBase::from_uniform_domain(1.0, (0, 1)).unwrap();
+        for (density, median) in [(0.7, 1.0), (1.0, 0.0), (1.3, 0.0)] {
+            let mut state = OnlineQuantileState::new();
+            state.append(map(density)).unwrap();
+            assert_eq!(
+                quantized_row_loss(&state, &base, median, QuantileLossKind::Mae).unwrap(),
+                0.0
+            );
+        }
+    }
+
+    #[test]
+    fn quantized_median_uses_first_edge_on_a_rounded_plateau() {
+        let half = 1_i64 << 39;
+        let base = QuantizedFlowBase::from_uniform_domain(1.0, (-half, half - 1)).unwrap();
+        let mut state = OnlineQuantileState::new();
+        state
+            .append(PiecewiseLinearMap {
+                knots_x: vec![0.0, 0.25, 0.75, 1.0],
+                knots_y: vec![0.0, 0.5_f64.next_down(), 0.5, 1.0],
+            })
+            .unwrap();
+        // The halfway value rounds to 0.5, well before the knot at 0.75.
+        assert_eq!(
+            quantized_row_loss(&state, &base, -1.0, QuantileLossKind::Mae).unwrap(),
+            0.0
+        );
+    }
+
+    #[test]
     fn continuous_mae_and_crps_match_serial_quantiles_after_every_layer() {
         let base = BaseCdf::Affine { lo: -4.0, hi: 8.0 };
         let outcomes = [-1.25, 5.5];
@@ -727,12 +800,12 @@ mod tests {
         let levels = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95];
 
         for layer_index in 0..left_densities.len() {
-            let layer_maps = [
+            let layer_maps = vec![
                 row_sequences[0][layer_index].clone(),
                 row_sequences[1][layer_index].clone(),
             ];
-            let actual_mae = mae.update(&layer_maps, layer_index + 1).unwrap();
-            let actual_crps = crps.update(&layer_maps, layer_index + 1).unwrap();
+            let actual_mae = mae.update(layer_maps.clone(), layer_index + 1).unwrap();
+            let actual_crps = crps.update(layer_maps, layer_index + 1).unwrap();
 
             let mut expected_mae = 0.0;
             let mut expected_crps = 0.0;
@@ -768,13 +841,14 @@ mod tests {
 
         let mut state = OnlineQuantileState::new();
         for layer in &maps {
-            state.append(layer).unwrap();
+            state.append(layer.clone()).unwrap();
         }
-        for probability in [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95] {
-            assert_eq!(
-                quantized_quantile(&state, &base, probability).unwrap(),
-                direct_quantized_quantile(&maps, &base, probability)
-            );
+        let fine = QuantizedFlowBase::from_uniform_domain(0.01, (-50, 50)).unwrap();
+        for lattice in [&base, &fine] {
+            let quantiles = quantized_crps_quantiles(&state, lattice).unwrap();
+            for (actual, tau) in quantiles.into_iter().zip(CRPS_QUANTILE_LEVELS) {
+                assert_eq!(actual, direct_quantized_quantile(&maps, lattice, tau));
+            }
         }
 
         let tied_edge = 3usize.min(base.n_bins());
@@ -783,8 +857,9 @@ mod tests {
             .fold(base.cdf_edge(tied_edge).unwrap(), |value, map| {
                 map.eval(value)
             });
+        let unit = state.invert(tied_probability).unwrap();
         assert_eq!(
-            quantized_quantile(&state, &base, tied_probability).unwrap(),
+            quantized_quantile(&state, &base, tied_probability, unit).unwrap(),
             direct_quantized_quantile(&maps, &base, tied_probability)
         );
     }
@@ -804,7 +879,7 @@ mod tests {
         )
         .unwrap();
         let layer_maps = [map(0.65), map(1.4)];
-        let actual = scorer.update(&layer_maps, 1).unwrap();
+        let actual = scorer.update(layer_maps.to_vec(), 1).unwrap();
         let expected = representatives
             .iter()
             .zip(&layer_maps)
@@ -842,7 +917,7 @@ mod tests {
         )
         .unwrap();
         let layer_maps = [map(0.35), map(1.7)];
-        let actual = scorer.update(&layer_maps, 1).unwrap();
+        let actual = scorer.update(layer_maps.to_vec(), 1).unwrap();
         let expected = representatives
             .iter()
             .zip(&layer_maps)
@@ -882,11 +957,11 @@ mod tests {
                 ProjectedValidationScorer::new(payload, representatives.len()).unwrap();
 
             for layer_index in 0..row_sequences[0].len() {
-                let layer_maps = [
+                let layer_maps = vec![
                     row_sequences[0][layer_index].clone(),
                     row_sequences[1][layer_index].clone(),
                 ];
-                let actual = scorer.update(&layer_maps, layer_index + 1).unwrap();
+                let actual = scorer.update(layer_maps, layer_index + 1).unwrap();
                 let expected = representatives
                     .iter()
                     .enumerate()
@@ -967,7 +1042,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            continuous.update(&[], 1),
+            continuous.update(vec![], 1),
             Err(FitError::Numerical(message))
                 if message == "continuous quantile validation map count mismatch"
         ));
@@ -976,7 +1051,7 @@ mod tests {
             knots_y: vec![0.0, f64::NAN, 1.0],
         };
         assert!(matches!(
-            continuous.update(&[invalid], 1),
+            continuous.update(vec![invalid], 1),
             Err(FitError::Numerical(message))
                 if message.contains("continuous quantile validation failed at layer 1")
         ));
@@ -992,7 +1067,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            projected.update(&[], 1),
+            projected.update(vec![], 1),
             Err(FitError::Numerical(message))
                 if message == "quantized quantile validation map count mismatch"
         ));
@@ -1025,7 +1100,10 @@ mod tests {
             u: Vec::new(),
             cumulative_nll: 0.0,
         };
-        assert!(matches!(scorer.update(&[], 1), Err(FitError::Numerical(_))));
+        assert!(matches!(
+            scorer.update(vec![], 1),
+            Err(FitError::Numerical(_))
+        ));
     }
 
     #[test]
@@ -1042,7 +1120,10 @@ mod tests {
             states: Vec::new(),
             log_prob: Vec::new(),
         };
-        assert!(matches!(scorer.update(&[], 1), Err(FitError::Numerical(_))));
+        assert!(matches!(
+            scorer.update(vec![], 1),
+            Err(FitError::Numerical(_))
+        ));
     }
 
     #[test]
@@ -1085,7 +1166,7 @@ mod tests {
             )
             .unwrap();
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                scorer.update(&[malformed], 1)
+                scorer.update(vec![malformed], 1)
             }));
             assert!(matches!(outcome, Ok(Err(FitError::Numerical(_)))));
         }
@@ -1101,7 +1182,7 @@ mod tests {
             )
             .unwrap();
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                scorer.update(&[malformed], 1)
+                scorer.update(vec![malformed], 1)
             }));
             assert!(matches!(outcome, Ok(Err(FitError::Numerical(_)))));
         }
@@ -1120,7 +1201,7 @@ mod tests {
 
         let first = map(1.5);
         let second = map(0.5);
-        let first_loss = scorer.update(&[first.clone(), first], 1).unwrap();
+        let first_loss = scorer.update(vec![first.clone(), first], 1).unwrap();
         let mut expected_cumulative_nll = 0.0;
         expected_cumulative_nll -= 1.5_f64.ln();
         expected_cumulative_nll -= 0.5_f64.ln();
@@ -1128,7 +1209,7 @@ mod tests {
             first_loss.to_bits(),
             (expected_cumulative_nll / 2.0).to_bits()
         );
-        let second_loss = scorer.update(&[second.clone(), second], 2).unwrap();
+        let second_loss = scorer.update(vec![second.clone(), second], 2).unwrap();
         expected_cumulative_nll -= 0.5_f64.ln();
         expected_cumulative_nll -= 1.5_f64.ln();
         assert_eq!(
@@ -1151,11 +1232,11 @@ mod tests {
         assert!(matches!(scorer, ProjectedValidationScorer::Nll { .. }));
 
         let first = map(1.5);
-        let first_loss = scorer.update(&[first.clone(), first], 1).unwrap();
+        let first_loss = scorer.update(vec![first.clone(), first], 1).unwrap();
         let first_total = 0.0 + 0.75_f64.ln() + 1.5_f64.ln();
         assert_eq!(first_loss.to_bits(), (-first_total / 2.0).to_bits());
         let second = map(0.5);
-        let second_loss = scorer.update(&[second.clone(), second], 2).unwrap();
+        let second_loss = scorer.update(vec![second.clone(), second], 2).unwrap();
         let point_log_prob = 1.5_f64.ln() + 0.5_f64.ln();
         let second_total = 0.0 + 0.625_f64.ln() + point_log_prob;
         assert_eq!(second_loss.to_bits(), (-second_total / 2.0).to_bits());
@@ -1170,8 +1251,8 @@ mod tests {
         )
         .unwrap();
 
-        let first_loss = scorer.update(&[map(1.5)], 1).unwrap();
-        let second_loss = scorer.update(&[map(0.5)], 2).unwrap();
+        let first_loss = scorer.update(vec![map(1.5)], 1).unwrap();
+        let second_loss = scorer.update(vec![map(0.5)], 2).unwrap();
 
         assert_eq!(first_loss.to_bits(), (-0.5_f64.ln()).to_bits());
         assert_eq!(second_loss.to_bits(), (-0.55_f64.ln()).to_bits());
