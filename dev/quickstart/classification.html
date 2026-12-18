@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-45685a071a8e43491ae7fdae2d750d0e.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-43e1ce371d496c985b2730b983ed3538.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -268,7 +268,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">python</span> <span class="at">-m</span> pip install <span class="st">"partition-tree[sklearn]"</span> matplotlib</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <section id="prepare-data" class="level2">
 <h2 class="anchored" data-anchor-id="prepare-data">Prepare data</h2>
-<div id="44983bb6" class="cell" data-execution_count="1">
+<div id="32ba087b" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">matplotlib.pyplot</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">plt</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">numpy</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">np</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
@@ -290,7 +290,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Tree</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">Forest</a></li></ul>
 <div class="tab-content">
 <div id="tabset-1-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-1-1-tab">
-<div id="c9b74326" class="cell" data-execution_count="2">
+<div id="8770edb1" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">model</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PartitionTreeClassifier</span><span class="pt-p">(</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">boundaries_expansion_factor</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
@@ -318,7 +318,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </div>
 </div>
 <div id="tabset-1-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-2-tab">
-<div id="0801b3de" class="cell" data-execution_count="3">
+<div id="0a40789b" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">model</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PartitionForestClassifier</span><span class="pt-p">(</span></span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_estimators</span><span class="pt-o">=</span><span class="pt-mi">100</span><span class="pt-p">,</span></span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
@@ -351,7 +351,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="fit" class="level2">
 <h2 class="anchored" data-anchor-id="fit">Fit</h2>
-<div id="a6f81a20" class="cell" data-execution_count="4">
+<div id="8f5d99e3" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">y_train</span><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="3">
 <style>.sk-global {
@@ -1255,7 +1255,7 @@ a.param-doc-link::before {
 <tr class="default even">
 <td class="param"><span class="param-doc-link" style="text-decoration:none;">partition_tree_</span></td>
 <td class="fitted-att-type">PyPartitionTree</td>
-<td>&lt;pyo3_partiti...x782b88f17910&gt;</td>
+<td>&lt;pyo3_partiti...x7f4205dfb910&gt;</td>
 </tr>
 </tbody>
 </table>
@@ -1438,7 +1438,7 @@ forceTheme('sk-container-id-1');</script>
 </section>
 <section id="predict" class="level2">
 <h2 class="anchored" data-anchor-id="predict">Predict</h2>
-<div id="2d7c921b" class="cell" data-execution_count="5">
+<div id="3bb72e75" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">labels</span> <span class="pt-o">=</span> <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">)</span></span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">probabilities</span> <span class="pt-o">=</span> <span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">(</span></span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict_proba</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">),</span> <span class="pt-n">index</span><span class="pt-o">=</span><span class="pt-n">X_test</span><span class="pt-o">.</span><span class="pt-n">index</span><span class="pt-p">,</span> <span class="pt-n">columns</span><span class="pt-o">=</span><span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-n">classes_</span></span>
@@ -1510,7 +1510,7 @@ forceTheme('sk-container-id-1');</script>
 </section>
 <section id="plot-predictions" class="level2">
 <h2 class="anchored" data-anchor-id="plot-predictions">Plot predictions</h2>
-<div id="d8a29c5b" class="cell" data-execution_count="6">
+<div id="293e41f0" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">fig</span><span class="pt-p">,</span> <span class="pt-n">axes</span> <span class="pt-o">=</span> <span class="pt-n">plt</span><span class="pt-o">.</span><span class="pt-nf">subplots</span><span class="pt-p">(</span><span class="pt-mi">1</span><span class="pt-p">,</span> <span class="pt-mi">2</span><span class="pt-p">,</span> <span class="pt-n">figsize</span><span class="pt-o">=</span><span class="pt-p">(</span><span class="pt-mi">9</span><span class="pt-p">,</span> <span class="pt-mi">3</span><span class="pt-p">))</span></span>
 <span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">probabilities</span><span class="pt-o">.</span><span class="pt-n">iloc</span><span class="pt-p">[</span><span class="pt-mi">0</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-n">plot</span><span class="pt-o">.</span><span class="pt-nf">bar</span><span class="pt-p">(</span><span class="pt-n">ax</span><span class="pt-o">=</span><span class="pt-n">axes</span><span class="pt-p">[</span><span class="pt-mi">0</span><span class="pt-p">],</span> <span class="pt-n">ylim</span><span class="pt-o">=</span><span class="pt-p">(</span><span class="pt-mi">0</span><span class="pt-p">,</span> <span class="pt-mi">1</span><span class="pt-p">),</span> <span class="pt-n">title</span><span class="pt-o">=</span><span class="pt-s2">"One test flower"</span><span class="pt-p">)</span></span>
 <span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">axes</span><span class="pt-p">[</span><span class="pt-mi">0</span><span class="pt-p">]</span><span class="pt-o">.</span><span class="pt-nf">set_ylabel</span><span class="pt-p">(</span><span class="pt-s2">"Class probability"</span><span class="pt-p">)</span></span>
@@ -1531,7 +1531,7 @@ forceTheme('sk-container-id-1');</script>
 </section>
 <section id="calibration" class="level2">
 <h2 class="anchored" data-anchor-id="calibration">Calibration</h2>
-<div id="08289717" class="cell" data-execution_count="7">
+<div id="1ee11733" class="cell" data-execution_count="7">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-k">for</span> <span class="pt-n">j</span><span class="pt-p">,</span> <span class="pt-n">label</span> <span class="pt-ow">in</span> <span class="pt-nb">enumerate</span><span class="pt-p">(</span><span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-n">classes_</span><span class="pt-p">):</span></span>
 <span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">observed</span><span class="pt-p">,</span> <span class="pt-n">predicted</span> <span class="pt-o">=</span> <span class="pt-nf">calibration_curve</span><span class="pt-p">(</span></span>
 <span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">y_test</span> <span class="pt-o">==</span> <span class="pt-n">label</span><span class="pt-p">,</span> <span class="pt-n">probabilities</span><span class="pt-o">.</span><span class="pt-n">iloc</span><span class="pt-p">[:,</span> <span class="pt-n">j</span><span class="pt-p">],</span> <span class="pt-n">n_bins</span><span class="pt-o">=</span><span class="pt-mi">5</span></span>
