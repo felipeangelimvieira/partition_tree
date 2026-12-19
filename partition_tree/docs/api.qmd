@@ -91,6 +91,17 @@ Compare ordered outcomes using `<`, `<=`, `==`, `>=` and `>`. Use equality
 for unordered categories. A single continuous value has probability zero.
 For a recorded value, equality gives its point mass.
 
+### Sampling joint outcomes
+
+```python
+draws = saved.sample(n=100, seed=7)
+```
+
+This produces 100 joint draws for each query row. Columns are `query_id`,
+`draw` and the selected outputs. Draw numbers start at zero for each query.
+Each draw keeps the dependence between its outputs. A fixed seed gives
+reproducible draws across worker counts.
+
 ## Input conventions
 
 The native Rust estimators accept reusable `PTFrame` inputs and return a `PTFrame` for tabular predictions. Call `to_arrow()` to access the result as a PyArrow record batch. See [native frame construction and field metadata](data.qmd#reuse-a-native-frame).

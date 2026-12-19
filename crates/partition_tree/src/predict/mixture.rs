@@ -195,6 +195,16 @@ fn key_float(key: u64) -> f64 {
 }
 
 impl ConditionalBatch for Mixtures {
+    fn sample(&self, n: usize, rng: &mut rand::rngs::StdRng) -> Result<PTFrame, PredictError> {
+        use rand::Rng;
+        let mut indices = Vec::with_capacity(self.len() * n);
+        for group in self.group_rows() {
+            let components = super::sampling::sampler(group.iter().map(|(_, weight)| *weight))?;
+            indices.extend((0..n).map(|_| group[rng.sample(&components)].0));
+        }
+        self.components.take(&indices)?.0.sample(1, rng)
+    }
+
     fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError> {
         self.components.category_code(field, label)
     }

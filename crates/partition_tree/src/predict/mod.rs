@@ -47,3 +47,4 @@ pub use mixture::MarginalPredict;
 pub use piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
 
 pub mod events;
+pub(crate) mod sampling;

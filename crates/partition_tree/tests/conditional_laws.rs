@@ -477,3 +477,63 @@ fn point_density_counts_recorded_grid_values_and_integrates_hidden_coordinates()
         assert_eq!(batch.point_density(&query).unwrap(), [0.5, 0., 0.5, 0.5]);
     }
 }
+
+#[test]
+fn seeded_samples_keep_query_order_and_integer_support() {
+    let x = PTFrame::from_columns([("x", Arc::new(Float64Array::from(vec![0.; 2])) as ArrayRef)])
+        .unwrap();
+    let y = PTFrame::from_columns([("y", Arc::new(Int64Array::from(vec![0i64, 3])) as ArrayRef)])
+        .unwrap();
+    let mut tree = PartitionTree::with_defaults();
+    tree.max_leaves = 1;
+    tree.boundaries_expansion_factor = 0.;
+    let model = tree.fit(&x, &y, None).unwrap();
+    let law = model.predict_distribution(&x).unwrap();
+    let draws = law.sample(100, Some(7)).unwrap();
+    assert_eq!(draws, law.sample(100, Some(7)).unwrap());
+    assert_eq!(draws.height(), 200);
+    let values = draws
+        .batch()
+        .column(0)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .unwrap();
+    assert!(values.values().iter().all(|v| (0..=3).contains(v)));
+    assert_eq!(law.sample(1, Some(7)).unwrap().height(), 2);
+    assert_eq!(
+        law.take(&[]).unwrap().sample(2, Some(7)).unwrap().height(),
+        0
+    );
+}
+#[test]
+fn empirical_samples_keep_tuples_and_projected_masses() {
+    let x = PTFrame::from_columns([("x", Arc::new(Float64Array::from(vec![0.; 4])) as ArrayRef)])
+        .unwrap();
+    let y = PTFrame::from_columns([
+        (
+            "a",
+            Arc::new(Int64Array::from(vec![0i64, 0, 1, 1])) as ArrayRef,
+        ),
+        (
+            "b",
+            Arc::new(Int64Array::from(vec![0i64, 0, 1, 1])) as ArrayRef,
+        ),
+    ])
+    .unwrap();
+    let mut builder = partition_tree::BalancingPartitionTree::default();
+    builder.max_leaves = Some(1);
+    let model = builder.fit(&x, &y, None).unwrap();
+    let law = model.predict_distribution(&x).unwrap();
+    let draws = law.sample(100, Some(7)).unwrap();
+    assert_eq!(draws.batch().column(0), draws.batch().column(1));
+    let marginal = law.select_outputs(&["b"]).unwrap();
+    let draws = marginal.sample(100, Some(7)).unwrap();
+    let values = draws
+        .batch()
+        .column(0)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .unwrap();
+    assert!(values.values().contains(&0) && values.values().contains(&1));
+    assert_eq!(draws, marginal.sample(100, Some(7)).unwrap());
+}
