@@ -18,6 +18,17 @@ pub struct FieldSemantics {
 }
 
 impl FieldSemantics {
+    pub fn outcome_form(&self) -> crate::api::OutcomeForm {
+        use crate::api::OutcomeForm;
+        match self.observation.as_str() {
+            "interval" => OutcomeForm::QuantizedInterval,
+            "range" => OutcomeForm::ExplicitInterval,
+            "class_set" => OutcomeForm::ClassSet,
+            "piecewise" => OutcomeForm::Distribution,
+            _ => OutcomeForm::Point,
+        }
+    }
+
     pub const METADATA_KEYS: [&'static str; 5] = [
         "pt.logical_dtype",
         "pt.resolution",

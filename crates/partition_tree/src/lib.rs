@@ -95,7 +95,7 @@ pub mod x_split;
 
 // ── Re-exports for convenience ──────────────────────────────────────────────
 
-pub use api::{FitError, PredictError};
+pub use api::{EstimatorCapabilities, FitError, OutcomeForm, PredictError};
 pub use frame::PTFrame;
 pub use selection::SplitSelection;
 

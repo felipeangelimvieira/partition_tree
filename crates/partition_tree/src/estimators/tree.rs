@@ -28,7 +28,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::PTFrame;
-use crate::api::{FitError, PredictError};
+use crate::api::{EstimatorCapabilities, FitError, OutcomeForm, PredictError};
 use serde::{Deserialize, Serialize};
 
 use crate::artifact::{ArtifactOptions, LoadError, LoadOptions, ModelPersistence, SaveError};
@@ -655,6 +655,12 @@ impl PartitionTree {
 // Fitting and prediction
 // ---------------------------------------------------------------------------
 
+impl EstimatorCapabilities for PartitionTree {
+    const NAME: &'static str = "PartitionTree";
+    const SUPPORTED_OUTCOMES: &'static [OutcomeForm] =
+        &[OutcomeForm::Point, OutcomeForm::QuantizedInterval];
+}
+
 impl PartitionTree {
     pub fn fit(
         &mut self,
@@ -662,6 +668,7 @@ impl PartitionTree {
         y: &PTFrame,
         weights: Option<&[f64]>,
     ) -> Result<Self, FitError> {
+        Self::validate_outcomes(y)?;
         self.params.n_jobs.install(FitError::InvalidInput, || {
             let dataset = NativeDataset::training(x, y, weights, &self.params.dtype_overrides)
                 .map_err(FitError::InvalidInput)?;
