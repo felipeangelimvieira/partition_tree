@@ -182,3 +182,119 @@ fn explicit_integer_intervals_validate_exact_bounds_and_parent_validity() {
         n
     );
 }
+
+#[test]
+fn reading_bin_and_representative() {
+    let raw = PTFrame::from_columns([(
+        "t",
+        Arc::new(Float64Array::from(vec![
+            Some(-1.5),
+            Some(-0.5),
+            Some(0.5),
+            Some(20.3),
+            None,
+        ])) as ArrayRef,
+    )])
+    .unwrap();
+    let q = raw.quantize(&[("t", 1.)]).unwrap();
+    assert_eq!(
+        q.representatives("t").unwrap(),
+        Float64Array::from(vec![Some(-1.), Some(0.), Some(1.), Some(20.), None])
+    );
+    let bounds = q.intervals("t").unwrap();
+    assert_eq!(
+        bounds
+            .column_by_name("low")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .unwrap()
+            .value(3),
+        19.5
+    );
+    assert!(bounds.is_null(4));
+    assert!(Arc::ptr_eq(raw.batch().column(0), q.batch().column(0)));
+    assert_ne!(raw.batch().schema(), q.batch().schema());
+    assert_eq!(q.quantize(&[("t", 1.)]).unwrap(), q);
+    assert!(q.quantize(&[("t", 2.)]).is_err());
+}
+
+#[test]
+fn grid_validation_and_sparse_storage() {
+    for value in [f64::NAN, f64::INFINITY, 1e30] {
+        let raw =
+            PTFrame::from_columns([("t", Arc::new(Float64Array::from(vec![value])) as ArrayRef)])
+                .unwrap();
+        assert!(raw.quantize(&[("t", 1.)]).is_err());
+    }
+    let raw = PTFrame::from_columns([(
+        "t",
+        Arc::new(Float64Array::from(vec![-1e12, 1e12])) as ArrayRef,
+    )])
+    .unwrap();
+    let q = raw.quantize(&[("t", 0.1)]).unwrap();
+    assert_eq!(q.representatives("t").unwrap().len(), 2);
+    assert!(raw.quantize(&[("t", 1.), ("missing", 1.)]).is_err());
+}
+
+#[test]
+fn grids_restore_metadata_and_preserve_empty_and_null_rows() {
+    for values in [
+        vec![],
+        vec![None, None],
+        vec![
+            Some(0.1),
+            Some(0.1_f64.next_up()),
+            Some(0.1_f64.next_down()),
+        ],
+    ] {
+        let raw = PTFrame::from_columns([("t", Arc::new(Float64Array::from(values)) as ArrayRef)])
+            .unwrap();
+        let q = raw.quantize(&[("t", 0.1)]).unwrap();
+        let restored = PTFrame::from_batch(q.batch().clone()).unwrap();
+        assert_eq!(restored, q);
+        assert_eq!(q.intervals("t").unwrap().len(), raw.height());
+        assert_eq!(
+            q.representatives("t").unwrap().null_count(),
+            raw.batch().column(0).null_count()
+        );
+    }
+    let metadata = HashMap::from([
+        ("pt.logical_dtype".into(), "quantized_continuous".into()),
+        ("pt.resolution".into(), "1".into()),
+    ]);
+    let batch = RecordBatch::try_new(
+        Arc::new(Schema::new(vec![
+            Field::new("t", DataType::Float64, false).with_metadata(metadata),
+        ])),
+        vec![Arc::new(Float64Array::from(vec![f64::NAN]))],
+    )
+    .unwrap();
+    assert!(PTFrame::from_batch(batch).is_err());
+}
+
+#[test]
+fn grid_measurement_has_implicit_interval_observation() {
+    use partition_tree::frame::FieldSemantics;
+    let raw = PTFrame::from_columns([(
+        "temperature",
+        Arc::new(Float64Array::from(vec![1.])) as ArrayRef,
+    )])
+    .unwrap();
+    let grid = raw.quantize(&[("temperature", 1.)]).unwrap();
+    let field = grid.batch().schema_ref().field(0);
+    assert_eq!(
+        FieldSemantics::decode(field).unwrap().observation,
+        "interval"
+    );
+    for observation in ["point", "range", "class_set", "piecewise"] {
+        let mut metadata = field.metadata().clone();
+        metadata.insert("pt.observation".into(), observation.into());
+        let explicit = field.clone().with_metadata(metadata.clone());
+        assert!(FieldSemantics::decode(&explicit).is_err());
+        let error = grid
+            .with_field_metadata("temperature", metadata)
+            .unwrap_err();
+        assert!(error.contains("temperature"), "{error}");
+    }
+}

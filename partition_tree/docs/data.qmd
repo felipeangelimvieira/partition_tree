@@ -42,9 +42,7 @@ from pyo3_partition_tree import PyPartitionTree
 
 features = PTFrame({"dose": [0.0, 0.5, None, 1.5]})
 targets = PTFrame({"score": [0.0, 1.0, 2.0, 3.0]})
-features = features.with_field(
-    "dose", logical_dtype="quantized_continuous", resolution=0.5
-)
+features = features.quantize("dose", resolution=0.5)
 model = PyPartitionTree()
 model.fit(features, targets)
 means = model.predict(features).to_arrow().column("score")
@@ -52,7 +50,7 @@ means = model.predict(features).to_arrow().column("score")
 
 Use `select` to project named columns, `rename` to change a name, and `take` to gather rows. Field metadata survives these operations. `with_field` returns a new frame and shares the value buffers. Supported logical dtypes are `continuous`, `integer`, `categorical` and `quantized_continuous`. Reference measures include `lebesgue`, `counting`, and `lebesgue_plus_zero_atom` with a positive finite `atom_weight`. Estimators check that they implement the declared measure before fitting.
 
-For interval observations, use `pt.Interval` inside a frame mapping. For class sets and piecewise distributions, use `PTFrame.from_observations(name, kind, rows)`. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. This release supports lossless storage and interchange of uncertain observations. Training and prediction require point-valued inputs.
+For interval observations, use `pt.Interval` inside a frame mapping. For class sets and piecewise distributions, use `PTFrame.from_observations(name, kind, rows)`. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. This release supports lossless storage and interchange of uncertain observations. Training and prediction support point observations and numeric grid observations. Explicit ranges remain storage-only.
 
 Whole-degree readings can have integer storage and a continuous domain.
 
@@ -101,6 +99,34 @@ ax.hlines(range(len(preview)), preview.field("low").to_numpy(),
           preview.field("high").to_numpy())
 ax.set_xlabel("temperature")
 ```
+
+### Inspect recorded measurements
+
+A grid retains the original readings and describes half-open measurement intervals.
+Ties belong to the higher bin, including negative ties. Null readings stay null.
+Only continuous measurements can be quantized. Resolution must be finite and positive.
+A matching resolution is idempotent and a different resolution is rejected.
+
+```python
+import partitiontree as pt
+
+raw = pt.PTFrame({"temperature": [19.8, 20.3, None]})
+recorded = raw.quantize("temperature", resolution=1.0)
+recorded.representatives("temperature").to_pylist()
+# [20.0, 20.0, None]
+recorded.intervals("temperature").field("low").to_pylist()
+# [19.5, 19.5, None]
+recorded.observations("temperature")
+```
+
+Use a mapping to annotate several measurements atomically, such as
+`raw.quantize({"temperature": 1.0})`. Annotation shares the source buffers.
+Explicit intervals have their own bounds and cannot be quantized.
+Bounds and representatives are computed on request. Bounds export rejects
+nonrepresentable edges even when grid indices remain valid.
+
+Save `recorded.schema` and pass it as `schema=` when restoring data through
+pandas or Polars. Arrow interchange retains the grid metadata.
 
 ## Distinguish categories from measurements
 
