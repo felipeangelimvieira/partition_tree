@@ -131,3 +131,10 @@ def test_flow_validation_pair(readings):
     model.fit(X, Y, X_val=X, Y_val=Y)
     assert model.validation_fraction == 0.15
     assert model.predict(query).mean().shape == (2, 2)
+
+
+def test_fit_validates_public_names(readings):
+    X, Y, _ = readings
+    reserved = pt.TARGET_PREFIX + "temperature"
+    with pytest.raises(ValueError, match="reserved"):
+        pt.PartitionTree().fit(X, Y.rename("temperature", reserved))

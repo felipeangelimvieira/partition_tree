@@ -58,3 +58,20 @@ def test_joint_event_uses_shared_mass(readings):
         pred.marginal(["n"]).probability(same)
     with pytest.raises(ValueError, match="group"):
         pred.probability(pt.field("group") < "b")
+
+
+def test_category_event_uses_the_fitted_label_type(readings):
+    import pyarrow as pa
+
+    X, _, query = readings
+    for dtype, values in [(pa.float32(), [.1, .2]), (pa.float64(), [1e-8, 1e-7]),
+                          (pa.int64(), [7, 12]), (pa.bool_(), [True, False])]:
+        Y = pt.PTFrame(
+            {"label": pa.array(values * 24, type=dtype)},
+            schema={"label": pt.Domain.categorical()},
+        )
+        pred = pt.PartitionTree(max_leaves=1).fit(X, Y).predict(query)
+        labels = pt.field("label")
+        assert probabilities(pred, labels == values[0]) == [.5, .5]
+        with pytest.raises(ValueError, match="label"):
+            pred.probability(labels == str(values[0]))

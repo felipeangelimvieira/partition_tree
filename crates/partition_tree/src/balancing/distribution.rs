@@ -238,8 +238,7 @@ fn cumulative_mass(ranges: &[(std::ops::Range<usize>, f64)], prefix: &[f64], end
         .iter()
         .filter(|(range, _)| range.start < end)
         .map(|(range, ratio)| ratio * (prefix[range.end.min(end)] - prefix[range.start]))
-        .sum::<f64>()
-        .clamp(0., 1.)
+        .sum()
 }
 
 impl EmpiricalDistributions {
@@ -623,11 +622,10 @@ impl ConditionalBatch for EmpiricalDistributions {
                         .reference
                         .rows
                         .partition_point(|atom| !compare_atoms(atom, &threshold).is_gt());
-                    Ok(cumulative_mass(
-                        &self.intervals(law, name),
-                        self.reference.prefix_mass(),
-                        end,
-                    ))
+                    let ranges = self.intervals(law, name);
+                    let prefix = self.reference.prefix_mass();
+                    let total = cumulative_mass(&ranges, prefix, self.reference.rows.len());
+                    Ok(cumulative_mass(&ranges, prefix, end) / total)
                 })
                 .collect()
         })
@@ -657,9 +655,11 @@ impl ConditionalBatch for EmpiricalDistributions {
                         return high;
                     }
                     let prefix = self.reference.prefix_mass();
+                    // Aggregating duplicate atoms can round the represented total away from one.
+                    let threshold = p * cumulative_mass(&ranges, prefix, high + 1);
                     while low < high {
                         let mid = low + (high - low) / 2;
-                        if cumulative_mass(&ranges, prefix, mid + 1) < *p {
+                        if cumulative_mass(&ranges, prefix, mid + 1) < threshold {
                             low = mid + 1;
                         } else {
                             high = mid;
