@@ -38,6 +38,52 @@ impl From<ConditionalDistributions> for PyConditionalDistributions {
 
 #[pymethods]
 impl PyConditionalDistributions {
+    fn probability(
+        &self,
+        py: Python<'_>,
+        constraints: Vec<(String, String, Py<PyAny>)>,
+    ) -> PyResult<Vec<f64>> {
+        use partition_tree::predict::events::{Event, EventOperator};
+        use partition_tree::rule::DynValue;
+        let mut events = Vec::with_capacity(constraints.len());
+        for (field, operator, value) in constraints {
+            let operator = match operator.as_str() {
+                "<" => EventOperator::Less,
+                "<=" => EventOperator::LessEqual,
+                "==" => EventOperator::Equal,
+                ">=" => EventOperator::GreaterEqual,
+                ">" => EventOperator::Greater,
+                _ => return Err(PyValueError::new_err("unsupported event operator")),
+            };
+            let value = value.bind(py);
+            let label = if let Ok(v) = value.extract::<bool>() {
+                v.to_string()
+            } else {
+                value.str()?.to_str()?.to_owned()
+            };
+            let code = self
+                .0
+                .category_code(&field, &label)
+                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let value = if let Some(code) = code {
+                DynValue::Categorical(code)
+            } else if value.is_instance_of::<pyo3::types::PyBool>() {
+                return Err(PyValueError::new_err("numeric event requires a number"));
+            } else if let Ok(v) = value.extract::<i64>() {
+                DynValue::Integer(v)
+            } else {
+                DynValue::Continuous(value.extract::<f64>()?)
+            };
+            events.push(Event {
+                field,
+                operator,
+                value,
+            });
+        }
+        py.allow_threads(|| self.0.probability(&events))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
     fn __len__(&self) -> usize {
         self.0.len()
     }

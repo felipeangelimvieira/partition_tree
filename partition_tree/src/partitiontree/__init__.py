@@ -8,13 +8,14 @@ from partitiontree.core import (
     PartitionTree,
 )
 from partitiontree.distribution import Distribution
+from partitiontree.events import field
 
 TARGET_COLUMN = "target"
 
 __all__ = [
     "OutcomeForm", "Domain", "Interval", "PTFrame", "TARGET_COLUMN", "TARGET_PREFIX",
     "PartitionTree", "PartitionForest", "BalancingPartitionTree",
-    "BalancingPartitionForest", "FlowPartitionTree", "Distribution",
+    "BalancingPartitionForest", "FlowPartitionTree", "Distribution", "field",
 ]
 
 

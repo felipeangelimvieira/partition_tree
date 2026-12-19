@@ -195,6 +195,17 @@ fn key_float(key: u64) -> f64 {
 }
 
 impl ConditionalBatch for Mixtures {
+    fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError> {
+        self.components.category_code(field, label)
+    }
+    fn probability(&self, events: &[super::events::Event]) -> Result<Vec<f64>, PredictError> {
+        let probabilities = self.components.probability(events)?;
+        Ok(self
+            .group_rows()
+            .map(|group| weighted_average(group, group.iter().map(|&(i, _)| probabilities[i])))
+            .collect())
+    }
+
     fn output_names(&self) -> Vec<&str> {
         self.components.0.output_names()
     }

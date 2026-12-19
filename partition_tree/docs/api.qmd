@@ -76,6 +76,21 @@ mass. Multiple outputs use their joint measure. For balancing estimators the
 result is the conditional mass of the observed tuple, including its
 empirical reference weight.
 
+### Event probabilities
+
+Use `pt.field` to name an output. Combine parenthesized comparisons with
+`&` to compute an exact joint probability. The result has columns
+`query_id` and `probability`.
+
+```python
+t = pt.field("temperature")
+chance = saved.probability((t >= 19.) & (t < 22.))
+```
+
+Compare ordered outcomes using `<`, `<=`, `==`, `>=` and `>`. Use equality
+for unordered categories. A single continuous value has probability zero.
+For a recorded value, equality gives its point mass.
+
 ## Input conventions
 
 The native Rust estimators accept reusable `PTFrame` inputs and return a `PTFrame` for tabular predictions. Call `to_arrow()` to access the result as a PyArrow record batch. See [native frame construction and field metadata](data.qmd#reuse-a-native-frame).

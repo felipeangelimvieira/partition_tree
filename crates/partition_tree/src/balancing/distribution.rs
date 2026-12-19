@@ -390,6 +390,57 @@ impl EmpiricalDistributions {
 }
 
 impl ConditionalBatch for EmpiricalDistributions {
+    fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError> {
+        let (name, dtype) = self
+            .reference
+            .columns
+            .iter()
+            .find(|(name, _)| *name == field || original_target_name(name) == field)
+            .ok_or_else(|| PredictError::InvalidInput(format!("unknown output '{field}'")))?;
+        Ok((*dtype == LogicalDType::Categorical).then(|| {
+            self.labels
+                .get(name)
+                .and_then(|labels| labels.iter().position(|v| v == label))
+                .unwrap_or(usize::MAX)
+        }))
+    }
+    fn probability(
+        &self,
+        events: &[crate::predict::events::Event],
+    ) -> Result<Vec<f64>, PredictError> {
+        let mut selected = vec![true; self.reference.rows.len()];
+        for event in events {
+            let index = self
+                .reference
+                .columns
+                .iter()
+                .position(|(name, _)| {
+                    *name == event.field || original_target_name(name) == event.field
+                })
+                .ok_or_else(|| {
+                    PredictError::InvalidInput(format!("unknown output '{}'", event.field))
+                })?;
+            for (keep, atom) in selected.iter_mut().zip(&self.reference.rows) {
+                *keep &= match &atom[index] {
+                    Some(value) => crate::predict::events::matches(value, event)?,
+                    None => false,
+                };
+            }
+        }
+        Ok(self
+            .laws
+            .iter()
+            .map(|law| {
+                selected
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, keep)| **keep)
+                    .map(|(index, _)| self.mass(law, index))
+                    .sum()
+            })
+            .collect())
+    }
+
     fn output_names(&self) -> Vec<&str> {
         self.reference
             .columns
