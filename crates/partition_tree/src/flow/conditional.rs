@@ -24,6 +24,14 @@ pub(super) enum FlowLaws {
 }
 
 impl ConditionalBatch for FlowConditionalBatch {
+    fn output_names(&self) -> Vec<&str> {
+        vec![original_target_name(&self.target)]
+    }
+
+    fn project(&self, _indices: &[usize]) -> Result<crate::ConditionalDistributions, PredictError> {
+        self.take(&(0..self.len()).collect::<Vec<_>>())
+    }
+
     fn len(&self) -> usize {
         match &self.laws {
             FlowLaws::Continuous(_, maps) => maps.len(),

@@ -42,6 +42,22 @@ distribution for reuse. Both predictions keep their original meaning after
 a refit. Here `saved.is_materialized` is true and
 `prediction.is_materialized` is false.
 
+### Selecting outputs and quantiles
+
+`prediction.marginal(["temperature"])` selects named outputs in order and
+preserves their joint dependence. Use it to select numeric outputs before
+asking for a mean or quantile when some outputs are categorical.
+
+```python
+temperature = prediction.marginal(["temperature"])
+p95 = temperature.quantile(0.95)
+```
+
+`quantile(p)` returns one marginal quantile per selected output for a scalar
+probability between zero and one, inclusive. Recorded grid quantiles are
+exact grid points. Selecting outputs from a materialized distribution keeps
+the result independent of the fitted estimator.
+
 ## Input conventions
 
 The native Rust estimators accept reusable `PTFrame` inputs and return a `PTFrame` for tabular predictions. Call `to_arrow()` to access the result as a PyArrow record batch. See [native frame construction and field metadata](data.qmd#reuse-a-native-frame).

@@ -26,9 +26,11 @@ pub trait PredictDistribution {
 
 /// A batch of conditional laws, one per feature row. Values and probabilities
 /// passed to batch operations are paired in row order.
-pub struct ConditionalDistributions(Box<dyn ConditionalBatch>);
+pub struct ConditionalDistributions(pub(super) Box<dyn ConditionalBatch>);
 
 pub(crate) trait ConditionalBatch: Send + Sync {
+    fn output_names(&self) -> Vec<&str>;
+    fn project(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError>;
     fn means(&self) -> Result<Vec<Vec<f64>>, PredictError>;
     fn take(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError>;
     fn len(&self) -> usize;
@@ -212,6 +214,50 @@ impl ConditionalDistributions {
         }
         self.0.take(indices)
     }
+    /// Retain the named outcomes in caller order, integrating out the other axes.
+    pub fn select_outputs(&self, names: &[&str]) -> Result<Self, PredictError> {
+        if names.is_empty() {
+            return Err(PredictError::InvalidInput(
+                "select at least one output".into(),
+            ));
+        }
+        let available = self.0.output_names();
+        let mut indices = Vec::with_capacity(names.len());
+        for name in names {
+            let index = available
+                .iter()
+                .position(|n| n == name)
+                .ok_or_else(|| PredictError::InvalidInput(format!("unknown output '{name}'")))?;
+            if indices.contains(&index) {
+                return Err(PredictError::InvalidInput(format!(
+                    "duplicate output '{name}'"
+                )));
+            }
+            indices.push(index);
+        }
+        self.0.project(&indices)
+    }
+
+    /// Marginal quantile of each ordered output at the same probability.
+    pub fn quantiles(&self, p: f64) -> Result<PTFrame, PredictError> {
+        if !(0.0..=1.0).contains(&p) {
+            return Err(PredictError::InvalidInput(
+                "expected a probability in [0, 1]".into(),
+            ));
+        }
+        let probabilities = vec![p; self.len()];
+        let names = self.0.output_names();
+        if names.len() == 1 {
+            return self.quantile(&probabilities);
+        }
+        let mut columns = Vec::with_capacity(names.len());
+        for (index, name) in names.into_iter().enumerate() {
+            let values = self.0.project(&[index])?.quantile(&probabilities)?;
+            columns.push((name, values.batch().column(0).clone()));
+        }
+        PTFrame::from_columns(columns).map_err(PredictError::InvalidInput)
+    }
+
     /// Expected values for supported scalar numeric laws.
     pub fn mean(&self) -> Result<Vec<f64>, PredictError> {
         let [values]: [_; 1] = self.means()?.try_into().map_err(|_| {
@@ -259,6 +305,54 @@ impl GeometricDistributions {
 }
 
 impl ConditionalBatch for GeometricDistributions {
+    fn output_names(&self) -> Vec<&str> {
+        self.schema
+            .axes()
+            .iter()
+            .filter(|axis| axis.role == AxisRole::Target)
+            .map(|axis| original_target_name(&axis.name))
+            .collect()
+    }
+
+    fn project(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError> {
+        let targets: Vec<_> = self
+            .schema
+            .axes()
+            .iter()
+            .filter(|axis| axis.role == AxisRole::Target)
+            .collect();
+        let axes = indices.iter().map(|&i| targets[i].clone()).collect();
+        let schema = PredictionSchema::try_from_axes(axes, &Default::default())
+            .map_err(|error| PredictError::InvalidInput(error.to_string()))?;
+        let laws = if indices.len() == targets.len() {
+            self.laws.clone()
+        } else {
+            let mut projected = std::collections::HashMap::new();
+            self.laws
+                .iter()
+                .map(|law| {
+                    projected
+                        .entry(Arc::as_ptr(law))
+                        .or_insert_with(|| {
+                            let mut cells = law.cells.clone();
+                            for cell in &mut cells {
+                                cell.target_rules.retain(|name, _| {
+                                    schema.axes().iter().any(|axis| axis.name == *name)
+                                });
+                            }
+                            Arc::new(PiecewiseConstantDistribution::from_cells(cells))
+                        })
+                        .clone()
+                })
+                .collect()
+        };
+        Ok(ConditionalDistributions::new(
+            Arc::new(schema),
+            laws,
+            self.workers.clone(),
+        ))
+    }
+
     fn means(&self) -> Result<Vec<Vec<f64>>, PredictError> {
         let targets: Vec<_> = self
             .schema

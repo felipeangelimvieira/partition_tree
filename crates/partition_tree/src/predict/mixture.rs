@@ -195,6 +195,18 @@ fn key_float(key: u64) -> f64 {
 }
 
 impl ConditionalBatch for Mixtures {
+    fn output_names(&self) -> Vec<&str> {
+        self.components.0.output_names()
+    }
+
+    fn project(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError> {
+        Ok(ConditionalDistributions::from_batch(Self {
+            components: Arc::new(self.components.0.project(indices)?),
+            groups: self.groups.clone(),
+            rows: self.rows.clone(),
+        }))
+    }
+
     fn len(&self) -> usize {
         self.rows.len()
     }

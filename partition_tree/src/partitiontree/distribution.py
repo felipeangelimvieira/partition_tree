@@ -1,6 +1,8 @@
 """Lazy and materialized joint distributions indexed by prediction rows."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from numbers import Real
 from types import MappingProxyType
 from typing import Mapping, Self
 
@@ -39,8 +41,11 @@ class _Deferred:
     snapshot: object
     query: PTFrame
 
-    def batch(self):
-        return self.snapshot.backend.predict_distribution(self.query)
+    def batch(self, names):
+        batch = self.snapshot.backend.predict_distribution(self.query)
+        if names != list(self.snapshot.outputs):
+            return batch.select_outputs(names)
+        return batch
 
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
@@ -74,16 +79,43 @@ class Distribution:
         """Return an independent, reusable prediction for the selected outputs."""
         if self.is_materialized:
             return self
-        return replace(self, _source=self._source.batch())
+        return replace(self, _source=self._source.batch(list(self.schema)))
+
+    def marginal(self, names: Sequence[str]) -> Self:
+        """Keep the joint distribution of the named outputs in the given order."""
+        if isinstance(names, str) or not isinstance(names, Sequence):
+            raise TypeError("Expected a sequence of output names")
+        names = list(names)
+        if not names or not all(isinstance(name, str) for name in names):
+            raise ValueError("Select at least one named output")
+        if len(names) != len(set(names)):
+            raise ValueError("Output names must be unique")
+        for name in names:
+            if name not in self.schema:
+                raise ValueError(f"Unknown output {name!r}")
+        schema = MappingProxyType({name: self.schema[name] for name in names})
+        source = self._source.select_outputs(names) if self.is_materialized else self._source
+        return replace(self, _source=source, schema=schema)
 
     def _result(self, columns):
         return PTFrame({"query_id": self._keys, **columns})
 
-    def mean(self) -> PTFrame:
-        """Return each numeric output's conditional expectation by query row."""
+    def _require_numeric(self, operation):
         for name, field in self.schema.items():
             if field.domain.kind == "categorical":
-                raise ValueError(f"Mean is undefined for categorical output {name!r}")
+                raise ValueError(f"{operation} is undefined for categorical output {name!r}")
+
+    def quantile(self, p: float) -> PTFrame:
+        """Return the marginal quantile of each selected ordered output."""
+        if isinstance(p, bool) or not isinstance(p, Real) or not 0 <= p <= 1:
+            raise ValueError("p must be a scalar probability in [0, 1]")
+        self._require_numeric("Quantile")
+        result = self.materialize()._source.quantiles(float(p)).to_arrow()
+        return self._result({name: result.column(name) for name in self.schema})
+
+    def mean(self) -> PTFrame:
+        """Return each numeric output's conditional expectation by query row."""
+        self._require_numeric("Mean")
         source = self._source
         if isinstance(source, _Deferred) and source.snapshot.direct_mean:
             means = source.snapshot.backend.predict(source.query).to_arrow()

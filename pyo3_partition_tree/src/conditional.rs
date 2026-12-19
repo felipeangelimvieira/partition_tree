@@ -48,6 +48,19 @@ impl PyConditionalDistributions {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
+    fn select_outputs(&self, py: Python<'_>, names: Vec<String>) -> PyResult<Self> {
+        let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+        py.allow_threads(|| self.0.select_outputs(&names))
+            .map(Self::from)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    fn quantiles(&self, py: Python<'_>, p: f64) -> PyResult<PyPTFrame> {
+        py.allow_threads(|| self.0.quantiles(p))
+            .map(PyPTFrame::from)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
     fn weighted_mixture(
         &self,
         py: Python<'_>,
