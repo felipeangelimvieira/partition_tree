@@ -21,7 +21,13 @@ use crate::predict::{MeanVector, PiecewiseDensityRatioDistribution};
 use crate::rule::{DynRule, DynValue};
 use crate::rules::{ContinuousInterval, IntegerInterval, QuantizedContinuousInterval};
 
+struct AtomProjection {
+    source: Arc<TargetReference>,
+    groups: Vec<Vec<usize>>,
+}
+
 pub(crate) struct EmpiricalDistributions {
+    projection: Option<Arc<AtomProjection>>,
     reference: Arc<TargetReference>,
     labels: Arc<HashMap<String, Vec<String>>>,
     laws: Vec<Arc<PiecewiseDensityRatioDistribution>>,
@@ -238,6 +244,7 @@ impl EmpiricalDistributions {
         workers: WorkerBudget,
     ) -> Self {
         Self {
+            projection: None,
             reference,
             labels: Arc::new(labels.clone()),
             laws: laws.into_iter().map(Arc::new).collect(),
@@ -262,11 +269,19 @@ impl EmpiricalDistributions {
         NativeDataset::prediction(y, &self.labels, &dtypes).map_err(PredictError::InvalidInput)
     }
 
-    fn ratio(&self, law: &PiecewiseDensityRatioDistribution, atom: &[Option<DynValue>]) -> f64 {
+    fn source(&self) -> &Arc<TargetReference> {
+        self.projection
+            .as_ref()
+            .map_or(&self.reference, |p| &p.source)
+    }
+
+    fn full_ratio(&self, law: &PiecewiseDensityRatioDistribution, index: usize) -> f64 {
+        let source = self.source();
+        let atom = &source.rows[index];
         law.cells()
             .iter()
             .filter(|cell| {
-                self.reference
+                source
                     .columns
                     .iter()
                     .zip(atom)
@@ -274,6 +289,16 @@ impl EmpiricalDistributions {
             })
             .map(|cell| cell.normalized_ratio())
             .sum()
+    }
+
+    fn mass(&self, law: &PiecewiseDensityRatioDistribution, index: usize) -> f64 {
+        match &self.projection {
+            Some(projection) => projection.groups[index]
+                .iter()
+                .map(|&i| projection.source.weights[i] * self.full_ratio(law, i))
+                .sum(),
+            None => self.reference.weights[index] * self.full_ratio(law, index),
+        }
     }
 
     fn evaluate(&self, y: &PTFrame, mass: bool) -> Result<Vec<f64>, PredictError> {
@@ -297,7 +322,13 @@ impl EmpiricalDistributions {
                         atom.push(value);
                     }
                     self.reference.index(&atom).map_or(0., |i| {
-                        self.ratio(law, &atom) * if mass { self.reference.weights[i] } else { 1. }
+                        if mass {
+                            self.mass(law, i)
+                        } else if self.projection.is_none() {
+                            self.full_ratio(law, i)
+                        } else {
+                            self.mass(law, i) / self.reference.weights[i]
+                        }
                     })
                 })
                 .collect())
@@ -309,6 +340,18 @@ impl EmpiricalDistributions {
         law: &PiecewiseDensityRatioDistribution,
         name: &str,
     ) -> Vec<(std::ops::Range<usize>, f64)> {
+        if self.projection.is_some() {
+            return self
+                .reference
+                .weights
+                .iter()
+                .enumerate()
+                .filter_map(|(i, weight)| {
+                    let mass = self.mass(law, i);
+                    (mass > 0.).then(|| (i..i + 1, mass / weight))
+                })
+                .collect();
+        }
         law.cells()
             .iter()
             .filter_map(|cell| {
@@ -335,11 +378,62 @@ impl EmpiricalDistributions {
 }
 
 impl ConditionalBatch for EmpiricalDistributions {
+    fn output_names(&self) -> Vec<&str> {
+        self.reference
+            .columns
+            .iter()
+            .map(|(name, _)| original_target_name(name))
+            .collect()
+    }
+
+    fn project(&self, indices: &[usize]) -> Result<crate::ConditionalDistributions, PredictError> {
+        let source = self.source();
+        let columns: Vec<_> = indices
+            .iter()
+            .map(|&i| self.reference.columns[i].clone())
+            .collect();
+        let positions: Vec<_> = columns
+            .iter()
+            .map(|column| source.columns.iter().position(|c| c == column).unwrap())
+            .collect();
+        let project = |row: &Vec<Option<DynValue>>| {
+            positions
+                .iter()
+                .map(|&i| row[i].clone())
+                .collect::<Vec<_>>()
+        };
+        let mut reference = TargetReference {
+            columns,
+            rows: source.rows.iter().map(project).collect(),
+            weights: source.weights.clone(),
+            cumulative_weights: Default::default(),
+        };
+        reference.aggregate_atoms();
+        let mut groups = vec![Vec::new(); reference.rows.len()];
+        for (i, row) in source.rows.iter().enumerate() {
+            let atom = reference
+                .index(&project(row))
+                .ok_or_else(|| PredictError::Numerical("unknown projected atom".into()))?;
+            groups[atom].push(i);
+        }
+        Ok(crate::ConditionalDistributions::from_batch(Self {
+            reference: Arc::new(reference),
+            projection: Some(Arc::new(AtomProjection {
+                source: source.clone(),
+                groups,
+            })),
+            labels: self.labels.clone(),
+            laws: self.laws.clone(),
+            workers: self.workers.clone(),
+        }))
+    }
+
     fn len(&self) -> usize {
         self.laws.len()
     }
     fn take(&self, indices: &[usize]) -> Result<crate::ConditionalDistributions, PredictError> {
         Ok(crate::ConditionalDistributions::from_batch(Self {
+            projection: self.projection.clone(),
             reference: self.reference.clone(),
             labels: self.labels.clone(),
             laws: indices.iter().map(|&i| self.laws[i].clone()).collect(),
@@ -373,12 +467,12 @@ impl ConditionalBatch for EmpiricalDistributions {
                                 self.reference
                                     .rows
                                     .iter()
-                                    .zip(&self.reference.weights)
-                                    .map(|(atom, weight)| {
+                                    .enumerate()
+                                    .map(|(i, atom)| {
                                         let Some(DynValue::Continuous(value)) = atom[index] else {
                                             unreachable!()
                                         };
-                                        self.ratio(law, atom) * weight * value
+                                        self.mass(law, i) * value
                                     })
                                     .sum()
                             } else {

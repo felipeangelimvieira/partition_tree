@@ -184,6 +184,14 @@ fn atomic_queries_preserve_category_counts_and_large_integer_identity() {
     assert_eq!(tree.predict_density(&x, &q).unwrap(), [0.25, 0.25, 0., 0.]);
     assert_eq!(laws.density(&q).unwrap(), [0.25, 0.25, 0., 0.]);
     assert!(laws.probability_mass(&q).is_err());
+    assert!(laws.quantiles(0.5).is_err());
+    let value = laws.select_outputs(&["value"]).unwrap();
+    assert_eq!(value.mean().unwrap(), [1.; 4]);
+    let threshold = PTFrame::from_columns([("value", q.batch().column(0).clone())]).unwrap();
+    assert_eq!(value.density(&threshold).unwrap(), [0.5, 0.5, 0.5, 0.]);
+    assert!(value.select_outputs(&["group"]).is_err());
+    assert!(laws.select_outputs(&["group", "group"]).is_err());
+    assert!(laws.select_outputs(&[]).is_err());
 }
 
 #[test]
@@ -349,7 +357,63 @@ fn numeric_means_keep_fitted_target_order_for_joint_and_empty_batches() {
     for model in [&tree as &dyn PredictDistribution, &balancing] {
         let batch = model.predict_distribution(&x).unwrap();
         assert_eq!(batch.means().unwrap(), [vec![11.5; 4], vec![2.5; 4]]);
+        let reordered = batch.select_outputs(&["a", "z"]).unwrap();
+        assert_eq!(reordered.means().unwrap(), [vec![2.5; 4], vec![11.5; 4]]);
+        let median = reordered.quantiles(0.5).unwrap();
+        assert_eq!(median.batch().schema_ref().field(0).name(), "a");
+        assert_eq!(median.batch().schema_ref().field(1).name(), "z");
+        assert_eq!(
+            median.batch().column(0).as_ref(),
+            &Int64Array::from(vec![2_i64; 4])
+        );
         let empty = model.predict_distribution(&x.slice(0, 0)).unwrap();
         assert_eq!(empty.means().unwrap(), [Vec::<f64>::new(), vec![]]);
     }
+}
+
+#[test]
+fn projected_empirical_mass_sums_conditional_weights_over_hidden_atoms() {
+    use arrow_array::record_batch;
+    use partition_tree::BalancingPartitionTree;
+    let x = PTFrame::from_batch(record_batch!(("x", Int64, [0, 0, 1, 1])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(
+        record_batch!(
+            ("a", Int64, [1, 2, 2, 2]),
+            ("b", Utf8, ["red", "blue", "red", "blue"])
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut tree = BalancingPartitionTree::default();
+    tree.max_leaves = Some(6);
+    tree.seed = Some(17);
+    tree.row_subsampling_per_tree_with_replacement = false;
+    tree.row_subsampling_per_tree = Some(1.);
+    let joint = tree
+        .fit(&x, &y, None)
+        .unwrap()
+        .predict_distribution(&x)
+        .unwrap();
+    let masses = |color: &str| {
+        let query = PTFrame::from_batch(
+            record_batch!(
+                ("a", Int64, [2, 2, 2, 2]),
+                ("b", Utf8, [color, color, color, color])
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        joint.probability_mass(&query).unwrap()
+    };
+    let a = PTFrame::from_batch(record_batch!(("a", Int64, [2, 2, 2, 2])).unwrap()).unwrap();
+    let selected = joint
+        .select_outputs(&["b", "a"])
+        .unwrap()
+        .select_outputs(&["a"])
+        .unwrap();
+    let actual = selected.probability_mass(&a).unwrap();
+    for ((mass, red), blue) in actual.iter().zip(masses("red")).zip(masses("blue")) {
+        assert!((mass - red - blue).abs() < 1e-12);
+    }
+    assert_ne!(actual[0], actual[2]);
 }
