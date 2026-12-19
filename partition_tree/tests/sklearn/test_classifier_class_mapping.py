@@ -340,3 +340,37 @@ class TestWineDataset:
             f"Wine accuracy {acc:.2%} too low (threshold {threshold:.0%}) — "
             "possible class permutation bug"
         )
+
+
+@pytest.mark.parametrize("classifier", [PartitionTreeClassifier, PartitionForestClassifier])
+def test_frame_numeric_labels_remain_categories(classifier):
+    from partitiontree import Domain, PTFrame
+    from partitiontree.sklearn.partition_tree import _prepare_classification_training_data
+
+    X = PTFrame({"hour": [8., 9., 10., 11.] * 12})
+    y = PTFrame({"label": [7, 12] * 24}, schema={"label": Domain.categorical()})
+    _, targets, _, _, levels = _prepare_classification_training_data(X, y)
+    assert targets.schema[targets.columns[0]].domain.kind == "categorical"
+    assert set(levels) == {"7", "12"}
+    fitted = classifier(dtype_overrides="auto", random_state=7).fit(X, y)
+    assert fitted.classes_.tolist() == [7, 12]
+    np.testing.assert_allclose(fitted.predict_proba(X.take([0, 1])).sum(axis=1), 1.)
+
+
+@pytest.mark.parametrize("classifier", [PartitionTreeClassifier, PartitionForestClassifier])
+def test_grid_refit_preserves_observed_classes(classifier):
+    import pandas as pd
+    from partitiontree import Domain, PTFrame
+
+    X = PTFrame({"hour": [8., 9.] * 24})
+    labels = pd.Series(pd.Categorical([7, 12] * 24, categories=[12, 42, 7]),
+                       name="label", index=np.arange(48) + 41)
+    model = classifier(random_state=7).fit(X, labels)
+    before = model.predict_proba(X)
+    grid = PTFrame({"label": [7., 12.] * 24}).quantize("label", resolution=1.)
+    with pytest.raises(ValueError, match="label.*point"):
+        model.fit(X, grid)
+    assert model.classes_.tolist() == [7, 12]
+    np.testing.assert_allclose(model.predict_proba(X), before)
+    with pytest.raises(ValueError, match="label.*categorical"):
+        classifier(dtype_overrides={"label": Domain.quantized_continuous(1.)}).fit(X, labels)
