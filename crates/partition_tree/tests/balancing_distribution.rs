@@ -284,3 +284,55 @@ fn empirical_treatment_quantiles_return_the_callers_column_name_and_integer_type
         &[0.25, 0.75, 0.75, 0.75],
     );
 }
+
+#[test]
+fn median_uses_the_first_atom_at_an_exact_half_mass_boundary() {
+    use partition_tree::predict::events::{Event, EventOperator};
+    use partition_tree::rule::DynValue;
+    let x = PTFrame::from_columns([("x", Arc::new(Int64Array::from(vec![0; 48])) as ArrayRef)])
+        .unwrap();
+    let y = PTFrame::from_columns([
+        (
+            "y",
+            Arc::new(Int64Array::from([1, 2].repeat(24))) as ArrayRef,
+        ),
+        (
+            "z",
+            Arc::new(Int64Array::from([0, 0, 1, 1].repeat(12))) as ArrayRef,
+        ),
+    ])
+    .unwrap();
+    let mut tree = BalancingPartitionTree::default();
+    tree.max_leaves = Some(1);
+    let query = x.slice(0, 2);
+    let atoms = y.select(&["y"]).unwrap();
+    let scalar = tree
+        .fit(&x, &atoms, None)
+        .unwrap()
+        .predict_distribution(&query)
+        .unwrap();
+    let projected = tree
+        .fit(&x, &y, None)
+        .unwrap()
+        .predict_distribution(&query)
+        .unwrap()
+        .select_outputs(&["y"])
+        .unwrap();
+    let lower = Event {
+        field: "y".into(),
+        operator: EventOperator::Equal,
+        value: DynValue::Integer(1),
+    };
+    for laws in [scalar, projected] {
+        let observed = atoms.slice(0, 2);
+        let quantiles = laws.quantile(&[0.5, 0.5_f64.next_up()]).unwrap();
+        assert_eq!(quantiles, observed);
+        assert_eq!(laws.cdf(&observed).unwrap(), [0.5, 1.]);
+        close(&laws.point_density(&observed).unwrap(), &[0.5, 0.5]);
+        close(
+            &laws.probability(std::slice::from_ref(&lower)).unwrap(),
+            &[0.5; 2],
+        );
+        close(&laws.mean().unwrap(), &[1.5; 2]);
+    }
+}

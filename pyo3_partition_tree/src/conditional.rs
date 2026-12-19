@@ -63,21 +63,24 @@ impl PyConditionalDistributions {
                 _ => return Err(PyValueError::new_err("unsupported event operator")),
             };
             let value = value.bind(py);
-            let label = if let Ok(v) = value.extract::<bool>() {
-                v.to_string()
-            } else {
-                value.str()?.to_str()?.to_owned()
-            };
-            let code = self
-                .0
-                .category_code(&field, &label)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
-            let value = if let Some(code) = code {
+            let value = if let Ok(label) = value.extract::<PyRef<PyPTFrame>>() {
+                use arrow_array::cast::AsArray;
+                let batch = label.inner.batch();
+                if batch.num_rows() != 1 || batch.num_columns() != 1 || batch.column(0).is_null(0) {
+                    return Err(PyValueError::new_err("expected one category label"));
+                }
+                let labels = arrow_cast::cast(batch.column(0), &arrow_schema::DataType::Utf8)
+                    .map_err(|err| PyValueError::new_err(err.to_string()))?;
+                let code = self
+                    .0
+                    .category_code(&field, labels.as_string::<i32>().value(0))
+                    .map_err(|e| PyValueError::new_err(e.to_string()))?
+                    .ok_or_else(|| PyValueError::new_err("expected a categorical output"))?;
                 DynValue::Categorical(code)
             } else if value.is_instance_of::<pyo3::types::PyBool>() {
                 return Err(PyValueError::new_err("numeric event requires a number"));
-            } else if let Ok(v) = value.extract::<i64>() {
-                DynValue::Integer(v)
+            } else if value.is_instance_of::<pyo3::types::PyInt>() {
+                DynValue::Integer(value.extract()?)
             } else {
                 DynValue::Continuous(value.extract::<f64>()?)
             };

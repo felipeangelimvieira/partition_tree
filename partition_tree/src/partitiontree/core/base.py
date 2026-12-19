@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Mapping, Self
 
-from pyo3_partition_tree import PTFrame
+from pyo3_partition_tree import PTFrame, TARGET_PREFIX
 from skbase.base import BaseEstimator
 
 from partitiontree.distribution import Distribution, _output_schema, _query_keys
@@ -78,6 +78,9 @@ class BasePartitionEstimator(BaseEstimator):
         self._native_estimator._validate_outcomes(Y)
         if len(X) != len(Y):
             raise ValueError("X and Y must have the same row count")
+        for name in X.column_names + Y.column_names:
+            if name.startswith(TARGET_PREFIX):
+                raise ValueError(f"Field {name!r} starts with reserved prefix {TARGET_PREFIX!r}")
         if "query_id" in X.column_names:
             raise ValueError("query_id is reserved for query keys")
         for name in Y.column_names:

@@ -4,6 +4,26 @@ from dataclasses import dataclass
 from math import isnan
 from numbers import Integral, Real
 
+import pyarrow as pa
+from pyo3_partition_tree import PTFrame
+
+
+def _category(name, dtype, value):
+    """Pass a typed scalar through the same Arrow label conversion used at fit."""
+    if pa.types.is_dictionary(dtype):
+        dtype = dtype.value_type
+    if pa.types.is_boolean(dtype):
+        valid = isinstance(value, bool)
+    elif pa.types.is_integer(dtype):
+        valid = type(value) is int
+    elif pa.types.is_floating(dtype):
+        valid = type(value) in (int, float)
+    else:
+        valid = isinstance(value, str)
+    if not valid:
+        raise ValueError(f"Invalid category for {name!r}, expected {dtype}")
+    return PTFrame({name: pa.array([value], type=dtype)})
+
 
 @dataclass(frozen=True, slots=True)
 class _Event:
@@ -18,17 +38,20 @@ class _Event:
         return _Event(self.terms + other.terms)
 
     def resolve(self, schema):
+        resolved = []
         for name, op, value in self.terms:
             if name not in schema:
                 raise ValueError(f"Unknown output {name!r}")
+            if isinstance(value, float) and isnan(value):
+                raise ValueError(f"NaN is undefined in a comparison for {name!r}")
             if schema[name].domain.kind == "categorical":
                 if op != "==":
                     raise ValueError(f"Categorical output {name!r} has no ordering")
+                value = _category(name, schema[name].dtype, value)
             elif isinstance(value, bool) or not isinstance(value, Real):
                 raise ValueError(f"Expected a numeric comparison for {name!r}")
-            if isinstance(value, float) and isnan(value):
-                raise ValueError(f"NaN is undefined in a comparison for {name!r}")
-        return self.terms
+            resolved.append((name, op, value))
+        return resolved
 
 
 @dataclass(frozen=True, eq=False, slots=True)
