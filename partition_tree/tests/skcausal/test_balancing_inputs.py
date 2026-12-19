@@ -6,6 +6,7 @@ from pyo3_partition_tree import PyBalancingPartitionForest, PyBalancingPartition
 from sklearn.exceptions import NotFittedError
 
 from partitiontree.skcausal import (
+    FlowPartitionTreeDensity,
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
 )
@@ -257,3 +258,13 @@ def test_class_label_extraction_checks_declared_reference_measure(classifier):
     model = sklearn.PartitionTreeClassifier() if classifier else skcausal.PartitionTreeDensity()
     with pytest.raises(ValueError, match="reference"):
         model.fit(x, t)
+
+
+@pytest.mark.parametrize("estimator", [BalancingPartitionTreeDensity, BalancingPartitionForestDensity, FlowPartitionTreeDensity])
+def test_treatment_role_rejects_ranges(estimator):
+    from partitiontree import Interval, PTFrame
+
+    X = PTFrame({"hour": [8., 9., 10., 11.] * 12})
+    treatment = PTFrame({"dose": Interval([0.] * len(X), [1.] * len(X))})
+    with pytest.raises(ValueError, match=r"treatment.*dose"):
+        estimator().fit(X, treatment)

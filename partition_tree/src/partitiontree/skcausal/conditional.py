@@ -80,10 +80,10 @@ class _JointTreatmentDensity(_ConditionalTreatmentDensity):
         estimator = self._regressor() if self.estimator is None else self.estimator
         if not isinstance(estimator, self._regressor):
             raise ValueError(f"Joint treatments require {self._regressor.__name__}")
-        features, treatments, x_categories, t_categories, resolved = (
+        features, treatments, x_categories, t_categories = (
             _prepare_density_training_data(X, t, estimator.dtype_overrides)
         )
-        backend = estimator._make_backend(len(X), resolved)
+        backend = estimator._make_backend(len(X))
         backend.fit(features, treatments, None)
         self.estimator_ = backend
         self._x_categories = x_categories

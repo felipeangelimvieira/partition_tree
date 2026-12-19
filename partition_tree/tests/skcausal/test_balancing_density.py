@@ -227,7 +227,7 @@ def test_piecewise_prediction_requires_fitted_estimator(cls):
 
 def test_feature_only_density_preparation_preserves_fit_categories_and_rows():
     X = pd.DataFrame({"x": pd.Categorical(["a", "b"], categories=["a", "b"])})
-    _, _, X_categories, _, _ = _prepare_density_training_data(
+    _, _, X_categories, _ = _prepare_density_training_data(
         X, pd.DataFrame({"t": [0.0, 1.0]})
     )
     query = pd.DataFrame(
@@ -346,7 +346,7 @@ def test_density_preparation_keeps_overlapping_feature_and_treatment_categories(
     X = pd.DataFrame({"shared": pd.Categorical(["north", "south"])})
     t = pd.DataFrame({"shared": pd.Categorical(["dose_a", "dose_b"])})
 
-    _, _, X_categories, t_categories, _ = _prepare_density_training_data(X, t)
+    _, _, X_categories, t_categories = _prepare_density_training_data(X, t)
     X_pol, t_pol = _prepare_density_prediction_data(
         X, t, X_categories, t_categories
     )
@@ -359,7 +359,7 @@ def test_density_prediction_preparation_preserves_unseen_treatment_labels():
     """An unseen treatment label must reach the backend for zero-ratio handling."""
     X = pd.DataFrame({"x": [0, 1]})
     t = pd.DataFrame({"t": pd.Categorical(["u", "v"])})
-    _, _, X_categories, t_categories, _ = _prepare_density_training_data(X, t)
+    _, _, X_categories, t_categories = _prepare_density_training_data(X, t)
     unseen = pd.DataFrame(
         {"t": pd.Categorical(["new"], categories=["u", "v", "new"])}
     )

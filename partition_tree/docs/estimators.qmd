@@ -48,6 +48,19 @@ Follow the [sample weighting guide](tutorials/treatment.qmd) to construct weight
 and assess overlap and balance. Select models with held-out predictions and the
 metric relevant to your use case, rather than assuming one family is best.
 
+### Treatment inputs
+
+Pair each feature row with one treatment row. A joint treatment can combine
+a numeric dose on a fixed grid with a categorical group. Declare the grid on
+the dose column of the `PTFrame` or supply a matching `dtype_overrides` entry
+to the estimator. Explicit lower and upper bounds are unsupported for
+treatment inputs.
+
+The balancing adapters expose a density ratio relative to the fitted
+treatment distribution through `predict_density`. For the conditional mass
+of a treatment tuple, use the native balancing estimator and call
+`predict(query).density(observed)`.
+
 ## Public Python adapters
 
 Each adapter links to its constructor and methods. The task links lead to worked
