@@ -27,11 +27,15 @@ def _output_schema(targets, empirical):
     return MappingProxyType(fields)
 
 
+def _key_values(keys):
+    return keys.dictionary_decode() if pa.types.is_dictionary(keys.type) else keys
+
+
 def _query_keys(frame):
     if "query_id" not in frame.column_names:
         return pa.array(range(len(frame)), type=pa.int64()), False
     keys = frame.to_arrow().column("query_id")
-    if keys.null_count or pc.count_distinct(keys).as_py() != len(keys):
+    if keys.null_count or pc.count_distinct(_key_values(keys)).as_py() != len(keys):
         raise ValueError("query_id must be unique and non-null")
     return keys, True
 
@@ -99,6 +103,40 @@ class Distribution:
 
     def _result(self, columns):
         return PTFrame({"query_id": self._keys, **columns})
+
+    def density(self, observed: PTFrame) -> PTFrame:
+        """Evaluate paired joint densities or masses, matching supplied row keys."""
+        if not isinstance(observed, PTFrame):
+            raise TypeError("observed must be a PTFrame")
+        if len(observed) != len(self._keys):
+            raise ValueError("Expected one observation per query row")
+        names = set(observed.column_names) - {"query_id"}
+        if names != self.schema.keys():
+            raise ValueError(f"Expected observations for {list(self.schema)}")
+        if "query_id" in observed.column_names:
+            keys, _ = _query_keys(observed)
+            if self._supplied_keys:
+                indices = pc.index_in(_key_values(self._keys), value_set=_key_values(keys))
+                if indices.null_count:
+                    raise ValueError("Observed query_id values must match the query")
+                observed = observed.take(indices.to_pylist())
+        observed = observed.select(list(self.schema))
+        values = observed.to_arrow()
+        for name, field in observed.schema.items():
+            if field.observation != "point":
+                raise ValueError(f"Expected point observations for {name!r}")
+            column = values.column(name)
+            if column.null_count or (
+                pa.types.is_floating(column.type) and pc.any(pc.invert(pc.is_finite(column))).as_py()
+            ):
+                raise ValueError(f"Expected finite, non-null observations for {name!r}")
+            expected = self.schema[name]
+            if field.reference_measure and field.reference_measure != expected.reference_measure:
+                raise ValueError(f"Incompatible reference measure for {name!r}")
+            if expected.domain.kind != "categorical" and field.domain.kind == "categorical":
+                raise ValueError(f"Expected numeric observations for {name!r}")
+        scores = self.materialize()._source.point_density(observed)
+        return self._result({"density": pa.array(scores, type=pa.float64())})
 
     def _require_numeric(self, operation):
         for name, field in self.schema.items():

@@ -35,6 +35,7 @@ pub(crate) trait ConditionalBatch: Send + Sync {
     fn take(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError>;
     fn len(&self) -> usize;
     fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;
+    fn point_density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;
     fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;
     fn cdf(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;
     fn quantile(&self, probabilities: &[f64]) -> Result<PTFrame, PredictError>;
@@ -44,6 +45,14 @@ struct GeometricDistributions {
     schema: Arc<PredictionSchema>,
     laws: Vec<Arc<PiecewiseConstantDistribution>>,
     workers: WorkerBudget,
+}
+
+pub(crate) fn is_grid_point(
+    spec: crate::dataset_view::QuantizedContinuousSpec,
+    value: f64,
+) -> bool {
+    spec.quantize_value(value)
+        .is_ok_and(|index| index as f64 * spec.resolution() == value)
 }
 
 /// Prepare outcome coordinates in fitted order. At a fractional integer
@@ -273,6 +282,11 @@ impl ConditionalDistributions {
     pub fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.0.density(y)
     }
+    /// Paired density against Lebesgue measure for continuous axes and counting
+    /// measure for discrete axes, recorded grid representatives and empirical atoms.
+    pub fn point_density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
+        self.0.point_density(y)
+    }
     /// Point probabilities for atomic outcome tuples.
     pub fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.0.probability_mass(y)
@@ -436,6 +450,67 @@ impl ConditionalBatch for GeometricDistributions {
                         return 0.;
                     }
                     law.pdf_at_row(&cols, row)
+                })
+                .collect())
+        })
+    }
+
+    fn point_density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
+        if !self.schema.axes().iter().any(|axis| {
+            axis.role == AxisRole::Target
+                && matches!(axis.dtype, LogicalDType::QuantizedContinuous(_))
+        }) {
+            return self.density(y);
+        }
+        self.workers.install(PredictError::InvalidInput, || {
+            let columns = target_columns(&self.schema, y, self.len(), false)?;
+            let cols: Vec<&dyn ColumnView> = columns.iter().map(|c| c as &dyn ColumnView).collect();
+            Ok(self
+                .laws
+                .par_iter()
+                .enumerate()
+                .map(|(row, law)| {
+                    if cols.iter().any(|col| match col.logical_dtype() {
+                        LogicalDType::QuantizedContinuous(spec) => {
+                            !col.get_f64(row).is_some_and(|v| is_grid_point(spec, v))
+                        }
+                        _ => col.is_null(row),
+                    }) {
+                        return 0.;
+                    }
+                    let total = law.total_mass();
+                    if total <= 0. {
+                        return 0.;
+                    }
+                    law.cells
+                        .iter()
+                        .filter(|cell| cell.contains_target_row(row, &cols))
+                        .map(|cell| {
+                            let volume = cell
+                                .target_rules
+                                .values()
+                                .map(|rule| {
+                                    if let Some(grid) =
+                                        rule.as_any().downcast_ref::<QuantizedContinuousInterval>()
+                                    {
+                                        QuantizedContinuousInterval::discrete_volume(
+                                            grid.low_idx,
+                                            grid.high_idx,
+                                            grid.lower_closed,
+                                            grid.upper_closed,
+                                        )
+                                    } else {
+                                        rule.volume()
+                                    }
+                                })
+                                .product::<f64>();
+                            if volume > 0. {
+                                cell.mass / (total * volume)
+                            } else {
+                                0.
+                            }
+                        })
+                        .sum()
                 })
                 .collect())
         })

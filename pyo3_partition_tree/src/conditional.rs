@@ -92,6 +92,12 @@ impl PyConditionalDistributions {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
+    fn point_density(&self, py: Python<'_>, y: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+        let y = PyPTFrame::from_data(y)?;
+        py.allow_threads(|| self.0.point_density(&y.inner))
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
     fn probability_mass(&self, py: Python<'_>, y: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
         let y = PyPTFrame::from_data(y)?;
         py.allow_threads(|| self.0.probability_mass(&y.inner))
