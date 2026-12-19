@@ -3,10 +3,66 @@ use std::sync::Arc;
 use arrow_array::{RecordBatch, RecordBatchOptions};
 use arrow_pyarrow::{FromPyArrow, ToPyArrow};
 use arrow_schema::{DataType, Schema};
-use partition_tree::frame::PTFrame;
+use partition_tree::frame::{FieldSemantics, PTFrame};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+
+#[pyclass(name = "Field", module = "pyo3_partition_tree", frozen)]
+pub struct PyField {
+    field: arrow_schema::Field,
+    semantics: partition_tree::frame::FieldSemantics,
+}
+
+#[pymethods]
+impl PyField {
+    #[getter]
+    fn domain(&self) -> Option<crate::Domain> {
+        self.semantics.domain.map(|inner| crate::Domain {
+            inner: match inner {
+                partition_tree::dataset_view::LogicalDType::QuantizedContinuous(_) => {
+                    partition_tree::dataset_view::LogicalDType::Continuous
+                }
+                other => other,
+            },
+        })
+    }
+    #[getter]
+    fn observation(&self) -> &str {
+        &self.semantics.observation
+    }
+    #[getter]
+    fn resolution(&self) -> Option<f64> {
+        match self.semantics.domain {
+            Some(partition_tree::dataset_view::LogicalDType::QuantizedContinuous(spec)) => {
+                Some(spec.resolution())
+            }
+            _ => None,
+        }
+    }
+    #[getter]
+    fn reference_measure(&self) -> Option<&str> {
+        self.semantics.reference_measure.as_deref()
+    }
+    #[getter]
+    fn atom_weight(&self) -> Option<f64> {
+        self.semantics.atom_weight
+    }
+    #[getter]
+    fn dtype(&self, py: Python<'_>) -> PyResult<PyObject> {
+        Ok(self
+            .field
+            .to_pyarrow(py)?
+            .bind(py)
+            .getattr("type")?
+            .unbind())
+    }
+    fn __eq__(&self, other: &Self) -> bool {
+        self.semantics == other.semantics
+            && self.field.data_type() == other.field.data_type()
+            && self.field.dict_is_ordered() == other.field.dict_is_ordered()
+    }
+}
 
 #[pyclass(name = "PTFrame", module = "pyo3_partition_tree", frozen)]
 pub struct PyPTFrame {
@@ -106,21 +162,8 @@ fn table_from_columns<'py>(
     Ok(table)
 }
 
-#[pymethods]
 impl PyPTFrame {
-    /// Validate the schema before a framework extracts labels without Arrow metadata.
-    fn _validate_scalar_schema(&self) -> PyResult<()> {
-        partition_tree::dataset_view::NativeDataset::prediction(
-            &self.inner.slice(0, 0),
-            &Default::default(),
-            &Default::default(),
-        )
-        .map(|_| ())
-        .map_err(PyValueError::new_err)
-    }
-
     /// Build an immutable native frame from columnar Python data.
-    #[staticmethod]
     pub(crate) fn from_data(data: &Bound<'_, PyAny>) -> PyResult<Self> {
         if let Ok(frame) = data.extract::<PyRef<Self>>() {
             return Ok(Self {
@@ -277,6 +320,117 @@ impl PyPTFrame {
         PTFrame::from_batch(batch)
             .map(Self::from)
             .map_err(PyValueError::new_err)
+    }
+}
+
+#[pymethods]
+impl PyPTFrame {
+    #[new]
+    #[pyo3(signature = (data, *, schema=None))]
+    fn new(data: &Bound<'_, PyAny>, schema: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let mut frame = Self::from_data(data)?;
+        if let Some(schema) = schema {
+            for pair in schema.call_method0("items")?.try_iter()? {
+                let (key, value): (Bound<PyAny>, Bound<PyAny>) = pair?.extract()?;
+                let name = key.extract::<String>()?;
+                let field = frame
+                    .inner
+                    .batch()
+                    .schema()
+                    .field_with_name(&name)
+                    .map_err(|_| PyValueError::new_err(format!("unknown schema field {name:?}")))?
+                    .clone();
+                let mut metadata = field.metadata().clone();
+                if let Ok(saved) = value.extract::<PyRef<PyField>>() {
+                    if saved.field.data_type() != field.data_type()
+                        || saved.field.dict_is_ordered() != field.dict_is_ordered()
+                    {
+                        return Err(PyValueError::new_err(format!(
+                            "field {name:?}: saved field has incompatible physical dtype"
+                        )));
+                    }
+                    let current = FieldSemantics::decode(&field).map_err(PyValueError::new_err)?;
+                    if FieldSemantics::METADATA_KEYS
+                        .iter()
+                        .any(|key| metadata.contains_key(*key))
+                        && current != saved.semantics
+                    {
+                        return Err(PyValueError::new_err(format!(
+                            "field {name:?}: conflicting saved field semantics"
+                        )));
+                    }
+                    for key in FieldSemantics::METADATA_KEYS {
+                        metadata.remove(key);
+                        if let Some(value) = saved.field.metadata().get(key) {
+                            metadata.insert(key.into(), value.clone());
+                        }
+                    }
+                } else {
+                    let domain = value.extract::<PyRef<crate::Domain>>()?;
+                    let current = FieldSemantics::decode(&field).map_err(PyValueError::new_err)?;
+                    if current.declared && current.domain != Some(domain.inner) {
+                        return Err(PyValueError::new_err(format!(
+                            "field {name:?}: conflicting declared domain"
+                        )));
+                    }
+
+                    metadata.insert("pt.logical_dtype".into(), domain.kind().into());
+                    if let Some(step) = domain.resolution() {
+                        metadata.insert("pt.resolution".into(), step.to_string());
+                    } else {
+                        metadata.remove("pt.resolution");
+                    }
+                }
+                frame = frame
+                    .inner
+                    .with_field_metadata(&name, metadata)
+                    .map(Self::from)
+                    .map_err(PyValueError::new_err)?;
+            }
+        }
+        Ok(frame)
+    }
+
+    #[getter]
+    fn schema(&self, py: Python<'_>) -> PyResult<PyObject> {
+        let fields = PyDict::new(py);
+        for field in self.inner.batch().schema_ref().fields() {
+            let semantics = partition_tree::frame::FieldSemantics::decode(field)
+                .map_err(PyValueError::new_err)?;
+            fields.set_item(
+                field.name(),
+                PyField {
+                    field: field.as_ref().clone(),
+                    semantics,
+                },
+            )?;
+        }
+        Ok(py
+            .import("types")?
+            .getattr("MappingProxyType")?
+            .call1((fields,))?
+            .unbind())
+    }
+
+    fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
+        let batch = self.inner.slice(0, 10).batch().to_pyarrow(py)?;
+        let text = batch.bind(py).call_method0("to_pydict")?.str()?.to_string();
+        let escaped = py
+            .import("html")?
+            .call_method1("escape", (text,))?
+            .extract::<String>()?;
+        Ok(format!("<pre>PTFrame {:?}\n{escaped}</pre>", self.shape()))
+    }
+
+    /// Validate the schema before a framework extracts labels without Arrow metadata.
+    fn _validate_scalar_schema(&self) -> PyResult<()> {
+        partition_tree::dataset_view::NativeDataset::prediction(
+            &self.inner.slice(0, 0),
+            &Default::default(),
+            &Default::default(),
+        )
+        .map(|_| ())
+        .map_err(PyValueError::new_err)
     }
 
     #[getter]

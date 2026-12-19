@@ -117,11 +117,11 @@ def test_flow_export_keeps_the_upper_endpoint_of_a_wide_marginal_support():
     ],
 )
 def test_integer_laws_accept_real_thresholds_with_integer_frame_metadata(estimator, options):
-    x = pt.PTFrame.from_data({"x": [0.0] * 5})
-    y = pt.PTFrame.from_data({"y": [-1, 0, 1, 2, 3]})
+    x = pt.PTFrame({"x": [0.0] * 5})
+    y = pt.PTFrame({"y": [-1, 0, 1, 2, 3]})
     model = estimator(max_leaves=1, boundaries_expansion_factor=0.0, **options)
     model.fit(x, y, None)
-    queries = pt.PTFrame.from_data({"y": [-np.inf, -0.5, 0.0, 1.25, np.inf]}).with_field(
+    queries = pt.PTFrame({"y": [-np.inf, -0.5, 0.0, 1.25, np.inf]}).with_field(
         "y", logical_dtype="integer", reference_measure="counting"
     )
     original = queries.to_arrow()
@@ -152,7 +152,7 @@ def test_quantized_lattice_laws(estimator, options):
     )
     model.fit(x, y, None)
     law = model.predict_distribution(x)
-    query = pt.PTFrame.from_data(y)
+    query = pt.PTFrame(y)
     np.testing.assert_allclose(law.probability_mass(query), [0.25] * 4)
     np.testing.assert_allclose(law.density(query), [0.5] * 4)
     np.testing.assert_allclose(law.cdf(query), [0.25, 0.5, 0.75, 1.0])

@@ -116,3 +116,25 @@ fn row_gather_preserves_duplicates_nulls_and_empty_field_height() {
     assert_eq!(empty.take(&[1, 1]).unwrap().batch().num_rows(), 2);
     assert!(empty.take(&[3]).is_err());
 }
+
+#[test]
+fn field_contract_validates_mixed_measure_and_preserves_metadata() {
+    use arrow_schema::{DataType, Field};
+    use partition_tree::frame::FieldSemantics;
+    let metadata = HashMap::from([
+        ("pt.logical_dtype".into(), "continuous".into()),
+        (
+            "pt.reference_measure".into(),
+            "lebesgue_plus_zero_atom".into(),
+        ),
+        ("source".into(), "sensor".into()),
+    ]);
+    let field = Field::new("reading", DataType::Int64, true).with_metadata(metadata.clone());
+    assert!(FieldSemantics::decode(&field).is_err());
+    let mut metadata = metadata;
+    metadata.insert("pt.atom_weight".into(), "1".into());
+    let field = field.with_metadata(metadata);
+    let semantics = FieldSemantics::decode(&field).unwrap();
+    assert_eq!(semantics.atom_weight, Some(1.));
+    assert_eq!(field.metadata()["source"], "sensor");
+}

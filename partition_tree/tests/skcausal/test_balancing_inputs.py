@@ -216,15 +216,15 @@ def test_native_frames_retain_treatment_resolution_and_reference_metadata(estima
     from partitiontree import PTFrame
 
     model, native = estimators
-    x = PTFrame.from_data({"x": [0.0, 0.0, 1.0, 1.0] * 4})
-    y = PTFrame.from_data({"dose": [0.1, 0.4, 1.0, 1.3] * 4}).with_field(
+    x = PTFrame({"x": [0.0, 0.0, 1.0, 1.0] * 4})
+    y = PTFrame({"dose": [0.1, 0.4, 1.0, 1.3] * 4}).with_field(
         "dose", logical_dtype="quantized_continuous", resolution=0.5
     )
     native.fit(x, y)
     model.fit(x, y)
     np.testing.assert_allclose(model.predict_density(x, y).ravel(), native.predict_density_ratio(x, y))
     law = model.predict_marginal(x.select([]), over=["x"], reference=x)
-    queries = PTFrame.from_data({"dose": [0.0, 0.5, 1.0, 1.5] * 4})
+    queries = PTFrame({"dose": [0.0, 0.5, 1.0, 1.5] * 4})
     expected = native.predict_marginal(x.select([]), over=["x"], reference=x).probability_mass(queries)
     np.testing.assert_allclose(law.probability_mass(queries), expected)
     assert np.all(np.asarray(expected) > 0)
@@ -240,7 +240,7 @@ def test_boolean_treatment_atoms_match_across_frame_types(estimators, native_fit
     model, _ = estimators
     x = pd.DataFrame({"x": [1.0] * 4})
     y = pd.DataFrame({"treated": pd.array([False, True, True, None], dtype="boolean")})
-    native_y = PTFrame.from_data(y)
+    native_y = PTFrame(y)
     model.set_params(max_leaves=1).fit(x, native_y if native_fit else y)
     law = model.predict_marginal(x, over=[], reference=x)
     np.testing.assert_allclose(law.probability_mass(y if native_fit else native_y), [.25, .5, .5, .25])
@@ -250,8 +250,8 @@ def test_boolean_treatment_atoms_match_across_frame_types(estimators, native_fit
 def test_class_label_extraction_checks_declared_reference_measure(classifier):
     from partitiontree import PTFrame, skcausal, sklearn
 
-    x = PTFrame.from_data({"x": [1., 2., 3., 4.]})
-    t = PTFrame.from_data({"class": ["a", "b", "a", "b"]}).with_field(
+    x = PTFrame({"x": [1., 2., 3., 4.]})
+    t = PTFrame({"class": [1., 2., 1., 2.]}).with_field(
         "class", reference_measure="lebesgue_plus_zero_atom", atom_weight=0.25
     )
     model = sklearn.PartitionTreeClassifier() if classifier else skcausal.PartitionTreeDensity()

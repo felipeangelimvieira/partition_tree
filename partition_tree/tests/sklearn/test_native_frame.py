@@ -6,8 +6,8 @@ from partitiontree import PTFrame, sklearn
 
 @pytest.mark.parametrize("cls", [sklearn.PartitionTreeRegressor, sklearn.PartitionForestRegressor])
 def test_native_fit_and_reference_rows(cls):
-    x = PTFrame.from_data({"signal": [0.0, 1.0] * 16, "group": ["a", "b"] * 16})
-    y = PTFrame.from_data({"outcome": [1.0, 3.0] * 16})
+    x = PTFrame({"signal": [0.0, 1.0] * 16, "group": ["a", "b"] * 16})
+    y = PTFrame({"outcome": [1.0, 3.0] * 16})
     options = {"n_estimators": 2} if cls is sklearn.PartitionForestRegressor else {}
     model = cls(max_leaves=3, random_state=17, **options).fit(x, y)
     expected = model.predict(x)
@@ -18,8 +18,8 @@ def test_native_fit_and_reference_rows(cls):
 
 
 def test_classifier_accepts_native_targets_and_automatic_feature_resolution():
-    x = PTFrame.from_data({"dose": np.tile([0.0, 0.5, 1.0], 16)})
-    y = PTFrame.from_data({"response": ["a", "b", "b"] * 16})
+    x = PTFrame({"dose": np.tile([0.0, 0.5, 1.0], 16)})
+    y = PTFrame({"response": ["a", "b", "b"] * 16})
     model = sklearn.PartitionTreeClassifier(dtype_overrides={"dose": "auto"}).fit(x, y)
     np.testing.assert_allclose(model.predict_proba(x).sum(axis=1), 1.0)
     assert model.classes_.tolist() == ["a", "b"]

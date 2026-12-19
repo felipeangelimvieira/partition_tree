@@ -1,8 +1,128 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::dataset_view::LogicalDType;
 use arrow_array::{ArrayRef, RecordBatch, RecordBatchOptions};
-use arrow_schema::{Field, Schema};
+use arrow_schema::{DataType, Field, Schema};
+
+/// The interpretation of one Arrow field, shared by storage and consumers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldSemantics {
+    pub domain: Option<LogicalDType>,
+    pub declared: bool,
+    pub observation: String,
+    pub reference_measure: Option<String>,
+    pub atom_weight: Option<f64>,
+}
+
+impl FieldSemantics {
+    pub const METADATA_KEYS: [&'static str; 5] = [
+        "pt.logical_dtype",
+        "pt.resolution",
+        "pt.observation",
+        "pt.reference_measure",
+        "pt.atom_weight",
+    ];
+
+    pub fn decode(field: &Field) -> Result<Self, String> {
+        let metadata = field.metadata();
+        let inferred = match field.data_type() {
+            _ if metadata.contains_key("pt.numpy_dtype") => Some(LogicalDType::Continuous),
+            DataType::Null | DataType::Float16 | DataType::Float32 | DataType::Float64 => {
+                Some(LogicalDType::Continuous)
+            }
+            dt if dt.is_integer() => Some(LogicalDType::Integer),
+            DataType::Utf8
+            | DataType::LargeUtf8
+            | DataType::Utf8View
+            | DataType::Dictionary(_, _)
+            | DataType::Boolean => Some(LogicalDType::Categorical),
+            _ => None,
+        };
+        let domain = match metadata.get("pt.logical_dtype").map(String::as_str) {
+            None => inferred,
+            Some("continuous") => Some(LogicalDType::Continuous),
+            Some("integer") => Some(LogicalDType::Integer),
+            Some("categorical") => Some(LogicalDType::Categorical),
+            Some("quantized_continuous") => Some(LogicalDType::quantized_continuous(
+                metadata
+                    .get("pt.resolution")
+                    .ok_or("missing quantization resolution")?
+                    .parse()
+                    .map_err(|_| "invalid quantization resolution")?,
+            )?),
+            Some(other) => return Err(format!("unknown logical dtype {other:?}")),
+        };
+        if metadata.contains_key("pt.resolution")
+            && !matches!(domain, Some(LogicalDType::QuantizedContinuous(_)))
+        {
+            return Err("resolution requires a quantized continuous field".into());
+        }
+        let observation = metadata
+            .get("pt.observation")
+            .map(String::as_str)
+            .unwrap_or("point");
+        if !matches!(observation, "point" | "range" | "class_set" | "piecewise") {
+            return Err(format!("unknown observation {observation:?}"));
+        }
+        if observation == "point"
+            && matches!(
+                domain,
+                Some(
+                    LogicalDType::Continuous
+                        | LogicalDType::Integer
+                        | LogicalDType::QuantizedContinuous(_)
+                )
+            )
+            && !field.data_type().is_numeric()
+            && *field.data_type() != DataType::Null
+            && !metadata.contains_key("pt.numpy_dtype")
+        {
+            return Err("numeric domain requires numeric physical values".into());
+        }
+        let reference_measure = metadata.get("pt.reference_measure").cloned();
+        if let Some(measure) = reference_measure.as_deref() {
+            let valid = match domain {
+                Some(dtype)
+                    if dtype != LogicalDType::Categorical
+                        && !metadata.contains_key("pt.logical_dtype") =>
+                {
+                    matches!(measure, "lebesgue" | "counting" | "lebesgue_plus_zero_atom")
+                }
+                Some(LogicalDType::Continuous | LogicalDType::QuantizedContinuous(_)) => {
+                    matches!(measure, "lebesgue" | "lebesgue_plus_zero_atom")
+                }
+                Some(LogicalDType::Integer | LogicalDType::Categorical) => measure == "counting",
+                None => false,
+            };
+            if !valid {
+                return Err("incompatible reference measure".into());
+            }
+        }
+        let atom_weight = metadata
+            .get("pt.atom_weight")
+            .map(|v| v.parse::<f64>().map_err(|_| "invalid atom weight"))
+            .transpose()?;
+        if reference_measure.as_deref() == Some("lebesgue_plus_zero_atom") {
+            if !atom_weight.is_some_and(|v| v.is_finite() && v > 0.) {
+                return Err("a reference atom requires a positive finite weight".into());
+            }
+        } else if atom_weight.is_some() {
+            return Err("atom weight requires a mixed reference measure".into());
+        }
+        Ok(Self {
+            domain,
+            declared: metadata.contains_key("pt.logical_dtype"),
+            observation: if matches!(domain, Some(LogicalDType::QuantizedContinuous(_))) {
+                "interval".into()
+            } else {
+                observation.into()
+            },
+            reference_measure,
+            atom_weight,
+        })
+    }
+}
 
 /// An immutable table of uniquely named columns for estimator inputs and outputs.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +177,8 @@ impl PTFrame {
     pub fn from_batch(batch: RecordBatch) -> Result<Self, String> {
         let mut names = HashSet::with_capacity(batch.num_columns());
         for field in batch.schema_ref().fields() {
+            FieldSemantics::decode(field)
+                .map_err(|error| format!("field {:?}: {error}", field.name()))?;
             if !names.insert(field.name()) {
                 return Err(format!("duplicate field {:?}", field.name()));
             }

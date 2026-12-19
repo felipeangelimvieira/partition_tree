@@ -35,22 +35,22 @@ def _matching_frames(X, reference):
             donor[name] = pd.arrays.ArrowExtensionArray(pa.nulls(len(reference)))
 
     try:
-        return PTFrame.from_data(query), PTFrame.from_data(donor)
+        return PTFrame(query), PTFrame(donor)
     except (pa.ArrowInvalid, pa.ArrowTypeError):
         # Heterogeneous pandas labels need joint encoding to preserve label identity.
         query = (
             X.copy(deep=False) if isinstance(X, pd.DataFrame)
-            else PTFrame.from_data(X).to_arrow()
+            else PTFrame(X).to_arrow()
         )
         if not isinstance(donor, pd.DataFrame):
-            donor = PTFrame.from_data(donor).to_arrow()
+            donor = PTFrame(donor).to_arrow()
         for name in observed:
             if _mixed_labels(query, name) or _mixed_labels(donor, name):
                 labels = pd.Series(query[name].tolist() + donor[name].tolist(), dtype=object)
                 codes, _ = pd.factorize(labels)
                 query = _with_codes(query, name, codes[: len(X)])
                 donor = _with_codes(donor, name, codes[len(X) :])
-        return PTFrame.from_data(query), PTFrame.from_data(donor)
+        return PTFrame(query), PTFrame(donor)
 
 
 def _mixed_labels(frame, name):

@@ -45,8 +45,8 @@ def _prepare_classification_training_data(
     else:
         prepared = _preprocess_X(X)
         metadata = {k: v.cat.categories.tolist() for k, v in prepared.items() if isinstance(v.dtype, pd.CategoricalDtype)}
-        features = PTFrame.from_data(prepared)
-    return features, PTFrame.from_data(y_processed), y_columns, metadata, levels
+        features = PTFrame(prepared)
+    return features, PTFrame(y_processed), y_columns, metadata, levels
 
 
 def _prepare_classification_targets(y, y_columns, category_labels) -> PTFrame:
@@ -62,7 +62,7 @@ def _prepare_classification_targets(y, y_columns, category_labels) -> PTFrame:
         )
     y_df = y_df.astype(str)
     y_df.columns = y_columns
-    return PTFrame.from_data(y_df.astype(pd.CategoricalDtype(category_labels)))
+    return PTFrame(y_df.astype(pd.CategoricalDtype(category_labels)))
 
 
 def _prepare_classification_features(
@@ -70,7 +70,7 @@ def _prepare_classification_features(
 ) -> PTFrame:
     if isinstance(X, PTFrame):
         return X
-    return PTFrame.from_data(_preprocess_X(X, categorical_metadata))
+    return PTFrame(_preprocess_X(X, categorical_metadata))
 
 
 def _probabilities_from_piecewise(

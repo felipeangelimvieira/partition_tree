@@ -337,9 +337,9 @@ def test_pyo3_quantized_fits_random_pair_members_and_pickles():
 
 
 def test_quantized_target_frame_can_query_its_fitted_law():
-    x = PTFrame.from_data({"x": np.arange(12.0)})
+    x = PTFrame({"x": np.arange(12.0)})
     values = np.resize([-0.5, 0.0, 0.5], 12)
-    y = PTFrame.from_data({"y": values}).with_field(
+    y = PTFrame({"y": values}).with_field(
         "y", logical_dtype="quantized_continuous", resolution=0.5
     )
     model = PyFlowPartitionTree(n_rounds=1, n_members=1, seed=13)

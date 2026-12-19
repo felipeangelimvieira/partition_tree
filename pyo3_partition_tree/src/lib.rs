@@ -31,7 +31,7 @@ use numpy::{IntoPyArray, PyArray1, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::*;
-#[pyclass(module = "pyo3_partition_tree", name = "Domain")]
+#[pyclass(module = "pyo3_partition_tree", name = "Domain", frozen)]
 pub struct Domain {
     inner: LogicalDType,
 }
