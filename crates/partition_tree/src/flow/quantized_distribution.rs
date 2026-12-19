@@ -975,17 +975,19 @@ impl<'a> QuantizedRunBatchView<'a> {
             .collect()
     }
 
+    pub(super) fn row_quantile(&self, row: usize, value: f64) -> Result<f64, PredictError> {
+        quantized_quantile_for_runs(self.resolution, self.domain, value, || {
+            Ok(self.row_runs(row).iter())
+        })
+        .map_err(PredictError::InvalidInput)
+    }
+
     pub fn quantized_quantile(&self, values: &[f64]) -> Result<Vec<f64>, PredictError> {
         self.paired_values(values, "quantile")?;
         values
             .iter()
             .enumerate()
-            .map(|(row, &value)| {
-                quantized_quantile_for_runs(self.resolution, self.domain, value, || {
-                    Ok(self.row_runs(row).iter())
-                })
-                .map_err(PredictError::InvalidInput)
-            })
+            .map(|(row, &p)| self.row_quantile(row, p))
             .collect()
     }
 }

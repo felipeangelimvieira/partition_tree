@@ -2,10 +2,11 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from numbers import Real
+from numbers import Integral, Real
 from types import MappingProxyType
 from typing import Mapping, Self
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 from pyo3_partition_tree import Domain, PTFrame, PyConditionalDistributions
@@ -18,6 +19,7 @@ class _OutputField:
     domain: Domain
     resolution: float | None
     reference_measure: str
+    dtype: pa.DataType
 
 
 def _output_schema(targets, empirical):
@@ -25,7 +27,7 @@ def _output_schema(targets, empirical):
     for name, field in targets.items():
         continuous = field.domain.kind == "continuous" and field.resolution is None
         measure = "lebesgue" if continuous and not empirical else "counting"
-        fields[name] = _OutputField(field.domain, field.resolution, measure)
+        fields[name] = _OutputField(field.domain, field.resolution, measure, field.dtype)
     return MappingProxyType(fields)
 
 
@@ -113,6 +115,27 @@ class Distribution:
         terms = event.resolve(self.schema)
         values = self.materialize()._source.probability(terms)
         return self._result({"probability": pa.array(values, type=pa.float64())})
+
+    def sample(self, n: int, seed: int | None = None) -> PTFrame:
+        """Draw n joint outcomes per row in query order with zero-based draw numbers."""
+        if isinstance(n, bool) or not isinstance(n, Integral) or n <= 0:
+            raise ValueError("n must be a positive integer")
+        if seed is not None and (
+            isinstance(seed, bool) or not isinstance(seed, Integral) or not 0 <= seed < 2**64
+        ):
+            raise ValueError("seed must be an unsigned 64-bit integer")
+        n = int(n)
+        draws = self.materialize()._source.sample(n, seed).to_arrow()
+        positions = np.arange(len(draws), dtype=np.int64)
+        columns = {"query_id": self._keys.take(positions // n), "draw": positions % n}
+        domains = {}
+        for name, field in self.schema.items():
+            values = draws.column(name)
+            if field.domain.kind == "categorical":
+                values = values.cast(field.dtype)
+                domains[name] = field.domain
+            columns[name] = values
+        return PTFrame(columns, schema=domains)
 
     def density(self, observed: PTFrame) -> PTFrame:
         """Evaluate paired joint densities or masses, matching supplied row keys."""

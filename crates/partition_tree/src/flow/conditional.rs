@@ -24,6 +24,25 @@ pub(super) enum FlowLaws {
 }
 
 impl ConditionalBatch for FlowConditionalBatch {
+    fn sample(&self, n: usize, rng: &mut rand::rngs::StdRng) -> Result<PTFrame, PredictError> {
+        use rand::Rng;
+        let mut values = Vec::with_capacity(self.len() * n);
+        for row in 0..self.len() {
+            for _ in 0..n {
+                let p = rng.random::<f64>();
+                values.push(match &self.laws {
+                    FlowLaws::Continuous(base, maps) => base.inverse(maps[row].invert(p)),
+                    FlowLaws::Quantized(batch) => batch.as_view().row_quantile(row, p)?,
+                });
+            }
+        }
+        PTFrame::from_columns([(
+            original_target_name(&self.target),
+            Arc::new(Float64Array::from(values)) as ArrayRef,
+        )])
+        .map_err(PredictError::InvalidInput)
+    }
+
     fn category_code(&self, field: &str, _label: &str) -> Result<Option<usize>, PredictError> {
         if field == self.target || field == original_target_name(&self.target) {
             Ok(None)

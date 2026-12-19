@@ -38,6 +38,13 @@ impl From<ConditionalDistributions> for PyConditionalDistributions {
 
 #[pymethods]
 impl PyConditionalDistributions {
+    #[pyo3(signature = (n, seed=None))]
+    fn sample(&self, py: Python<'_>, n: usize, seed: Option<u64>) -> PyResult<PyPTFrame> {
+        py.allow_threads(|| self.0.sample(n, seed))
+            .map(PyPTFrame::from)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
     fn probability(
         &self,
         py: Python<'_>,

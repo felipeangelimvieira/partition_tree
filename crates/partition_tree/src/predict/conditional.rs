@@ -29,6 +29,7 @@ pub trait PredictDistribution {
 pub struct ConditionalDistributions(pub(super) Box<dyn ConditionalBatch>);
 
 pub(crate) trait ConditionalBatch: Send + Sync {
+    fn sample(&self, n: usize, rng: &mut rand::rngs::StdRng) -> Result<PTFrame, PredictError>;
     fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError>;
     fn probability(&self, events: &[super::events::Event]) -> Result<Vec<f64>, PredictError>;
     fn output_names(&self) -> Vec<&str>;
@@ -195,6 +196,23 @@ pub(crate) fn query_outcomes(
 }
 
 impl ConditionalDistributions {
+    pub fn sample(&self, n: usize, seed: Option<u64>) -> Result<PTFrame, PredictError> {
+        use rand::SeedableRng;
+        if n == 0
+            || self.len().checked_mul(n).is_none_or(|count| {
+                count > (isize::MAX as usize) / std::mem::size_of::<Vec<DynValue>>()
+            })
+        {
+            return Err(PredictError::InvalidInput(
+                "sample count must be positive and fit in memory".into(),
+            ));
+        }
+        let mut rng = match seed {
+            Some(seed) => rand::rngs::StdRng::seed_from_u64(seed),
+            None => rand::rngs::StdRng::from_os_rng(),
+        };
+        self.0.sample(n, &mut rng)
+    }
     pub fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError> {
         self.0.category_code(field, label)
     }
@@ -328,6 +346,33 @@ impl GeometricDistributions {
 }
 
 impl ConditionalBatch for GeometricDistributions {
+    fn sample(&self, n: usize, rng: &mut rand::rngs::StdRng) -> Result<PTFrame, PredictError> {
+        let columns: Vec<_> = self
+            .schema
+            .axes()
+            .iter()
+            .filter(|a| a.role == AxisRole::Target)
+            .map(|a| (a.name.clone(), a.dtype, a.categories.to_vec()))
+            .collect();
+        let mut draws = Vec::with_capacity(self.len() * n);
+        for law in &self.laws {
+            use rand::Rng;
+            let cells = super::sampling::sampler(law.cells.iter().map(|cell| cell.mass))?;
+            for _ in 0..n {
+                let cell = &law.cells[rng.sample(&cells)];
+                let draw = columns
+                    .iter()
+                    .map(|(name, _, _)| {
+                        let rule = cell.target_rules.get(name).ok_or_else(invalid_region)?;
+                        super::sampling::sample_rule(rule.as_ref(), rng)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                draws.push(draw);
+            }
+        }
+        super::sampling::draw_frame(&columns, draws)
+    }
+
     fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError> {
         let axis = self
             .schema

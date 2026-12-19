@@ -390,6 +390,42 @@ impl EmpiricalDistributions {
 }
 
 impl ConditionalBatch for EmpiricalDistributions {
+    fn sample(&self, n: usize, rng: &mut rand::rngs::StdRng) -> Result<PTFrame, PredictError> {
+        use rand::Rng;
+        let columns: Vec<_> = self
+            .reference
+            .columns
+            .iter()
+            .map(|(name, dtype)| {
+                (
+                    name.clone(),
+                    *dtype,
+                    self.labels.get(name).cloned().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let mut draws = Vec::with_capacity(self.len() * n);
+        for law in &self.laws {
+            let atoms = crate::predict::sampling::sampler(
+                (0..self.reference.rows.len()).map(|index| self.mass(law, index)),
+            )?;
+            for _ in 0..n {
+                let index = rng.sample(&atoms);
+                draws.push(
+                    self.reference.rows[index]
+                        .iter()
+                        .map(|v| {
+                            v.clone().ok_or_else(|| {
+                                PredictError::InvalidInput("cannot sample missing outcome".into())
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
+            }
+        }
+        crate::predict::sampling::draw_frame(&columns, draws)
+    }
+
     fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError> {
         let (name, dtype) = self
             .reference
