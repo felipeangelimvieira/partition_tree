@@ -1,9 +1,9 @@
 use arrow_array::{ArrayRef, Float64Array};
-use partition_tree::PTFrame;
 use partition_tree::api::PredictError;
 use partition_tree::conf::target_name;
 use partition_tree::estimators::PartitionTreePredictor;
 use partition_tree::predict::{CompactRule, IntervalBatch};
+use partition_tree::{PTFrame, PredictDistribution};
 use partition_tree::{PartitionForest, PartitionTree};
 use std::sync::Arc;
 

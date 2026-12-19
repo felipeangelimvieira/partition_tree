@@ -245,25 +245,6 @@ impl BalancingPartitionTree {
         })
     }
 
-    pub fn predict_distribution(
-        &self,
-        x: &PTFrame,
-    ) -> Result<crate::ConditionalDistributions, PredictError> {
-        self.n_jobs.install(PredictError::InvalidInput, || {
-            self.fitted_parts()?;
-            let table = fitted_reference(self.target_reference.as_ref())?;
-            let laws = self.normalized_members(x, DensityRatioNormalization::Conditional)?;
-            Ok(crate::ConditionalDistributions::from_batch(
-                EmpiricalDistributions::new(
-                    table.clone(),
-                    self.cat_labels.as_ref().ok_or(PredictError::NotFitted)?,
-                    laws,
-                    self.n_jobs.clone(),
-                ),
-            ))
-        })
-    }
-
     pub fn predict_density_ratio(
         &self,
         x: &PTFrame,
@@ -437,6 +418,27 @@ fn evaluate_tree_pair_ratios(
             }
         })
         .collect()
+}
+
+impl crate::PredictDistribution for BalancingPartitionTree {
+    fn predict_distribution(
+        &self,
+        x: &PTFrame,
+    ) -> Result<crate::ConditionalDistributions, PredictError> {
+        self.n_jobs.install(PredictError::InvalidInput, || {
+            self.fitted_parts()?;
+            let table = fitted_reference(self.target_reference.as_ref())?;
+            let laws = self.normalized_members(x, DensityRatioNormalization::Conditional)?;
+            Ok(crate::ConditionalDistributions::from_batch(
+                EmpiricalDistributions::new(
+                    table.clone(),
+                    self.cat_labels.as_ref().ok_or(PredictError::NotFitted)?,
+                    laws,
+                    self.n_jobs.clone(),
+                ),
+            ))
+        })
+    }
 }
 
 impl EstimatorCapabilities for BalancingPartitionTree {

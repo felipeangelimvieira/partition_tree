@@ -1,5 +1,4 @@
 use arrow_array::{Int64Array, record_batch};
-use partition_tree::PTFrame;
 use partition_tree::artifact::{
     ArtifactMetadata, ArtifactOptions, LoadError, LoadOptions, ModelKind,
 };
@@ -7,6 +6,7 @@ use partition_tree::conf::target_name;
 use partition_tree::{
     BalancingPartitionForest, BalancingPartitionTree, LogicalDType, SplitObjective,
 };
+use partition_tree::{PTFrame, PredictDistribution};
 
 #[test]
 fn forest_file_retains_weighted_mixed_target_atoms_and_member_laws() {

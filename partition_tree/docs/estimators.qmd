@@ -15,6 +15,7 @@ same family through different prediction interfaces.
 
 | Use case | Interface | Output | Worked example |
 |---|---|---|---|
+| Query a fitted distribution directly | `partitiontree` native estimators | A lazy joint distribution for each query row | [Native predictions](api.qmd#native-predictions) |
 | Class labels | `partitiontree.sklearn` classifiers | Predicted labels and probabilities for each class | [Classification](tutorials/classification.qmd) |
 | Numeric point predictions | `partitiontree.sklearn` regressors | Conditional mean for each row | [Regression](tutorials/regression.qmd) |
 | Uncertainty and event probabilities | `partitiontree.skpro` regressors | Predictive distributions, quantiles, and intervals | [Probabilistic regression](tutorials/probabilistic_regression.qmd) |

@@ -1,7 +1,7 @@
 use arrow_array::{ArrayRef, Int64Array, record_batch};
-use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
 use partition_tree::{BalancingPartitionForest, BalancingPartitionTree};
+use partition_tree::{PTFrame, PredictDistribution};
 use std::sync::Arc;
 
 use std::collections::HashMap;

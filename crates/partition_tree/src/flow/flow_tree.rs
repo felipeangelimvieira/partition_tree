@@ -278,6 +278,38 @@ impl PreparedFlowFit {
     }
 }
 
+impl crate::PredictDistribution for FlowPartitionTree {
+    fn predict_distribution(
+        &self,
+        x: &PTFrame,
+    ) -> Result<crate::ConditionalDistributions, PredictError> {
+        use super::conditional::{FlowConditionalBatch, FlowLaws};
+        self.n_jobs.install(PredictError::InvalidInput, || {
+            let target = self.y_col.clone().ok_or(PredictError::NotFitted)?;
+            let base = self.base()?;
+            let laws = match base {
+                FlowOutcomeBase::Continuous(base) => FlowLaws::Continuous(
+                    Arc::new(base.clone()),
+                    self.ensemble_terminal_maps(x)?
+                        .into_iter()
+                        .map(Arc::new)
+                        .collect(),
+                ),
+                FlowOutcomeBase::Quantized(_) => {
+                    FlowLaws::Quantized(self.predict_quantized_proba_batch_in_pool(x)?)
+                }
+            };
+            Ok(crate::ConditionalDistributions::from_batch(
+                FlowConditionalBatch {
+                    target,
+                    dtype: base.logical_dtype(),
+                    laws,
+                },
+            ))
+        })
+    }
+}
+
 impl EstimatorCapabilities for FlowPartitionTree {
     const NAME: &'static str = "FlowPartitionTree";
     const SUPPORTED_OUTCOMES: &'static [OutcomeForm] =
@@ -1117,37 +1149,6 @@ impl FlowPartitionTree {
         predict::ensemble_terminal_maps(&self.members, &features)
     }
 
-    /// One original-outcome-scale law per query row.
-    pub fn predict_distribution(
-        &self,
-        x: &PTFrame,
-    ) -> Result<crate::ConditionalDistributions, PredictError> {
-        use super::conditional::{FlowConditionalBatch, FlowLaws};
-        self.n_jobs.install(PredictError::InvalidInput, || {
-            let target = self.y_col.clone().ok_or(PredictError::NotFitted)?;
-            let base = self.base()?;
-            let laws = match base {
-                FlowOutcomeBase::Continuous(base) => FlowLaws::Continuous(
-                    Arc::new(base.clone()),
-                    self.ensemble_terminal_maps(x)?
-                        .into_iter()
-                        .map(Arc::new)
-                        .collect(),
-                ),
-                FlowOutcomeBase::Quantized(_) => {
-                    FlowLaws::Quantized(self.predict_quantized_proba_batch_in_pool(x)?)
-                }
-            };
-            Ok(crate::ConditionalDistributions::from_batch(
-                FlowConditionalBatch {
-                    target,
-                    dtype: base.logical_dtype(),
-                    laws,
-                },
-            ))
-        })
-    }
-
     /// Paired original-scale density, with atom probability divided by bin width for quantized outcomes.
     pub fn predict_density(&self, x: &PTFrame, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.n_jobs.install(PredictError::InvalidInput, || {
@@ -1785,6 +1786,7 @@ fn take_rows(frame: &PTFrame, indices: &[usize]) -> Result<PTFrame, FitError> {
 
 #[cfg(test)]
 mod tests {
+    use crate::PredictDistribution;
     use crate::flow::test_frame::floats;
     use arrow_array::cast::AsArray;
 

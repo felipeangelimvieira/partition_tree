@@ -346,33 +346,52 @@ impl ConditionalBatch for EmpiricalDistributions {
             workers: self.workers.clone(),
         }))
     }
-    fn mean(&self) -> Result<Vec<f64>, PredictError> {
-        let (name, dtype) = self.ordered()?;
+    fn means(&self) -> Result<Vec<Vec<f64>>, PredictError> {
+        let reference = &self.reference;
+        if reference.columns.len() == 1 {
+            self.ordered()?;
+        } else if reference
+            .columns
+            .iter()
+            .any(|(_, dtype)| *dtype == LogicalDType::Categorical)
+            || reference.rows.iter().flatten().any(Option::is_none)
+        {
+            return Err(PredictError::InvalidInput(
+                "expected numeric targets without missing outcomes".into(),
+            ));
+        }
         self.workers.install(PredictError::InvalidInput, || {
-            Ok(self
-                .laws
-                .par_iter()
-                .map(|law| {
-                    if matches!(dtype, LogicalDType::QuantizedContinuous(_)) {
-                        self.reference
-                            .rows
-                            .iter()
-                            .zip(&self.reference.weights)
-                            .map(|(atom, weight)| {
-                                let Some(DynValue::Continuous(value)) = atom[0] else {
-                                    unreachable!()
-                                };
-                                self.ratio(law, atom) * weight * value
-                            })
-                            .sum()
-                    } else {
-                        law.cells()
-                            .iter()
-                            .map(|cell| {
-                                cell.normalized_ratio() * cell.reference.numeric_first_moments[name]
-                            })
-                            .sum()
-                    }
+            Ok(reference
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(index, (name, dtype))| {
+                    self.laws
+                        .par_iter()
+                        .map(|law| {
+                            if matches!(dtype, LogicalDType::QuantizedContinuous(_)) {
+                                self.reference
+                                    .rows
+                                    .iter()
+                                    .zip(&self.reference.weights)
+                                    .map(|(atom, weight)| {
+                                        let Some(DynValue::Continuous(value)) = atom[index] else {
+                                            unreachable!()
+                                        };
+                                        self.ratio(law, atom) * weight * value
+                                    })
+                                    .sum()
+                            } else {
+                                law.cells()
+                                    .iter()
+                                    .map(|cell| {
+                                        cell.normalized_ratio()
+                                            * cell.reference.numeric_first_moments[name]
+                                    })
+                                    .sum()
+                            }
+                        })
+                        .collect()
                 })
                 .collect())
         })

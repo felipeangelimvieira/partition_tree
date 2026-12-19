@@ -1,13 +1,13 @@
 #[path = "support/flow_frame.rs"]
 mod flow_frame;
 use flow_frame::floats;
-use partition_tree::PTFrame;
 use partition_tree::{
     LogicalDType,
     artifact::{ArtifactMetadata, ArtifactOptions, LoadOptions, ModelKind},
     flow::{BaseCdfKind, FlowPartitionTree},
     parallelism::WorkerBudget,
 };
+use partition_tree::{PTFrame, PredictDistribution};
 
 #[test]
 fn flow_artifacts_preserve_conditional_laws_and_attempted_scores() {

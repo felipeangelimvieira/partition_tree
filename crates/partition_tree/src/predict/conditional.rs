@@ -16,12 +16,20 @@ use crate::parallelism::WorkerBudget;
 use crate::rule::DynValue;
 use crate::rules::{ContinuousInterval, IntegerInterval, QuantizedContinuousInterval};
 
+/// Materialize one owned conditional law per complete query row, in input order.
+pub trait PredictDistribution {
+    fn predict_distribution(
+        &self,
+        query: &PTFrame,
+    ) -> Result<ConditionalDistributions, PredictError>;
+}
+
 /// A batch of conditional laws, one per feature row. Values and probabilities
 /// passed to batch operations are paired in row order.
 pub struct ConditionalDistributions(Box<dyn ConditionalBatch>);
 
 pub(crate) trait ConditionalBatch: Send + Sync {
-    fn mean(&self) -> Result<Vec<f64>, PredictError>;
+    fn means(&self) -> Result<Vec<Vec<f64>>, PredictError>;
     fn take(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError>;
     fn len(&self) -> usize;
     fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError>;
@@ -206,7 +214,14 @@ impl ConditionalDistributions {
     }
     /// Expected values for supported scalar numeric laws.
     pub fn mean(&self) -> Result<Vec<f64>, PredictError> {
-        self.0.mean()
+        let [values]: [_; 1] = self.means()?.try_into().map_err(|_| {
+            PredictError::InvalidInput("expected one ordered numeric target".into())
+        })?;
+        Ok(values)
+    }
+    /// Expected values by numeric target in fitted order, each in query order.
+    pub fn means(&self) -> Result<Vec<Vec<f64>>, PredictError> {
+        self.0.means()
     }
     /// Evaluate each law's density against its fitted reference measure.
     pub fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
@@ -244,19 +259,48 @@ impl GeometricDistributions {
 }
 
 impl ConditionalBatch for GeometricDistributions {
-    fn mean(&self) -> Result<Vec<f64>, PredictError> {
-        let (name, _) = self.ordered_target()?;
+    fn means(&self) -> Result<Vec<Vec<f64>>, PredictError> {
+        let targets: Vec<_> = self
+            .schema
+            .axes()
+            .iter()
+            .filter(|axis| axis.role == AxisRole::Target)
+            .collect();
+        if targets
+            .iter()
+            .any(|axis| axis.dtype == LogicalDType::Categorical)
+        {
+            return Err(PredictError::InvalidInput(
+                "expected numeric targets".into(),
+            ));
+        }
         self.workers.install(PredictError::InvalidInput, || {
-            self.laws
+            let values = self
+                .laws
                 .par_iter()
-                .map(|law| {
-                    law.mean_vector()
-                        .get(name)
-                        .and_then(|v| v.first())
-                        .copied()
-                        .ok_or_else(invalid_region)
+                .flat_map_iter(|law| {
+                    let row = law.mean_vector();
+                    targets.iter().map(move |axis| {
+                        row.get(&axis.name)
+                            .and_then(|v| v.first())
+                            .copied()
+                            .ok_or_else(invalid_region)
+                    })
                 })
-                .collect()
+                .collect::<Result<Vec<_>, _>>()?;
+            if targets.len() == 1 {
+                return Ok(vec![values]);
+            }
+            Ok((0..targets.len())
+                .map(|column| {
+                    values
+                        .iter()
+                        .skip(column)
+                        .step_by(targets.len())
+                        .copied()
+                        .collect()
+                })
+                .collect())
         })
     }
     fn take(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError> {

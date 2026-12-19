@@ -4,6 +4,7 @@ mod interval_batch;
 mod observations;
 use conditional::PyConditionalDistributions;
 use interval_batch::PyIntervalBatch;
+use partition_tree::PredictDistribution;
 use partition_tree::api::*;
 use partition_tree::artifact::{
     ArtifactMetadata, ArtifactOptions, ArtifactProfile, Compression, Encoding, LoadError,
@@ -768,12 +769,13 @@ pub struct PyPartitionTree {
 
 #[pymethods]
 impl PyPartitionTree {
-    #[getter]
-    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+    #[classattr]
+    fn capabilities(py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
         capabilities::<PartitionTree>(py)
     }
 
-    fn supports(&self, form: PyOutcomeForm) -> bool {
+    #[staticmethod]
+    fn supports(form: PyOutcomeForm) -> bool {
         supports::<PartitionTree>(form)
     }
 
@@ -971,7 +973,7 @@ impl PyPartitionTree {
         x: &Bound<'_, PyAny>,
     ) -> PyResult<PyConditionalDistributions> {
         let x = frame::PyPTFrame::from_data(x)?;
-        py.allow_threads(|| self.inner.predict_marginal(&x.inner, &[]))
+        py.allow_threads(|| self.inner.predict_distribution(&x.inner))
             .map(PyConditionalDistributions::from)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
@@ -1215,12 +1217,13 @@ pub struct PyPartitionForest {
 
 #[pymethods]
 impl PyPartitionForest {
-    #[getter]
-    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+    #[classattr]
+    fn capabilities(py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
         capabilities::<PartitionForest>(py)
     }
 
-    fn supports(&self, form: PyOutcomeForm) -> bool {
+    #[staticmethod]
+    fn supports(form: PyOutcomeForm) -> bool {
         supports::<PartitionForest>(form)
     }
 
@@ -1422,7 +1425,7 @@ impl PyPartitionForest {
         x: &Bound<'_, PyAny>,
     ) -> PyResult<PyConditionalDistributions> {
         let x = frame::PyPTFrame::from_data(x)?;
-        py.allow_threads(|| self.inner.predict_marginal(&x.inner, &[]))
+        py.allow_threads(|| self.inner.predict_distribution(&x.inner))
             .map(PyConditionalDistributions::from)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
@@ -1828,12 +1831,13 @@ pub struct PyBalancingPartitionTree {
 
 #[pymethods]
 impl PyBalancingPartitionTree {
-    #[getter]
-    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+    #[classattr]
+    fn capabilities(py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
         capabilities::<BalancingPartitionTree>(py)
     }
 
-    fn supports(&self, form: PyOutcomeForm) -> bool {
+    #[staticmethod]
+    fn supports(form: PyOutcomeForm) -> bool {
         supports::<BalancingPartitionTree>(form)
     }
 
@@ -2156,12 +2160,13 @@ pub struct PyBalancingPartitionForest {
 
 #[pymethods]
 impl PyBalancingPartitionForest {
-    #[getter]
-    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+    #[classattr]
+    fn capabilities(py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
         capabilities::<BalancingPartitionForest>(py)
     }
 
-    fn supports(&self, form: PyOutcomeForm) -> bool {
+    #[staticmethod]
+    fn supports(form: PyOutcomeForm) -> bool {
         supports::<BalancingPartitionForest>(form)
     }
 
@@ -2999,12 +3004,13 @@ pub struct PyFlowPartitionTree {
 
 #[pymethods]
 impl PyFlowPartitionTree {
-    #[getter]
-    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+    #[classattr]
+    fn capabilities(py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
         capabilities::<partition_tree::FlowPartitionTree>(py)
     }
 
-    fn supports(&self, form: PyOutcomeForm) -> bool {
+    #[staticmethod]
+    fn supports(form: PyOutcomeForm) -> bool {
         supports::<partition_tree::FlowPartitionTree>(form)
     }
 
