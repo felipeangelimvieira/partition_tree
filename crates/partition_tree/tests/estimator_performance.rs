@@ -4,7 +4,7 @@
 //! Balancing prediction includes constructing the law and querying its atom masses.
 //! Memory measures additional live Rust heap bytes above the start of each phase.
 use arrow_array::{ArrayRef, Float64Array, Int32Array, StringArray};
-use partition_tree::PTFrame;
+use partition_tree::{PTFrame, PredictDistribution};
 use std::sync::Arc;
 #[path = "performance/heap.rs"]
 mod heap;

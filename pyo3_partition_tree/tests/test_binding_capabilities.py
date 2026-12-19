@@ -17,11 +17,11 @@ def test_binding_capabilities_match_fit(cls):
                    if cls is pt.PyFlowPartitionTree else {}))
     forms = frozenset({pt.OutcomeForm.POINT, pt.OutcomeForm.QUANTIZED_INTERVAL})
     assert isinstance(model.capabilities.outcomes, frozenset)
-    assert model.capabilities.outcomes == forms
+    assert cls.capabilities.outcomes == model.capabilities.outcomes == forms
     for form in (pt.OutcomeForm.POINT, pt.OutcomeForm.QUANTIZED_INTERVAL,
                  pt.OutcomeForm.EXPLICIT_INTERVAL, pt.OutcomeForm.CLASS_SET,
                  pt.OutcomeForm.DISTRIBUTION):
-        assert model.supports(form) == (form in forms)
+        assert cls.supports(form) == model.supports(form) == (form in forms)
     with pytest.raises(AttributeError):
         model.capabilities.outcomes = frozenset()
     frame = pt.PTFrame({'temperature': pt.Interval([19., 20.], [20., 21.])})

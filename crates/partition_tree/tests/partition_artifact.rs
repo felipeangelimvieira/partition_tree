@@ -1,6 +1,6 @@
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
-use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
+use partition_tree::{PTFrame, PredictDistribution};
 use std::collections::HashMap;
 use std::sync::Arc;
 

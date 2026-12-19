@@ -1,6 +1,6 @@
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
-use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
+use partition_tree::{PTFrame, PredictDistribution};
 use partition_tree::{PartitionForest, PartitionTree};
 use std::sync::Arc;
 
@@ -241,5 +241,115 @@ fn quantized_laws_integrate_across_lattice_boundaries() {
 fn lattice_spacing_must_be_positive_and_finite() {
     for step in [0., -0.5, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         assert!(partition_tree::LogicalDType::quantized_continuous(step).is_err());
+    }
+}
+
+#[test]
+fn materialized_means_outlive_the_model_and_follow_query_rows() {
+    use arrow_array::cast::AsArray;
+    use partition_tree::{
+        BalancingPartitionForest, BalancingPartitionTree, ConditionalDistributions,
+        FlowPartitionTree,
+    };
+
+    fn materialize(model: &impl PredictDistribution, query: &PTFrame) -> ConditionalDistributions {
+        model.predict_distribution(query).unwrap()
+    }
+
+    fn check<M: PredictDistribution>(
+        model: M,
+        predict: impl Fn(&M, &PTFrame) -> Result<PTFrame, partition_tree::api::PredictError>,
+    ) {
+        let query = PTFrame::from_columns([(
+            "x",
+            Arc::new(Float64Array::from(vec![7., 0., 7.])) as ArrayRef,
+        )])
+        .unwrap();
+        let expected = predict(&model, &query.slice(0, 2)).unwrap();
+        let means = expected
+            .batch()
+            .column(0)
+            .as_primitive::<arrow_array::types::Float64Type>();
+        let (high, low) = (means.value(0), means.value(1));
+        assert!(high > low);
+        let batch = materialize(&model, &query);
+        drop(model);
+        drop(query);
+        assert_eq!(batch.len(), 3);
+        for (actual, expected) in batch.mean().unwrap().iter().zip([high, low, high]) {
+            assert!((actual - expected).abs() < 1e-10, "{actual} != {expected}");
+        }
+    }
+
+    let x = PTFrame::from_columns([(
+        "x",
+        Arc::new(Float64Array::from_iter_values(
+            (0..96).map(|i| (i % 8) as f64),
+        )) as ArrayRef,
+    )])
+    .unwrap();
+    let y = PTFrame::from_columns([(
+        "y",
+        Arc::new(Float64Array::from(
+            [0., 0.25, 0.25, 0.5, 0.75, 1., 0.75, 0.5].repeat(12),
+        )) as ArrayRef,
+    )])
+    .unwrap();
+    let mut tree = PartitionTree::with_defaults();
+    tree.seed = Some(23);
+    let mut forest = PartitionForest::default();
+    forest.n_estimators = 3;
+    forest.seed = Some(23);
+    check(tree.fit(&x, &y, None).unwrap(), PartitionTree::predict);
+    check(forest.fit(&x, &y, None).unwrap(), PartitionForest::predict);
+    check(
+        BalancingPartitionTree::from_bytes(
+            include_bytes!("data/artifact/balancing_tree.bin"),
+            Default::default(),
+        )
+        .unwrap(),
+        BalancingPartitionTree::predict,
+    );
+    check(
+        BalancingPartitionForest::from_bytes(
+            include_bytes!("data/artifact/balancing_forest.bin"),
+            Default::default(),
+        )
+        .unwrap(),
+        BalancingPartitionForest::predict,
+    );
+    check(
+        FlowPartitionTree::from_bytes(include_bytes!("data/artifact/flow.bin"), Default::default())
+            .unwrap(),
+        FlowPartitionTree::predict,
+    );
+}
+
+#[test]
+fn numeric_means_keep_fitted_target_order_for_joint_and_empty_batches() {
+    use arrow_array::record_batch;
+    use partition_tree::BalancingPartitionTree;
+
+    let x = PTFrame::from_batch(record_batch!(("x", Float64, [0., 0., 0., 0.])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(
+        record_batch!(
+            ("z", Float64, [10., 11., 12., 13.]),
+            ("a", Int64, [1_i64, 2, 3, 4])
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut tree = PartitionTree::with_defaults();
+    tree.max_leaves = 1;
+    tree.boundaries_expansion_factor = 0.;
+    let mut balancing = BalancingPartitionTree::default();
+    balancing.max_leaves = Some(1);
+    let tree = tree.fit(&x, &y, None).unwrap();
+    let balancing = balancing.fit(&x, &y, None).unwrap();
+    for model in [&tree as &dyn PredictDistribution, &balancing] {
+        let batch = model.predict_distribution(&x).unwrap();
+        assert_eq!(batch.means().unwrap(), [vec![11.5; 4], vec![2.5; 4]]);
+        let empty = model.predict_distribution(&x.slice(0, 0)).unwrap();
+        assert_eq!(empty.means().unwrap(), [Vec::<f64>::new(), vec![]]);
     }
 }

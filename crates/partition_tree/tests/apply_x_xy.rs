@@ -7,12 +7,12 @@
 //! caller deliberately supplies a null y.
 
 use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray};
-use partition_tree::PTFrame;
 use partition_tree::api::PredictError;
 use partition_tree::conf::target_name;
 use partition_tree::dataset_view::{DatasetView, NativeDataset};
 use partition_tree::predict::{AxisRole, CompactNode};
 use partition_tree::rule::DynValue;
+use partition_tree::{PTFrame, PredictDistribution};
 use partition_tree::{PartitionForest, PartitionTree};
 use std::collections::HashMap;
 use std::sync::Arc;

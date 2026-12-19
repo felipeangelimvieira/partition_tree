@@ -392,14 +392,6 @@ impl PartitionTree {
 
     // ── Prediction helpers ─────────────────────────────────────────────
 
-    /// Return a queryable conditional law for each complete feature row.
-    pub fn predict_distribution(
-        &self,
-        x: &PTFrame,
-    ) -> Result<crate::ConditionalDistributions, PredictError> {
-        self.predict_marginal(x, &[])
-    }
-
     /// Predict the conditional law from all leaves reachable across splits on `over`.
     pub fn predict_marginal(
         &self,
@@ -654,6 +646,15 @@ impl PartitionTree {
 // ---------------------------------------------------------------------------
 // Fitting and prediction
 // ---------------------------------------------------------------------------
+
+impl crate::PredictDistribution for PartitionTree {
+    fn predict_distribution(
+        &self,
+        x: &PTFrame,
+    ) -> Result<crate::ConditionalDistributions, PredictError> {
+        self.predict_marginal(x, &[])
+    }
+}
 
 impl EstimatorCapabilities for PartitionTree {
     const NAME: &'static str = "PartitionTree";

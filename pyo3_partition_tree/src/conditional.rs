@@ -68,6 +68,11 @@ impl PyConditionalDistributions {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
+    fn means(&self, py: Python<'_>) -> PyResult<Vec<Vec<f64>>> {
+        py.allow_threads(|| self.0.means())
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
     fn density(&self, py: Python<'_>, y: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
         let y = PyPTFrame::from_data(y)?;
         py.allow_threads(|| self.0.density(&y.inner))

@@ -2,7 +2,6 @@
 mod flow_frame;
 use arrow_array::cast::AsArray;
 use flow_frame::floats;
-use partition_tree::PTFrame;
 use partition_tree::api::PredictError;
 use partition_tree::conf::target_name;
 use partition_tree::dataset_view::{LogicalDType, NativeDataset};
@@ -14,6 +13,7 @@ use partition_tree::flow::{
 use partition_tree::rules::ContinuousInterval;
 use partition_tree::split_result::SplitKind;
 use partition_tree::x_split::XSplitBackend;
+use partition_tree::{PTFrame, PredictDistribution};
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;

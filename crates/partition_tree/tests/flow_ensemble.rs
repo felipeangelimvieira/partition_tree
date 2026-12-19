@@ -2,8 +2,8 @@
 mod flow_frame;
 use arrow_array::cast::AsArray;
 use flow_frame::floats;
-use partition_tree::PTFrame;
 use partition_tree::conf::target_name;
+use partition_tree::{PTFrame, PredictDistribution};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use partition_tree::api::{FitError, PredictError};

@@ -156,7 +156,7 @@ pub use tree_builder::{TreeBuilder, TreeBuilderConfig};
 pub use tree::{FittedNode, LeafInfo, SplitRecord, Tree};
 
 /// Prediction types: conditioned cells, piecewise distributions, and mean vectors.
-pub use predict::ConditionalDistributions;
+pub use predict::{ConditionalDistributions, PredictDistribution};
 pub use predict::{
     ConditionedCell, DensityRatioCell, MeanVector, PiecewiseConstantDistribution,
     PiecewiseDensityRatioDistribution, TargetReferenceSummary,

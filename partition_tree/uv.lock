@@ -1373,6 +1373,7 @@ dependencies = [
     { name = "polars" },
     { name = "pyarrow" },
     { name = "pyo3-partition-tree" },
+    { name = "scikit-base" },
 ]
 
 [package.optional-dependencies]
@@ -1472,6 +1473,7 @@ requires-dist = [
     { name = "pyo3-partition-tree", editable = "../pyo3_partition_tree" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.5,<9.0.0" },
     { name = "pyyaml", marker = "extra == 'docs'", specifier = ">=6.0.0" },
+    { name = "scikit-base", specifier = ">=0.13.2,<1.3" },
     { name = "scikit-learn", marker = "extra == 'sklearn'", specifier = ">=1.6.1,<2.0.0" },
     { name = "scipy", marker = "extra == 'sklearn'", specifier = ">=1.11" },
     { name = "skcausal", marker = "extra == 'skcausal'", specifier = ">=0.1.1" },

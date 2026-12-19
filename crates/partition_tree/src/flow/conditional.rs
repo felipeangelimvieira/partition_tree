@@ -31,14 +31,15 @@ impl ConditionalBatch for FlowConditionalBatch {
         }
     }
 
-    fn mean(&self) -> Result<Vec<f64>, PredictError> {
-        match &self.laws {
-            FlowLaws::Continuous(base, maps) => Ok(maps
+    fn means(&self) -> Result<Vec<Vec<f64>>, PredictError> {
+        let values = match &self.laws {
+            FlowLaws::Continuous(base, maps) => maps
                 .iter()
                 .map(|map| terminal_map_mean(base, map))
-                .collect()),
-            FlowLaws::Quantized(batch) => batch.means(),
-        }
+                .collect(),
+            FlowLaws::Quantized(batch) => batch.means()?,
+        };
+        Ok(vec![values])
     }
 
     fn take(&self, indices: &[usize]) -> Result<crate::ConditionalDistributions, PredictError> {
@@ -135,6 +136,7 @@ impl ConditionalBatch for FlowConditionalBatch {
 
 #[cfg(test)]
 mod target_names {
+    use crate::PredictDistribution;
     use crate::flow::test_frame::floats;
     use arrow_array::cast::AsArray;
 

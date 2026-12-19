@@ -22,27 +22,19 @@ pub trait MarginalPredict {
     ) -> Result<ConditionalDistributions, PredictError>;
 }
 
-macro_rules! marginal_predict {
-    ($($model:ty),+) => {$(
-        impl MarginalPredict for $model {
-            fn predict_marginal_with_reference(
-                &self, x: &PTFrame, over: &[String], reference: &PTFrame, weights: Option<&[f64]>,
-            ) -> Result<ConditionalDistributions, PredictError> {
-                let plan = MarginalReference::new(x, over, reference, weights)?;
-                let laws = self.predict_distribution(&plan.features)?;
-                Ok(laws.from_normalized_groups(plan.groups, plan.query_groups))
-            }
-        }
-    )+};
+impl<T: super::PredictDistribution + ?Sized> MarginalPredict for T {
+    fn predict_marginal_with_reference(
+        &self,
+        x: &PTFrame,
+        over: &[String],
+        reference: &PTFrame,
+        weights: Option<&[f64]>,
+    ) -> Result<ConditionalDistributions, PredictError> {
+        let plan = MarginalReference::new(x, over, reference, weights)?;
+        let laws = self.predict_distribution(&plan.features)?;
+        Ok(laws.from_normalized_groups(plan.groups, plan.query_groups))
+    }
 }
-
-marginal_predict!(
-    crate::PartitionTree,
-    crate::PartitionForest,
-    crate::BalancingPartitionTree,
-    crate::BalancingPartitionForest,
-    crate::FlowPartitionTree
-);
 
 struct Mixtures {
     components: Arc<ConditionalDistributions>,
@@ -213,14 +205,20 @@ impl ConditionalBatch for Mixtures {
         ))
     }
 
-    fn mean(&self) -> Result<Vec<f64>, PredictError> {
-        let means = self.components.mean()?;
-        let grouped: Vec<f64> = self
-            .groups
-            .iter()
-            .map(|group| weighted_average(group, group.iter().map(|&(i, _)| means[i])))
-            .collect();
-        Ok(self.rows.iter().map(|&g| grouped[g]).collect())
+    fn means(&self) -> Result<Vec<Vec<f64>>, PredictError> {
+        Ok(self
+            .components
+            .means()?
+            .into_iter()
+            .map(|means| {
+                let grouped: Vec<f64> = self
+                    .groups
+                    .iter()
+                    .map(|group| weighted_average(group, group.iter().map(|&(i, _)| means[i])))
+                    .collect();
+                self.rows.iter().map(|&g| grouped[g]).collect()
+            })
+            .collect())
     }
 
     fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
