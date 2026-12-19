@@ -16,6 +16,7 @@ from partitiontree._marginal import ReferenceClassifierMixin, ReferenceRegressor
 from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
 from partitiontree._partition_pickle import PartitionArtifactMixin
 from partitiontree.utils import (
+    _validate_outcome_frames,
     _named_features,
     _in_fitted_column_order,
     _prepare_marginal_features,
@@ -316,6 +317,7 @@ class _OrdinaryRegressor(ReferenceRegressorMixin, PartitionArtifactMixin, Regres
 
 
 class PartitionTreeClassifier(_OrdinaryClassifier):
+    _native_estimator = PyPartitionTree
 
     _artifact_adapter = "sklearn.tree.classifier"
     _artifact_backend = "partition_tree_"
@@ -464,6 +466,7 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         self : PartitionTreeClassifier
             Fitted estimator.
         """
+        _validate_outcome_frames(self, y)
         sample_weights = _resolve_sample_weights(sample_weight, sample_weights)
         X = _named_features(X)
         if y is None:
@@ -581,6 +584,7 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
 
 
 class PartitionForestClassifier(_OrdinaryClassifier):
+    _native_estimator = PyPartitionForest
 
     _artifact_adapter = "sklearn.forest.classifier"
     _artifact_backend = "partition_forest_"
@@ -725,6 +729,7 @@ class PartitionForestClassifier(_OrdinaryClassifier):
         self : PartitionForestClassifier
             Fitted estimator.
         """
+        _validate_outcome_frames(self, y)
         sample_weights = _resolve_sample_weights(sample_weight, sample_weights)
         X = _named_features(X)
         if y is None:
@@ -810,6 +815,7 @@ class PartitionForestClassifier(_OrdinaryClassifier):
 
 
 class PartitionTreeRegressor(_OrdinaryRegressor):
+    _native_estimator = PyPartitionTree
 
     _artifact_adapter = "sklearn.tree.regressor"
     _artifact_backend = "partition_tree_"
@@ -952,6 +958,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         self : PartitionTreeRegressor
             Fitted estimator.
         """
+        _validate_outcome_frames(self, y)
         sample_weights = _resolve_sample_weights(sample_weight, sample_weights)
         X, y = validate_data(
             self, _named_features(X), y, accept_sparse=False, multi_output=True, skip_check_array=True
@@ -1011,6 +1018,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
 
 
 class PartitionForestRegressor(_OrdinaryRegressor):
+    _native_estimator = PyPartitionForest
 
     _artifact_adapter = "sklearn.forest.regressor"
     _artifact_backend = "partition_tree_"
@@ -1158,6 +1166,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         self : PartitionForestRegressor
             Fitted estimator.
         """
+        _validate_outcome_frames(self, y)
         sample_weights = _resolve_sample_weights(sample_weight, sample_weights)
         X, y = validate_data(
             self, _named_features(X), y, accept_sparse=False, multi_output=True, skip_check_array=True

@@ -78,6 +78,51 @@ and category values. Marginal laws accept original treatment values for
 `density` and `probability_mass`, including nullable Booleans. Selecting or
 mixing marginal laws preserves this input contract.
 
+### Outcome capabilities
+
+The native bindings expose the Rust outcome support declarations through
+`supports(form)` and the read-only `capabilities.outcomes` frozenset. These
+capabilities are available before fitting and remain the same after fitting.
+
+| Native estimator | Points | Quantized intervals | Explicit intervals | Class sets | Stored distributions |
+| --- | --- | --- | --- | --- | --- |
+| `PyPartitionTree` | Yes | Yes | Reject | Reject | Reject |
+| `PyPartitionForest` | Yes | Yes | Reject | Reject | Reject |
+| `PyBalancingPartitionTree` | Yes | Yes | Reject | Reject | Reject |
+| `PyBalancingPartitionForest` | Yes | Yes | Reject | Reject | Reject |
+| `PyFlowPartitionTree` | Yes | Yes | Reject | Reject | Reject |
+
+Support describes an outcome's observation form. The estimator also checks its
+domain, bounds and number of outcomes. Feature and treatment roles have their
+own validation. Explicit intervals are invalid as features and treatments.
+Class sets and distributions can be stored in a `PTFrame` and are rejected as
+training outcomes. Classifier adapters accept individual class labels,
+including numeric labels, and preserve their categorical meaning during
+automatic quantization.
+
+An explicit interval remains explicit when every row is a closed singleton.
+Equal-width ranges also remain explicit. A quantized interval requires an
+explicit measurement grid. See [Prepare data with PTFrame](data.qmd) for
+constructing these observations.
+
+```python
+import partitiontree as pt
+from pyo3_partition_tree import PyPartitionTree
+
+tree = PyPartitionTree()
+assert tree.supports(pt.OutcomeForm.QUANTIZED_INTERVAL)
+assert not tree.supports(pt.OutcomeForm.EXPLICIT_INTERVAL)
+assert tree.capabilities.outcomes == frozenset({
+    pt.OutcomeForm.POINT,
+    pt.OutcomeForm.QUANTIZED_INTERVAL,
+})
+```
+
+Every outcome column in training and supplied validation data is checked before
+fitting. Unsupported forms raise a public `ValueError` identifying the estimator,
+the public field name, the received form and the supported forms. A failed refit
+preserves the previously fitted model.
+
 ### Growth and sampling
 
 - `split_selection="max_gain"` chooses the highest admitted gain at each leaf.

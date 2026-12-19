@@ -638,3 +638,10 @@ def _prepare_density_feature_prediction_data(X, X_category_metadata):
     X_df = X if isinstance(X, (pd.DataFrame, PTFrame)) else _preprocess_X(X, X_category_metadata)
     features, _ = _density_frame(X_df, X_category_metadata)
     return features
+
+
+def _validate_outcome_frames(estimator, y, *, y_val=None, role="target"):
+    """Check native observation semantics before framework scalar conversion."""
+    for frame, frame_role in ((y, role), (y_val, "validation target")):
+        if isinstance(frame, PTFrame):
+            estimator._native_estimator._validate_outcomes(frame, role=frame_role)

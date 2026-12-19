@@ -9,6 +9,7 @@ wrapped in a :class:`QuantizedDistribution`.
 
 from __future__ import annotations
 
+
 from collections.abc import Mapping
 from typing import Optional
 
@@ -24,6 +25,7 @@ from partitiontree.skpro._marginal import ReferenceMarginalMixin
 from partitiontree.skpro.distribution import IntervalDistribution
 from partitiontree.skpro.quantized_distribution import QuantizedDistribution
 from partitiontree.utils import (
+    _validate_outcome_frames,
     _call_with_pyo3_panic_translation,
     _named_features,
     _prepare_regression_features,
@@ -52,6 +54,8 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
     >>> law.mean().shape
     (4, 1)
     """
+
+    _native_estimator = PyFlowPartitionTree
 
     _artifact_adapter = "skpro.flow.regressor"
     _artifact_backend = "partition_tree_"
@@ -380,6 +384,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         try:
             if X_val is None and y_val is None:
                 return super().fit(X, y, C=C)
+            _validate_outcome_frames(self, y, y_val=y_val)
             if X_val is None or y_val is None:
                 raise ValueError("X_val and y_val must both be provided")
             checked = self._check_X_y(X, y, C, return_metadata=True)

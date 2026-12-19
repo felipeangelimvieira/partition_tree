@@ -63,6 +63,8 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
     (4, 1)
     """
 
+    _native_estimator = PyPartitionTree
+
     _artifact_adapter = "skpro.tree.regressor"
     _artifact_backend = "partition_tree_"
 
@@ -366,6 +368,8 @@ class PartitionForestRegressor(_OrdinaryRegressor):
     >>> law.mean().shape
     (4, 1)
     """
+
+    _native_estimator = PyPartitionForest
 
     _artifact_adapter = "skpro.forest.regressor"
     _artifact_backend = "partition_forest_"
