@@ -108,10 +108,14 @@ fn explicit_field_meaning_is_checked_before_training() {
     let mixed = source
         .with_field_metadata(
             "visits",
-            HashMap::from([(
-                "pt.reference_measure".into(),
-                "lebesgue_plus_zero_atom".into(),
-            )]),
+            HashMap::from([
+                ("pt.logical_dtype".into(), "continuous".into()),
+                (
+                    "pt.reference_measure".into(),
+                    "lebesgue_plus_zero_atom".into(),
+                ),
+                ("pt.atom_weight".into(), "1".into()),
+            ]),
         )
         .unwrap();
     assert!(

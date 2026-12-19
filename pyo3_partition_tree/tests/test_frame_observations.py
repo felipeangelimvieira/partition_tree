@@ -70,7 +70,7 @@ def test_stored_native_predictions_outlive_the_model(quantized):
     frame = PTFrame.from_observations("law", "piecewise", [None, source])
     del source, model
     batch = frame.to_arrow().take(pa.array([1, 0]))
-    restored, missing = PTFrame.from_data(batch).observations("law")
+    restored, missing = PTFrame(batch).observations("law")
     assert missing is None
     assert (restored.quantized_mass_segments() if quantized else restored.pdf_segments()) == segments
     assert restored.mean() == mean
@@ -80,6 +80,6 @@ def test_stored_native_predictions_outlive_the_model(quantized):
 def test_malformed_piecewise_bytes_raise_field_error():
     field = pa.field("law", pa.large_binary(), metadata={b"pt.observation": b"piecewise"})
     payloads = pa.array([b"bad"], type=pa.large_binary())
-    frame = PTFrame.from_data(pa.record_batch([payloads], schema=pa.schema([field])))
+    frame = PTFrame(pa.record_batch([payloads], schema=pa.schema([field])))
     with pytest.raises(ValueError, match="law"):
         frame.observations("law")

@@ -5,8 +5,8 @@ Python bindings for the Rust Partition Tree estimators. Construct a reusable Rus
 ```python
 from pyo3_partition_tree import PTFrame, PyPartitionTree
 
-X = PTFrame.from_data({"feature": [0.0, 1.0, 2.0, 3.0]})
-y = PTFrame.from_data({"target": [0.0, 1.0, 2.0, 3.0]})
+X = PTFrame({"feature": [0.0, 1.0, 2.0, 3.0]})
+y = PTFrame({"target": [0.0, 1.0, 2.0, 3.0]})
 model = PyPartitionTree(max_leaves=2)
 model.fit(X, y)
 means = model.predict(X).to_arrow().column("target")

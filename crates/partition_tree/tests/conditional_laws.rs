@@ -42,17 +42,15 @@ fn integer_laws_evaluate_real_thresholds_and_assign_mass_only_to_atoms() {
         .unwrap();
     for (logical_dtype, reference_measure) in [("integer", "lebesgue"), ("continuous", "counting")]
     {
-        let invalid = queries
-            .with_field_metadata(
-                "y",
-                [
-                    ("pt.logical_dtype".into(), logical_dtype.into()),
-                    ("pt.reference_measure".into(), reference_measure.into()),
-                ]
-                .into(),
-            )
-            .unwrap();
-        assert!(law.cdf(&invalid).is_err());
+        let invalid = queries.with_field_metadata(
+            "y",
+            [
+                ("pt.logical_dtype".into(), logical_dtype.into()),
+                ("pt.reference_measure".into(), reference_measure.into()),
+            ]
+            .into(),
+        );
+        assert!(invalid.is_err());
     }
     for (key, value) in [
         ("pt.logical_dtype", "integer"),

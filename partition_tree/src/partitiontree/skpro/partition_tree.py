@@ -311,7 +311,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             )
         y_df.columns = self._y_columns
         y_processed, _ = _preprocess_y(y_df)
-        targets = PTFrame.from_data(y_processed.astype(float))
+        targets = PTFrame(y_processed.astype(float))
         return _call_with_pyo3_panic_translation(
             self.partition_tree_.apply_xy, features, targets
         )

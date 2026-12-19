@@ -62,7 +62,7 @@ class ConditionalDistribution(BaseDistribution):
         return values.item() if self.scalar else values.reshape(-1, 1)
 
     def _query(self, method, x):
-        values = PTFrame.from_data({self.target_name: self._values(x)})
+        values = PTFrame({self.target_name: self._values(x)})
         return self._output(getattr(self.batch, method)(values))
 
     def _pdf(self, x):

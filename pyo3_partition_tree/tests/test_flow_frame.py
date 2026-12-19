@@ -4,8 +4,8 @@ from pyo3_partition_tree import PTFrame, PyFlowPartitionTree
 
 
 def test_native_flow_uses_fitted_domains_for_validation_and_prediction():
-    x = PTFrame.from_data({"group": ["A", "B"] * 8, "amount": list(range(16))})
-    y = PTFrame.from_data({"cost": [float(i % 4) for i in range(16)]}).with_field(
+    x = PTFrame({"group": ["A", "B"] * 8, "amount": list(range(16))})
+    y = PTFrame({"cost": [float(i % 4) for i in range(16)]}).with_field(
         "cost", logical_dtype="quantized_continuous", resolution=1.0,
     )
     model = PyFlowPartitionTree(n_rounds=2, seed=7)

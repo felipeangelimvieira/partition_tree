@@ -40,8 +40,8 @@ For sklearn classification, pass a one-dimensional vector of class labels. For n
 from partitiontree import PTFrame
 from pyo3_partition_tree import PyPartitionTree
 
-features = PTFrame.from_data({"dose": [0.0, 0.5, None, 1.5]})
-targets = PTFrame.from_data({"score": [0.0, 1.0, 2.0, 3.0]})
+features = PTFrame({"dose": [0.0, 0.5, None, 1.5]})
+targets = PTFrame({"score": [0.0, 1.0, 2.0, 3.0]})
 features = features.with_field(
     "dose", logical_dtype="quantized_continuous", resolution=0.5
 )
@@ -53,6 +53,20 @@ means = model.predict(features).to_arrow().column("score")
 Use `select` to project named columns, `rename` to change a name, and `take` to gather rows. Field metadata survives these operations. `with_field` returns a new frame and shares the value buffers. Supported logical dtypes are `continuous`, `integer`, `categorical` and `quantized_continuous`. Reference measures include `lebesgue`, `counting`, and `lebesgue_plus_zero_atom` with a positive finite `atom_weight`. Estimators check that they implement the declared measure before fitting.
 
 For uncertain observations, use `PTFrame.from_observations(name, kind, rows)`. A `range` records lower and upper bounds and whether each is closed. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. This release supports lossless storage and interchange of uncertain observations. Training and prediction require point-valued inputs.
+
+Whole-degree readings can have integer storage and a continuous domain.
+
+```python
+import partitiontree as pt
+
+readings = pt.PTFrame({"temperature": [20, 21, 22]},
+                      schema={"temperature": pt.Domain.continuous()})
+readings.schema["temperature"].domain.kind  # "continuous"
+```
+
+`PTFrame` snapshots external buffers. Its read-only ordered `schema` preserves
+Arrow storage types and field semantics through selection, renaming and row gathering.
+Schema declarations may cover only selected columns. The other domains are inferred.
 
 ## Distinguish categories from measurements
 

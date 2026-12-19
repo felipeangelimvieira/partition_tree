@@ -92,8 +92,8 @@ def test_reference_matches_numeric_dictionary_labels_to_numeric_values():
     codes = pa.array([0, 1], type=pa.int32())
     labels = pa.array([base + 1, base + 2], type=pa.int64())
     category = pa.DictionaryArray.from_arrays(codes, labels)
-    reference = pt.PTFrame.from_data({"group": category, "route": [0.0, 1.0]})
-    query = pt.PTFrame.from_data({"group": [base + 2, base + 1]})
+    reference = pt.PTFrame({"group": category, "route": [0.0, 1.0]})
+    query = pt.PTFrame({"group": [base + 2, base + 1]})
     from pyo3_partition_tree.pyo3_partition_tree import _marginal_reference
 
     selected, groups, query_groups = _marginal_reference(query, ["route"], reference, None)

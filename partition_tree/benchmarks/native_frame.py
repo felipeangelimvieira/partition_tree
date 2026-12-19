@@ -40,13 +40,13 @@ def benchmark(case, workers):
                    boundaries_expansion_factor=0.1, min_samples_xy=1., min_samples_y=0.,
                    min_samples_x=0., min_gain=0.)
     warmup = PyPartitionForest(**options)
-    warmup.fit(PTFrame.from_data(x.slice(0, 128)), PTFrame.from_data(y.slice(0, 128)))
-    warmup.predict(PTFrame.from_data(x.slice(0, 20)))
+    warmup.fit(PTFrame(x.slice(0, 128)), PTFrame(y.slice(0, 128)))
+    warmup.predict(PTFrame(x.slice(0, 20)))
     samples = {"construct": [], "fit": [], "construct_and_fit": [], "predict": []}
     for _ in range(4):
         model = PyPartitionForest(**options)
         start = clock()
-        features, target = PTFrame.from_data(x), PTFrame.from_data(y)
+        features, target = PTFrame(x), PTFrame(y)
         prepared = clock()
         model.fit(features, target)
         fitted = clock()

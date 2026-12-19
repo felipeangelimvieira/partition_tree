@@ -102,33 +102,11 @@ impl NativeColumn {
     ) -> Result<Self, String> {
         let metadata = field.metadata();
         let physical = data.data_type();
-        let inferred = match physical {
-            DataType::Null | DataType::Float16 | DataType::Float32 | DataType::Float64 => {
-                LogicalDType::Continuous
-            }
-            dt if dt.is_integer() => LogicalDType::Integer,
-            DataType::Utf8
-            | DataType::LargeUtf8
-            | DataType::Utf8View
-            | DataType::Dictionary(_, _)
-            | DataType::Boolean => LogicalDType::Categorical,
-            dt => return Err(format!("unsupported scalar type {dt:?}")),
-        };
-        let declared = match metadata.get("pt.logical_dtype").map(String::as_str) {
-            None => None,
-            Some("continuous") => Some(LogicalDType::Continuous),
-            Some("categorical") => Some(LogicalDType::Categorical),
-            Some("integer") => Some(LogicalDType::Integer),
-            Some("quantized_continuous") => {
-                let width = metadata
-                    .get("pt.resolution")
-                    .ok_or("missing quantization resolution")?
-                    .parse::<f64>()
-                    .map_err(|_| "invalid quantization resolution")?;
-                Some(LogicalDType::quantized_continuous(width)?)
-            }
-            Some(other) => return Err(format!("unknown logical dtype {other:?}")),
-        };
+        let semantics = crate::frame::FieldSemantics::decode(field)?;
+        let inferred = semantics
+            .domain
+            .ok_or_else(|| format!("unsupported scalar type {physical:?}"))?;
+        let declared = semantics.declared.then_some(inferred);
         let dtype = required.or(declared).unwrap_or_else(|| {
             if labels.is_some() {
                 LogicalDType::Categorical

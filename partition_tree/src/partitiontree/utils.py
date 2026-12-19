@@ -378,7 +378,7 @@ def _feature_frame(data, metadata=None):
     if isinstance(data, PTFrame):
         return data
     prepared = _preprocess_X(data, metadata)
-    return PTFrame.from_data(prepared)
+    return PTFrame(prepared)
 
 
 def _prepare_regression_training_data(X, y, dtype_overrides=None):
@@ -400,7 +400,7 @@ def _prepare_regression_training_data(X, y, dtype_overrides=None):
         target_input_names = _target_override_names(y, y_columns)
         y_df, _ = _preprocess_y(y_df)
         y_df = y_df.astype(float)
-        targets = PTFrame.from_data(y_df)
+        targets = PTFrame(y_df)
         for name, (_, values) in zip(target_input_names, y_df.items(), strict=True):
             if values.nunique(dropna=True) == 1:
                 raise ValueError(f"Training outcome column {name!r} is constant. Expected at least two distinct values.")
@@ -414,7 +414,7 @@ def _prepare_regression_training_data(X, y, dtype_overrides=None):
         prepared = _preprocess_X(data)
         categories = {key: values.cat.categories.tolist() for key, values in prepared.items()
                       if isinstance(values.dtype, pd.CategoricalDtype)}
-        features = PTFrame.from_data(prepared)
+        features = PTFrame(prepared)
 
     resolved = _resolve_dtype_overrides(dtype_overrides, prepared, y_df, target_input_names)
     if not isinstance(X, PTFrame):
@@ -461,7 +461,7 @@ def _prepare_marginal_features(X, over, metadata, prepare_features):
         if len(set(names)) != len(names):
             raise ValueError("observed feature names must be unique")
         if not names:
-            return PTFrame.from_data(X), X.index, over
+            return PTFrame(X), X.index, over
         metadata = {name: values for name, values in (metadata or {}).items() if name in names}
     features = prepare_features(X, metadata)
     index = X.index if isinstance(X, pd.DataFrame) else pd.RangeIndex(features.height)
@@ -482,7 +482,7 @@ def _prepare_regression_validation_data(X, y, y_columns, categorical_metadata):
     y_df.columns = y_columns
     return (
         _prepare_regression_features(X, categorical_metadata),
-        PTFrame.from_data(y_df.astype(float)),
+        PTFrame(y_df.astype(float)),
     )
 
 
@@ -562,7 +562,7 @@ def _density_frame(
         categories = prepared[column].cat.categories
         if not pd.api.types.is_bool_dtype(categories.dtype):
             prepared[column] = prepared[column].cat.rename_categories(str)
-    return PTFrame.from_data(prepared), categories_map
+    return PTFrame(prepared), categories_map
 
 
 def _resolve_density_dtype_overrides(

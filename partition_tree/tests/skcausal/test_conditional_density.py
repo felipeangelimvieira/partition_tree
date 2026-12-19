@@ -125,8 +125,8 @@ def test_treatment_density_preserves_measure_under_constant_categories(
 def test_native_conditional_predictions_keep_treatment_resolution(family, params):
     from partitiontree import PTFrame
 
-    features = PTFrame.from_data({"x": [0., 1., 2., 3.] * 8})
-    targets = PTFrame.from_data({"dose": [0., .5, 1., 1.5] * 8}).with_field(
+    features = PTFrame({"x": [0., 1., 2., 3.] * 8})
+    targets = PTFrame({"dose": [0., .5, 1., 1.5] * 8}).with_field(
         "dose", logical_dtype="quantized_continuous", resolution=.5
     )
     regressor = getattr(skpro, family + "Regressor")(**params, random_state=5)
