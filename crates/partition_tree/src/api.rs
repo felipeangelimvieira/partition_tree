@@ -1,5 +1,77 @@
+use crate::{PTFrame, frame::FieldSemantics};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutcomeForm {
+    Point,
+    QuantizedInterval,
+    ExplicitInterval,
+    ClassSet,
+    Distribution,
+}
+
+impl std::fmt::Display for OutcomeForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Point => "a point",
+            Self::QuantizedInterval => "a quantized interval",
+            Self::ExplicitInterval => "an explicit interval",
+            Self::ClassSet => "a class set",
+            Self::Distribution => "a distribution",
+        })
+    }
+}
+
+pub trait EstimatorCapabilities {
+    const NAME: &'static str;
+    const SUPPORTED_OUTCOMES: &'static [OutcomeForm];
+
+    fn supports(form: OutcomeForm) -> bool {
+        Self::SUPPORTED_OUTCOMES.contains(&form)
+    }
+
+    fn validate_outcome(column: &str, form: OutcomeForm) -> Result<(), FitError> {
+        Self::validate_outcome_for(column, form, "target")
+    }
+
+    fn validate_outcome_for(
+        column: &str,
+        form: OutcomeForm,
+        role: &'static str,
+    ) -> Result<(), FitError> {
+        if Self::supports(form) {
+            return Ok(());
+        }
+        Err(FitError::UnsupportedOutcome {
+            estimator: Self::NAME,
+            role,
+            column: column.to_owned(),
+            received: form,
+            supported: Self::SUPPORTED_OUTCOMES,
+        })
+    }
+
+    fn validate_outcomes(frame: &PTFrame) -> Result<(), FitError> {
+        Self::validate_outcomes_for(frame, "target")
+    }
+
+    fn validate_outcomes_for(frame: &PTFrame, role: &'static str) -> Result<(), FitError> {
+        for field in frame.batch().schema().fields() {
+            let semantics = FieldSemantics::decode(field).map_err(FitError::InvalidInput)?;
+            Self::validate_outcome_for(field.name(), semantics.outcome_form(), role)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub enum FitError {
+    UnsupportedOutcome {
+        estimator: &'static str,
+        role: &'static str,
+        column: String,
+        received: OutcomeForm,
+        supported: &'static [OutcomeForm],
+    },
     InvalidInput(String),
     Numerical(String),
 }
@@ -26,6 +98,20 @@ impl PredictError {
 impl FitError {
     pub fn to_string(&self) -> String {
         match self {
+            FitError::UnsupportedOutcome {
+                estimator,
+                role,
+                column,
+                received,
+                supported,
+            } => format!(
+                "{estimator} cannot fit {role} '{column}' supplied as {received}. Expected {}.",
+                supported
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            ),
             FitError::InvalidInput(msg) => format!("Invalid input: {}", msg),
             FitError::Numerical(msg) => format!("Numerical error: {}", msg),
         }

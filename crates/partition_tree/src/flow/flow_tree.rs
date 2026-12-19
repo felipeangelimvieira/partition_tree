@@ -12,7 +12,7 @@ use rand::rngs::StdRng;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::api::{FitError, PredictError};
+use crate::api::{EstimatorCapabilities, FitError, OutcomeForm, PredictError};
 
 use crate::binning::{default_max_bins, validate_max_bins};
 use crate::conf::{original_target_name, target_name};
@@ -276,6 +276,12 @@ impl PreparedFlowFit {
             resolved_seed: self.resolved_seed,
         }
     }
+}
+
+impl EstimatorCapabilities for FlowPartitionTree {
+    const NAME: &'static str = "FlowPartitionTree";
+    const SUPPORTED_OUTCOMES: &'static [OutcomeForm] =
+        &[OutcomeForm::Point, OutcomeForm::QuantizedInterval];
 }
 
 impl FlowPartitionTree {
@@ -752,6 +758,10 @@ impl FlowPartitionTree {
         y: &PTFrame,
         external: Option<(&PTFrame, &PTFrame)>,
     ) -> Result<(), FitError> {
+        Self::validate_outcomes(y)?;
+        if let Some((_, y_val)) = external {
+            Self::validate_outcomes_for(y_val, "validation target")?;
+        }
         self.n_jobs
             .clone()
             .install(FitError::InvalidInput, || self.fit_in_pool(x, y, external))
@@ -1018,6 +1028,7 @@ fn validate_prediction_outcomes(
 
 fn contextualize_member_error(member_index: usize, error: FitError) -> FitError {
     match error {
+        error @ FitError::UnsupportedOutcome { .. } => error,
         FitError::InvalidInput(message) => {
             FitError::InvalidInput(format!("flow member {member_index}: {message}"))
         }

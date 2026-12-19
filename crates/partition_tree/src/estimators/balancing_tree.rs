@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::PTFrame;
-use crate::api::{FitError, PredictError};
+use crate::api::{EstimatorCapabilities, FitError, OutcomeForm, PredictError};
 use serde::{Deserialize, Serialize};
 
 use crate::balancing::{
@@ -439,6 +439,12 @@ fn evaluate_tree_pair_ratios(
         .collect()
 }
 
+impl EstimatorCapabilities for BalancingPartitionTree {
+    const NAME: &'static str = "BalancingPartitionTree";
+    const SUPPORTED_OUTCOMES: &'static [OutcomeForm] =
+        &[OutcomeForm::Point, OutcomeForm::QuantizedInterval];
+}
+
 impl BalancingPartitionTree {
     pub fn fit(
         &mut self,
@@ -446,6 +452,7 @@ impl BalancingPartitionTree {
         y: &PTFrame,
         weights: Option<&[f64]>,
     ) -> Result<Self, FitError> {
+        Self::validate_outcomes(y)?;
         self.n_jobs
             .install(FitError::InvalidInput, || self.fit_in_pool(x, y, weights))
     }
