@@ -52,7 +52,7 @@ means = model.predict(features).to_arrow().column("score")
 
 Use `select` to project named columns, `rename` to change a name, and `take` to gather rows. Field metadata survives these operations. `with_field` returns a new frame and shares the value buffers. Supported logical dtypes are `continuous`, `integer`, `categorical` and `quantized_continuous`. Reference measures include `lebesgue`, `counting`, and `lebesgue_plus_zero_atom` with a positive finite `atom_weight`. Estimators check that they implement the declared measure before fitting.
 
-For uncertain observations, use `PTFrame.from_observations(name, kind, rows)`. A `range` records lower and upper bounds and whether each is closed. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. This release supports lossless storage and interchange of uncertain observations. Training and prediction require point-valued inputs.
+For interval observations, use `pt.Interval` inside a frame mapping. For class sets and piecewise distributions, use `PTFrame.from_observations(name, kind, rows)`. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. This release supports lossless storage and interchange of uncertain observations. Training and prediction require point-valued inputs.
 
 Whole-degree readings can have integer storage and a continuous domain.
 
@@ -67,6 +67,40 @@ readings.schema["temperature"].domain.kind  # "continuous"
 `PTFrame` snapshots external buffers. Its read-only ordered `schema` preserves
 Arrow storage types and field semantics through selection, renaming and row gathering.
 Schema declarations may cover only selected columns. The other domains are inferred.
+
+### Explicit intervals
+
+Construct bounds by row position, or supply an Arrow struct containing `low`,
+`high`, `lower_closed` and `upper_closed`. A struct supplies its own closures
+and parent null mask. Two missing bounds make a missing observation.
+
+```{python}
+import partitiontree as pt
+
+ranges = pt.PTFrame({
+    "temperature": pt.Interval([4., 6., None], [4., 8., None],
+                               closed=["both", "right", "left"])
+})
+bounds = ranges.intervals("temperature")
+restored = pt.PTFrame({"temperature": pt.Interval(bounds)})
+counts = pt.PTFrame({"visits": pt.Interval([1], [3], closed="both")},
+                    schema={"visits": pt.Domain.integer()})
+```
+
+Intervals default to a continuous domain, preserving endpoint storage precision.
+An integer domain requires at least one integer between the stated limits.
+Only open outward infinities are valid unbounded limits. Plain structs remain
+ordinary data unless their field schema explicitly marks interval observations.
+
+```{python}
+import matplotlib.pyplot as plt
+
+preview = ranges.take([0, 1]).intervals("temperature")
+fig, ax = plt.subplots()
+ax.hlines(range(len(preview)), preview.field("low").to_numpy(),
+          preview.field("high").to_numpy())
+ax.set_xlabel("temperature")
+```
 
 ## Distinguish categories from measurements
 
