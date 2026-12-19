@@ -11,6 +11,8 @@ from partitiontree.utils import (
     _call_with_pyo3_panic_translation,
     _coerce_target_dataframe,
     _prepare_regression_training_data,
+    _apply_frame_domains,
+    _frame_domains,
     _prepare_regression_features,
     _preprocess_X,
     _preprocess_y,
@@ -189,7 +191,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
     def _max_depth(self):
         return self.max_depth if self.max_depth is not None else int(1e6)
 
-    def _make_backend(self, n_rows, resolved_dtype_overrides):
+    def _make_backend(self, n_rows, resolved_dtype_overrides=None):
         return _call_with_pyo3_panic_translation(
             PyPartitionTree,
             col_subsample_per_node=self.col_subsample_per_node,
@@ -240,10 +242,10 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             targets,
             self._y_columns,
             self._categorical_metadata,
-            resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, self.dtype_overrides)
+        self._target_domains = _frame_domains(targets)
 
-        self.partition_tree_ = self._make_backend(features.height, resolved_dtype_overrides)
+        self.partition_tree_ = self._make_backend(features.height)
 
         try:
             _call_with_pyo3_panic_translation(
@@ -313,7 +315,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             )
         y_df.columns = self._y_columns
         y_processed, _ = _preprocess_y(y_df)
-        targets = PTFrame(y_processed.astype(float))
+        targets = _apply_frame_domains(PTFrame(y_processed.astype(float)), self._target_domains)
         return _call_with_pyo3_panic_translation(
             self.partition_tree_.apply_xy, features, targets
         )
@@ -500,7 +502,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
     def _max_depth(self):
         return self.max_depth if self.max_depth is not None else int(1e6)
 
-    def _make_backend(self, n_rows, resolved_dtype_overrides):
+    def _make_backend(self, n_rows, resolved_dtype_overrides=None):
         return _call_with_pyo3_panic_translation(
             PyPartitionForest,
             n_estimators=self.n_estimators,
@@ -547,10 +549,9 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             targets,
             self._y_columns,
             self._categorical_metadata,
-            resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, self.dtype_overrides)
 
-        self.partition_forest_ = self._make_backend(features.height, resolved_dtype_overrides)
+        self.partition_forest_ = self._make_backend(features.height)
 
         _call_with_pyo3_panic_translation(
             self.partition_forest_.fit, features, targets, None

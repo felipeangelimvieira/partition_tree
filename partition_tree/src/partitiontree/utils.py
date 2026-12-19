@@ -47,31 +47,6 @@ def _validate_flow_dtype_override_name_collisions(dtype_overrides, X, y):
         )
 
 
-def _validate_flow_resolved_dtype_overrides(resolved, features, targets):
-    """Reject Flow overrides outside one unambiguous prepared namespace."""
-    if resolved is None:
-        return
-
-    override_names = set(resolved)
-    feature_names = set(features.columns)
-    target_names = set(targets.columns)
-
-    ambiguous_names = sorted(override_names & feature_names & target_names)
-    if ambiguous_names:
-        column = ambiguous_names[0]
-        raise ValueError(
-            f"dtype_overrides['{column}'] resolves to both a feature and target"
-        )
-
-    prepared_targets = {name if name.startswith(TARGET_PREFIX) else TARGET_PREFIX + name for name in target_names}
-    unknown_names = sorted(override_names - feature_names - target_names - prepared_targets)
-    if unknown_names:
-        column = unknown_names[0]
-        raise ValueError(
-            f"dtype_overrides['{column}'] refers to an unknown prepared column"
-        )
-
-
 def _is_pyo3_panic_exception(exc: BaseException) -> bool:
     exc_type = type(exc)
     return (
@@ -350,28 +325,50 @@ def _resolve_dtype_overrides(
 
     for column, override in dtype_overrides.items():
         column = str(column)
-        if column not in features.columns and column not in targets.columns:
-            column = target_name_map.get(column, column)
+        if column in features.columns and (column in target_name_map or column in targets.columns):
+            raise ValueError(
+                f"dtype_overrides[{column!r}] refers to both a feature and target. "
+                "Rename one column."
+            )
+        column = target_name_map.get(column, column)
+        outcome = column in targets.columns
+        if not outcome and column not in features.columns:
+            raise ValueError(f"dtype_overrides[{column!r}] refers to an unknown prepared column")
         if override == _AUTO_DTYPE_OVERRIDE:
-            if column in targets.columns:
-                if categorical_target:
+            if outcome and categorical_target:
+                continue
+            frame = targets if outcome else features
+            if isinstance(frame, PTFrame):
+                batch = frame.to_arrow()
+                if b"pt.logical_dtype" in (batch.schema.field(column).metadata or {}):
                     continue
-                series = (targets.to_arrow()[column].to_pandas()
-                          if isinstance(targets, PTFrame) else targets[column])
-                override = _auto_dtype_override(series, outcome=True)
-            elif column in features.columns:
-                series = (features.to_arrow()[column].to_pandas()
-                          if isinstance(features, PTFrame) else features[column])
-                override = _auto_dtype_override(series, outcome=False)
+                series = batch[column].to_pandas()
             else:
-                raise ValueError(
-                    f"dtype_overrides['{column}'] refers to an unknown prepared column"
-                )
+                series = frame[column]
+            override = _auto_dtype_override(series, outcome=outcome)
             if override is None:
                 continue
         resolved[column] = override
 
     return resolved
+
+
+def _apply_frame_domains(frame, declarations):
+    """Attach the declarations for this frame in one schema validation pass."""
+    schema = {name: domain for name, domain in (declarations or {}).items()
+              if name in frame.columns}
+    return PTFrame(frame.to_arrow(), schema=schema) if schema else frame
+
+
+def _frame_domains(frame):
+    """Recover the fitted measurement rules for paired inputs."""
+    from partitiontree import Domain
+
+    return {
+        name: (Domain.quantized_continuous(field.resolution)
+               if field.resolution is not None else field.domain)
+        for name, field in frame.schema.items()
+    }
 
 
 def _feature_frame(data, metadata=None):
@@ -419,10 +416,9 @@ def _prepare_regression_training_data(X, y, dtype_overrides=None):
     resolved = _resolve_dtype_overrides(dtype_overrides, prepared, y_df, target_input_names)
     if not isinstance(X, PTFrame):
         resolved = _feature_domains(features, resolved)
-    if isinstance(y, PTFrame) and resolved:
-        resolved = {(TARGET_PREFIX + name if name in y_columns and not name.startswith(TARGET_PREFIX) else name): value
-                    for name, value in resolved.items()}
-    return features, targets, y_columns, categories, resolved
+    features = _apply_frame_domains(features, resolved)
+    targets = _apply_frame_domains(targets, resolved)
+    return features, targets, y_columns, categories
 
 
 def _named_features(X):
@@ -468,21 +464,23 @@ def _prepare_marginal_features(X, over, metadata, prepare_features):
     return features, index, over
 
 
-def _prepare_regression_validation_data(X, y, y_columns, categorical_metadata):
-    """Prepare a holdout using training column names and feature categories."""
+def _prepare_regression_validation_data(X, y, targets, categorical_metadata):
+    """Prepare a holdout with the training names, grid and feature categories."""
     if X is None or y is None:
         raise ValueError("X_val and y_val must both be provided")
+    y_columns = targets.columns
+    target_schema = _frame_domains(targets)
     if isinstance(y, PTFrame):
         if list(y.columns) != list(y_columns):
             raise ValueError(f"validation target columns must match training columns {list(y_columns)!r}")
-        return _prepare_regression_features(X, categorical_metadata), y
+        return _prepare_regression_features(X, categorical_metadata), _apply_frame_domains(y, target_schema)
     y_df = _coerce_target_dataframe(y)
     if len(y_df.columns) != len(y_columns):
         raise ValueError(f"y_val must have {len(y_columns)} target column(s)")
     y_df.columns = y_columns
     return (
         _prepare_regression_features(X, categorical_metadata),
-        PTFrame(y_df.astype(float)),
+        _apply_frame_domains(PTFrame(y_df.astype(float)), target_schema),
     )
 
 

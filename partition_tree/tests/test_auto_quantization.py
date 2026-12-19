@@ -83,3 +83,54 @@ def test_auto_infers_numeric_treatment_with_categorical_treatment():
         auto.predict_density(X.iloc[:3], treatments.iloc[:3]),
         explicit.predict_density(X.iloc[:3], treatments.iloc[:3]),
     )
+
+
+def test_regression_grid_override_matches_frame():
+    from partitiontree import PTFrame
+    from partitiontree.utils import _prepare_regression_training_data
+
+    X = PTFrame({"hour": [8., 9., 10., 11.] * 12})
+    y = PTFrame({"target_temperature": [19.8, 20.3, 21.2, 22.1] * 12})
+    _, targets, _, _ = _prepare_regression_training_data(
+        X, y, {"target_temperature": Domain.quantized_continuous(1.)}
+    )
+    assert targets.schema["target_temperature"].observation == "interval"
+    assert targets.schema["target_temperature"].resolution == 1.
+
+
+@pytest.mark.parametrize("api", [pt_sklearn, pt_skpro])
+@pytest.mark.parametrize("model, settings", [
+    ("PartitionTreeRegressor", {}),
+    ("PartitionForestRegressor", {"n_estimators": 2}),
+    ("FlowPartitionTreeRegressor", {
+        "n_members": 1, "n_rounds": 2, "validation_fraction": 0.,
+        "early_stopping_rounds": None,
+    }),
+])
+def test_frame_and_override_predictions_match(api, model, settings):
+    from partitiontree import PTFrame
+
+    X = PTFrame({"hour": [8., 9., 10., 11.] * 12})
+    y = PTFrame({"target_temperature": [19.8, 20.3, 21.2, 22.1] * 12})
+    query = X.take([0, 1])
+    validation = {}
+    if model == "FlowPartitionTreeRegressor":
+        validation = {"X_val": query, "y_val": PTFrame({"target_temperature": [21., 22.]})}
+    regressor = getattr(api, model)
+    params = dict(random_state=7, boundaries_expansion_factor=0., **settings)
+    declared = {"target_temperature": Domain.quantized_continuous(1.)}
+    a = regressor(**params, dtype_overrides=declared).fit(X, y, **validation)
+    b = regressor(**params).fit(X, y.quantize("target_temperature", resolution=1.), **validation)
+    np.testing.assert_allclose(a.predict(query), b.predict(query))
+
+
+def test_auto_preserves_declared_domains_and_infers_integer_readings():
+    from partitiontree import PTFrame
+    from partitiontree.utils import _prepare_regression_training_data
+
+    X = PTFrame({"hour": [8., 9.] * 12})
+    y = PTFrame({"dose": [1, 2] * 12, "count": [1, 2] * 12},
+                schema={"count": Domain.integer()})
+    _, targets, _, _ = _prepare_regression_training_data(X, y, "auto")
+    assert targets.schema["dose"].resolution == 1.
+    assert targets.schema["count"].domain.kind == "integer"

@@ -33,7 +33,6 @@ from partitiontree.utils import (
     _prepare_regression_validation_data,
     _validate_flow_dtype_overrides,
     _validate_flow_dtype_override_name_collisions,
-    _validate_flow_resolved_dtype_overrides,
 )
 
 
@@ -306,7 +305,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         return cloned
 
     def _build_backend(
-        self, *, dtype_overrides=None, n_samples=None, explicit_validation=False
+        self, *, n_samples=None, explicit_validation=False
     ) -> PyFlowPartitionTree:
         """Construct the Rust ``PyFlowPartitionTree`` backend."""
         return _call_with_pyo3_panic_translation(
@@ -349,7 +348,6 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             n_members=self.n_members,
             n_exhaustive_members=self.n_exhaustive_members,
             member_pair_budget=self.member_pair_budget,
-            dtype_overrides=dtype_overrides,
             objective=self.objective,
             leaf_density_floor=self.leaf_density_floor,
             split_gain_mode=self.split_gain_mode,
@@ -420,18 +418,16 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             targets,
             y_columns,
             categorical_metadata,
-            resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, dtype_overrides)
-        _validate_flow_resolved_dtype_overrides(
-            resolved_dtype_overrides, features, targets
-        )
 
         validation = {}
         if X_val is not None or y_val is not None:
-            vx, vy = _prepare_regression_validation_data(X_val, y_val, targets.columns, categorical_metadata)
+            vx, vy = _prepare_regression_validation_data(
+                X_val, y_val, targets, categorical_metadata
+            )
             validation = {"X_val": vx, "y_val": vy}
         backend = self._build_backend(
-            dtype_overrides=resolved_dtype_overrides, n_samples=features.height,
+            n_samples=features.height,
             explicit_validation=bool(validation),
         )
         try:
