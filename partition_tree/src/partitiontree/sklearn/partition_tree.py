@@ -972,7 +972,6 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             targets,
             self._y_columns,
             self._categorical_metadata,
-            resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, self.dtype_overrides)
 
         backend = _call_with_pyo3_panic_translation(
@@ -1002,7 +1001,6 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             x_max_bins=self.x_max_bins,
             loss=self.loss,
             seed=self.random_state,
-            dtype_overrides=resolved_dtype_overrides,
         )
 
         _call_with_pyo3_panic_translation(
@@ -1180,7 +1178,6 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             targets,
             self._y_columns,
             self._categorical_metadata,
-            resolved_dtype_overrides,
         ) = _prepare_regression_training_data(X, y, self.dtype_overrides)
 
         backend = _call_with_pyo3_panic_translation(
@@ -1211,7 +1208,6 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             x_max_bins=self.x_max_bins,
             loss=self.loss,
             seed=self.random_state,
-            dtype_overrides=resolved_dtype_overrides,
         )
 
         _call_with_pyo3_panic_translation(

@@ -49,6 +49,24 @@ Choose any of these constructors with the same `dtype_overrides=domains`:
 
 Use `Domain.continuous()` for a continuous target.
 
+The adapters attach each declaration to its `PTFrame` column before fitting.
+For example, these two fits use the same measurement grid.
+
+```python
+from partitiontree import PTFrame
+
+readings = PTFrame(y).quantize("minutes", resolution=2.0)
+from_frame = sklearn.PartitionTreeRegressor(random_state=7).fit(X, readings)
+from_override = sklearn.PartitionTreeRegressor(
+    random_state=7, dtype_overrides=domains
+).fit(X, y)
+```
+
+Use a unique public column name for each override. An explicit declaration
+on a frame takes precedence over automatic inference. Conflicting declarations
+raise an error. Flow uses the training grid for validation readings, even if
+the validation sample occupies different bins.
+
 ## Continuous Flow targets
 
 Flow applies any boundary padding in the target's original units when fitting
