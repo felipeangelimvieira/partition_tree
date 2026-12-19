@@ -16,10 +16,16 @@ use crate::conf::original_target_name;
 use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::estimators::target_join::align_target_columns;
 use crate::parallelism::WorkerBudget;
-use crate::predict::conditional::ConditionalBatch;
+use crate::predict::conditional::{ConditionalBatch, is_grid_point};
 use crate::predict::{MeanVector, PiecewiseDensityRatioDistribution};
 use crate::rule::{DynRule, DynValue};
 use crate::rules::{ContinuousInterval, IntegerInterval, QuantizedContinuousInterval};
+
+enum EmpiricalQuery {
+    Ratio,
+    BinMass,
+    PointMass,
+}
 
 struct AtomProjection {
     source: Arc<TargetReference>,
@@ -301,7 +307,7 @@ impl EmpiricalDistributions {
         }
     }
 
-    fn evaluate(&self, y: &PTFrame, mass: bool) -> Result<Vec<f64>, PredictError> {
+    fn evaluate(&self, y: &PTFrame, query: EmpiricalQuery) -> Result<Vec<f64>, PredictError> {
         self.workers.install(PredictError::InvalidInput, || {
             let (y, outside) = self.reference.query_frame(y, self.len(), false)?;
             let dataset = self.dataset(&y, false)?;
@@ -318,11 +324,17 @@ impl EmpiricalDistributions {
                     let mut atom = Vec::with_capacity(columns.len());
                     for column in &columns {
                         let mut value = column.get_dyn_value(row);
+                        if matches!(query, EmpiricalQuery::PointMass)
+                            && let LogicalDType::QuantizedContinuous(spec) = column.logical_dtype()
+                            && !column.get_f64(row).is_some_and(|v| is_grid_point(spec, v))
+                        {
+                            return 0.;
+                        }
                         canonicalize(&mut value, column.logical_dtype());
                         atom.push(value);
                     }
                     self.reference.index(&atom).map_or(0., |i| {
-                        if mass {
+                        if !matches!(query, EmpiricalQuery::Ratio) {
                             self.mass(law, i)
                         } else if self.projection.is_none() {
                             self.full_ratio(law, i)
@@ -491,10 +503,13 @@ impl ConditionalBatch for EmpiricalDistributions {
         })
     }
     fn density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
-        self.evaluate(y, false)
+        self.evaluate(y, EmpiricalQuery::Ratio)
+    }
+    fn point_density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
+        self.evaluate(y, EmpiricalQuery::PointMass)
     }
     fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
-        self.evaluate(y, true)
+        self.evaluate(y, EmpiricalQuery::BinMass)
     }
     fn cdf(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         let (name, _) = self.ordered()?;

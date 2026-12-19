@@ -417,3 +417,63 @@ fn projected_empirical_mass_sums_conditional_weights_over_hidden_atoms() {
     }
     assert_ne!(actual[0], actual[2]);
 }
+
+#[test]
+fn point_density_counts_recorded_grid_values_and_integrates_hidden_coordinates() {
+    use arrow_array::record_batch;
+    use partition_tree::{BalancingPartitionTree, FlowPartitionTree};
+    let x = PTFrame::from_batch(record_batch!(("x", Float64, [0., 0., 0., 0.])).unwrap()).unwrap();
+    let y = PTFrame::from_batch(
+        record_batch!(
+            ("grid", Float64, [20., 20., 22., 22.]),
+            ("raw", Float64, [0., 4., 0., 4.])
+        )
+        .unwrap(),
+    )
+    .unwrap()
+    .quantize(&[("grid", 2.)])
+    .unwrap();
+    let points = PTFrame::from_batch(
+        record_batch!(
+            ("raw", Float64, [2., 2., 5., 1.]),
+            ("grid", Float64, [20., 20.3, 22., 22.])
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut tree = PartitionTree::with_defaults();
+    tree.boundaries_expansion_factor = 0.;
+    tree.max_leaves = 1;
+    let joint = tree
+        .fit(&x, &y, None)
+        .unwrap()
+        .predict_distribution(&x)
+        .unwrap();
+    assert_eq!(
+        joint.point_density(&points).unwrap(),
+        [0.125, 0., 0., 0.125]
+    );
+    let grid = y.select(&["grid"]).unwrap();
+    let query = points.select(&["grid"]).unwrap();
+    let mut flow = FlowPartitionTree::default();
+    flow.n_rounds = 1;
+    flow.n_members = 1;
+    flow.boundaries_expansion_factor = 0.;
+    flow.max_leaves = 1;
+    flow.fit_frames(&x, &grid).unwrap();
+    let mut balancing = BalancingPartitionTree::default();
+    balancing.max_leaves = Some(1);
+    let empirical = balancing
+        .fit(&x, &y, None)
+        .unwrap()
+        .predict_distribution(&x)
+        .unwrap();
+    assert_eq!(empirical.point_density(&points).unwrap(), [0.; 4]);
+    for batch in [
+        joint.select_outputs(&["grid"]).unwrap(),
+        empirical.select_outputs(&["grid"]).unwrap(),
+        flow.predict_distribution(&x).unwrap(),
+    ] {
+        assert_eq!(batch.point_density(&query).unwrap(), [0.5, 0., 0.5, 0.5]);
+    }
+}

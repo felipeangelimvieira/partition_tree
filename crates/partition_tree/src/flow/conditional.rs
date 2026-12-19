@@ -10,7 +10,7 @@ use super::predict::{continuous_density, terminal_map_mean};
 use super::{PiecewiseLinearMap, QuantizedRunBatch};
 use crate::conf::original_target_name;
 use crate::dataset_view::LogicalDType;
-use crate::predict::conditional::{ConditionalBatch, query_outcomes};
+use crate::predict::conditional::{ConditionalBatch, is_grid_point, query_outcomes};
 
 pub(super) struct FlowConditionalBatch {
     pub target: String,
@@ -82,6 +82,24 @@ impl ConditionalBatch for FlowConditionalBatch {
                 FlowLaws::Quantized(batch) => batch.quantized_pdf(values),
             },
         )
+    }
+
+    fn point_density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
+        let FlowLaws::Quantized(batch) = &self.laws else {
+            return self.density(y);
+        };
+        let LogicalDType::QuantizedContinuous(spec) = self.dtype else {
+            unreachable!()
+        };
+        query_outcomes(&self.target, self.dtype, y, self.len(), true, |values| {
+            let mut masses = batch.quantized_mass(values)?;
+            for (&value, mass) in values.iter().zip(&mut masses) {
+                if !is_grid_point(spec, value) {
+                    *mass = 0.;
+                }
+            }
+            Ok(masses)
+        })
     }
 
     fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {

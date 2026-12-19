@@ -237,6 +237,10 @@ impl ConditionalBatch for Mixtures {
         self.evaluate(y, ConditionalDistributions::density)
     }
 
+    fn point_density(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
+        self.evaluate(y, ConditionalDistributions::point_density)
+    }
+
     fn probability_mass(&self, y: &PTFrame) -> Result<Vec<f64>, PredictError> {
         self.evaluate(y, ConditionalDistributions::probability_mass)
     }
