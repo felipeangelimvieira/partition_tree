@@ -17,6 +17,7 @@ from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
 from partitiontree._partition_pickle import PartitionArtifactMixin
 from partitiontree.utils import (
     _validate_outcome_frames,
+    _apply_frame_domains,
     _named_features,
     _in_fitted_column_order,
     _prepare_marginal_features,
@@ -32,10 +33,19 @@ from partitiontree.utils import (
 )
 
 
+def _classification_labels(y):
+    if isinstance(y, PTFrame):
+        for name, field in y.schema.items():
+            if field.observation != "point":
+                raise ValueError(f"classification target {name!r} requires point observations")
+        return _coerce_target_dataframe(y)
+    return y
+
+
 def _prepare_classification_training_data(
-    X, y
+    X, y, dtype_overrides=None
 ) -> Tuple[PTFrame, PTFrame, List[str], dict, List[str]]:
-    y_df = _coerce_target_dataframe(y)
+    y_df = _coerce_target_dataframe(_classification_labels(y))
     y_processed, _ = _preprocess_y(y_df, categorical_targets=y_df.columns.to_list())
     y_columns = y_processed.columns.to_list()
     column = y_columns[0]
@@ -47,7 +57,16 @@ def _prepare_classification_training_data(
         prepared = _preprocess_X(X)
         metadata = {k: v.cat.categories.tolist() for k, v in prepared.items() if isinstance(v.dtype, pd.CategoricalDtype)}
         features = PTFrame(prepared)
-    return features, PTFrame(y_processed), y_columns, metadata, levels
+    targets = PTFrame(y_processed)
+    names = _target_override_names(y, y_df.columns)
+    resolved = _resolve_dtype_overrides(
+        dtype_overrides, features, targets, names, categorical_target=True,
+    )
+    if not isinstance(X, PTFrame):
+        resolved = _feature_domains(features, resolved)
+    if column in (resolved or {}) and getattr(resolved[column], "kind", None) != "categorical":
+        raise ValueError(f"classification target {names[0]!r} requires a categorical domain")
+    return _apply_frame_domains(features, resolved), targets, y_columns, metadata, levels
 
 
 def _prepare_classification_targets(y, y_columns, category_labels) -> PTFrame:
@@ -56,7 +75,7 @@ def _prepare_classification_targets(y, y_columns, category_labels) -> PTFrame:
     Class codes refer to positions in the fitted category list, including
     classes absent from this batch.
     """
-    y_df = _coerce_target_dataframe(y)
+    y_df = _coerce_target_dataframe(_classification_labels(y))
     if len(y_df.columns) != len(y_columns):
         raise ValueError(
             f"y has {len(y_df.columns)} column(s), expected {len(y_columns)}"
@@ -475,8 +494,7 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
             y = np.asarray(y)
         n_samples = len(y)
         n_weighted_samples = n_samples if sample_weights is None else sample_weights.sum(dtype=float)
-        if isinstance(y, PTFrame):
-            y = _coerce_target_dataframe(y)
+        y = _classification_labels(y)
         check_classification_targets(y)
         label_encoder = LabelEncoder().fit(y)
         (
@@ -485,13 +503,7 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
             y_columns,
             categorical_metadata,
             category_labels,
-        ) = _prepare_classification_training_data(X, y)
-        dtype_overrides = _resolve_dtype_overrides(
-            self.dtype_overrides, features, targets,
-            _target_override_names(y, y_columns), categorical_target=True,
-        )
-        if not isinstance(X, PTFrame):
-            dtype_overrides = _feature_domains(features, dtype_overrides)
+        ) = _prepare_classification_training_data(X, y, self.dtype_overrides)
         min_samples_y = resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y")
         backend = _call_with_pyo3_panic_translation(
             PyPartitionTree,
@@ -520,7 +532,6 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
             x_max_bins=self.x_max_bins,
             loss=self.loss,
             seed=self.random_state,
-            dtype_overrides=dtype_overrides,
         )
 
         _call_with_pyo3_panic_translation(
@@ -738,8 +749,7 @@ class PartitionForestClassifier(_OrdinaryClassifier):
             y = np.asarray(y)
         n_samples = len(y)
         n_weighted_samples = n_samples if sample_weights is None else sample_weights.sum(dtype=float)
-        if isinstance(y, PTFrame):
-            y = _coerce_target_dataframe(y)
+        y = _classification_labels(y)
         check_classification_targets(y)
         label_encoder = LabelEncoder().fit(y)
         (
@@ -748,13 +758,7 @@ class PartitionForestClassifier(_OrdinaryClassifier):
             y_columns,
             categorical_metadata,
             category_labels,
-        ) = _prepare_classification_training_data(X, y)
-        dtype_overrides = _resolve_dtype_overrides(
-            self.dtype_overrides, features, targets,
-            _target_override_names(y, y_columns), categorical_target=True,
-        )
-        if not isinstance(X, PTFrame):
-            dtype_overrides = _feature_domains(features, dtype_overrides)
+        ) = _prepare_classification_training_data(X, y, self.dtype_overrides)
         min_samples_y = resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y")
         backend = _call_with_pyo3_panic_translation(
             PyPartitionForest,
@@ -784,7 +788,6 @@ class PartitionForestClassifier(_OrdinaryClassifier):
             x_max_bins=self.x_max_bins,
             loss=self.loss,
             seed=self.random_state,
-            dtype_overrides=dtype_overrides,
         )
 
         _call_with_pyo3_panic_translation(

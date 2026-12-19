@@ -161,6 +161,9 @@ density is atom mass divided by the bin width.
 The sklearn Tree and Forest classifiers accept discrete class labels, including
 integer-valued floats. Fitting on continuous targets raises a `ValueError`.
 Predictions and `classes_` retain the original label values.
+When fitting from a `PTFrame`, use one point label per row. A numeric label
+such as `7` keeps its identity even with `dtype_overrides="auto"`. Measurement
+grids and interval observations are invalid for class labels.
 If a classifier refit fails, its previously fitted predictions, class labels,
 and feature metadata remain available.
 
