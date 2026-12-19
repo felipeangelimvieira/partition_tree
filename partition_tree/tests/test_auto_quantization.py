@@ -134,3 +134,24 @@ def test_auto_preserves_declared_domains_and_infers_integer_readings():
     _, targets, _, _ = _prepare_regression_training_data(X, y, "auto")
     assert targets.schema["dose"].resolution == 1.
     assert targets.schema["count"].domain.kind == "integer"
+
+
+def test_joint_treatment_grid_matches_declared_frame():
+    from partitiontree import PTFrame
+    from partitiontree.utils import _prepare_density_training_data
+
+    X = PTFrame({"hour": [8., 9., 10., 11.] * 12})
+    t = PTFrame({"dose": [19.8, 20.3, 21.2, 22.1] * 12,
+                 "group": ["a", "b"] * 24})
+    domains = {"dose": Domain.quantized_continuous(1.)}
+    _, treatments, _, _ = _prepare_density_training_data(X, t, domains)
+    assert treatments.schema["dose"].resolution == 1.
+    assert treatments.schema["group"].domain.kind == "categorical"
+
+    model = pt_skcausal.PartitionTreeDensity(
+        estimator=pt_skpro.PartitionTreeRegressor(dtype_overrides=domains, random_state=7)
+    ).fit(X, t)
+    declared = pt_skcausal.PartitionTreeDensity(
+        estimator=pt_skpro.PartitionTreeRegressor(random_state=7)
+    ).fit(X, t.quantize("dose", resolution=1.))
+    np.testing.assert_allclose(model.predict_density(X, t), declared.predict_density(X, t))

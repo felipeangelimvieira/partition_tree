@@ -191,7 +191,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
     def _max_depth(self):
         return self.max_depth if self.max_depth is not None else int(1e6)
 
-    def _make_backend(self, n_rows, resolved_dtype_overrides=None):
+    def _make_backend(self, n_rows):
         return _call_with_pyo3_panic_translation(
             PyPartitionTree,
             col_subsample_per_node=self.col_subsample_per_node,
@@ -219,7 +219,6 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             x_max_bins=self.x_max_bins,
             loss=self.loss,
             seed=self.random_state,
-            dtype_overrides=resolved_dtype_overrides,
         )
 
     def _fit(self, X, y):
@@ -502,7 +501,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
     def _max_depth(self):
         return self.max_depth if self.max_depth is not None else int(1e6)
 
-    def _make_backend(self, n_rows, resolved_dtype_overrides=None):
+    def _make_backend(self, n_rows):
         return _call_with_pyo3_panic_translation(
             PyPartitionForest,
             n_estimators=self.n_estimators,
@@ -531,7 +530,6 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             x_max_bins=self.x_max_bins,
             loss=self.loss,
             seed=self.random_state,
-            dtype_overrides=resolved_dtype_overrides,
         )
 
     def _fit(self, X, y):

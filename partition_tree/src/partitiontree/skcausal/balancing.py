@@ -7,10 +7,7 @@ from partitiontree._distribution import PiecewiseDistribution, TreatmentDistribu
 from partitiontree._marginal import prepare_reference
 from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
 from partitiontree._partition_pickle import PartitionArtifactMixin
-from partitiontree._balancing import (
-    _canonicalize_dtype_overrides,
-    _materialize_dtype_overrides,
-)
+from partitiontree._balancing import _canonicalize_dtype_overrides
 
 import numpy as np
 import pandas as pd
@@ -76,9 +73,8 @@ class _BalancingDensityMixin(NativeDensityInputs):
             treatments,
             x_categories,
             t_categories,
-            resolved,
         ) = _prepare_density_training_data(X, t, self.dtype_overrides)
-        estimator = self._make_backend(resolved, len(X))
+        estimator = self._make_backend(len(X))
         estimator.fit(features, treatments, None)
         self._X_category_metadata = x_categories
         self._t_category_metadata = t_categories
@@ -219,7 +215,7 @@ class BalancingPartitionTreeDensity(
         self.y_max_bins = y_max_bins
         super().__init__()
 
-    def _make_backend(self, resolved_dtype_overrides, n_samples):
+    def _make_backend(self, n_samples):
         return PyBalancingPartitionTree(
             max_exploration_rounds=self.max_exploration_rounds,
             min_samples_xy=resolve_sample_size(self.min_samples_xy, n_samples, "min_samples_xy"),
@@ -243,7 +239,6 @@ class BalancingPartitionTreeDensity(
             col_subsample_per_node=self.col_subsample_per_node,
             max_candidate_split_points=self.max_candidate_split_points,
             seed=self.random_state,
-            dtype_overrides=_materialize_dtype_overrides(resolved_dtype_overrides),
             x_max_bins=self.x_max_bins,
             y_max_bins=self.y_max_bins,
             normalization=self.normalization,
@@ -364,7 +359,7 @@ class BalancingPartitionForestDensity(
         self.y_max_bins = y_max_bins
         super().__init__()
 
-    def _make_backend(self, resolved_dtype_overrides, n_samples):
+    def _make_backend(self, n_samples):
         return PyBalancingPartitionForest(
             n_estimators=self.n_estimators,
             max_exploration_rounds=self.max_exploration_rounds,
@@ -389,7 +384,6 @@ class BalancingPartitionForestDensity(
             col_subsample_per_node=self.col_subsample_per_node,
             max_candidate_split_points=self.max_candidate_split_points,
             seed=self.random_state,
-            dtype_overrides=_materialize_dtype_overrides(resolved_dtype_overrides),
             x_max_bins=self.x_max_bins,
             y_max_bins=self.y_max_bins,
             normalization=self.normalization,

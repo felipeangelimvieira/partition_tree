@@ -302,7 +302,7 @@ def _auto_dtype_override(series, *, outcome):
 
 
 def _resolve_dtype_overrides(
-    dtype_overrides, features, targets, target_input_names, *, categorical_target=False
+    dtype_overrides, features, targets, target_input_names, *, categorical_target=False, role="target"
 ):
     if dtype_overrides is None:
         return None
@@ -327,7 +327,7 @@ def _resolve_dtype_overrides(
         column = str(column)
         if column in features.columns and (column in target_name_map or column in targets.columns):
             raise ValueError(
-                f"dtype_overrides[{column!r}] refers to both a feature and target. "
+                f"dtype_overrides[{column!r}] refers to both a feature and {role}. "
                 "Rename one column."
             )
         column = target_name_map.get(column, column)
@@ -563,62 +563,23 @@ def _density_frame(
     return PTFrame(prepared), categories_map
 
 
-def _resolve_density_dtype_overrides(
-    dtype_overrides,
-    X_processed: pd.DataFrame,
-    t_processed: pd.DataFrame,
-):
-    """Resolve dtype overrides in the prepared density namespace."""
-    if dtype_overrides is None:
-        return None
-    if isinstance(dtype_overrides, str) and dtype_overrides == _AUTO_DTYPE_OVERRIDE:
-        dtype_overrides = {
-            column: _AUTO_DTYPE_OVERRIDE for column in t_processed.columns
-        }
-    if not isinstance(dtype_overrides, Mapping):
-        raise ValueError("dtype_overrides must be None, a mapping, or 'auto'")
-
-    feature_columns = set(X_processed.columns)
-    treatment_columns = set(t_processed.columns)
-    resolved = {}
-    for column, domain in dtype_overrides.items():
-        column = str(column)
-        in_features = column in feature_columns
-        in_treatments = column in treatment_columns
-        if in_features and in_treatments:
-            raise ValueError(
-                f"dtype_overrides['{column}'] refers to both a feature and treatment; "
-                "rename one column"
-            )
-        if in_features:
-            backend_column = column
-            frame = X_processed
-        elif in_treatments:
-            backend_column = (
-                column if column.startswith(TARGET_PREFIX) else TARGET_PREFIX + column
-            )
-            frame = t_processed
-        else:
-            raise ValueError(
-                f"dtype_overrides['{column}'] refers to an unknown prepared column"
-            )
-        if domain == _AUTO_DTYPE_OVERRIDE:
-            series = frame.to_arrow()[column].to_pandas() if isinstance(frame, PTFrame) else frame[column]
-            domain = _auto_dtype_override(series, outcome=in_treatments)
-            if domain is None:
-                continue
-        resolved[backend_column] = domain
-    return resolved
-
-
 def _prepare_density_training_data(X, t, dtype_overrides=None):
     """Prepare density inputs without coercing treatment columns to float."""
     X_df = X if isinstance(X, (pd.DataFrame, PTFrame)) else _preprocess_X(X)
     t_df = t if isinstance(t, PTFrame) else _coerce_density_treatment_dataframe(t)
     features, x_categories = _density_frame(X_df)
     treatments, t_categories = _density_frame(t_df)
-    resolved = _resolve_density_dtype_overrides(dtype_overrides, features, treatments)
-    return features, treatments, x_categories, t_categories, resolved
+    if len(features) != len(treatments):
+        raise ValueError("Covariates and treatments must have the same number of rows.")
+    from partitiontree._balancing import _materialize_dtype_overrides
+
+    resolved = _resolve_dtype_overrides(
+        dtype_overrides, features, treatments, treatments.columns, role="treatment"
+    )
+    domains = _materialize_dtype_overrides(resolved)
+    features = _apply_frame_domains(features, domains)
+    treatments = _apply_frame_domains(treatments, domains)
+    return features, treatments, x_categories, t_categories
 
 
 def _prepare_density_prediction_data(
@@ -628,6 +589,8 @@ def _prepare_density_prediction_data(
     features = _prepare_density_feature_prediction_data(X, X_category_metadata)
     t_df = t if isinstance(t, PTFrame) else _coerce_density_treatment_dataframe(t)
     treatments, _ = _density_frame(t_df, t_category_metadata)
+    if len(features) != len(treatments):
+        raise ValueError("Covariates and treatments must have the same number of rows.")
     return features, treatments
 
 
