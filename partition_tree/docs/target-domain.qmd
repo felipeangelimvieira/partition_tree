@@ -138,4 +138,6 @@ To request inference for a
 particular column, use `dtype_overrides={"minutes": "auto"}`. Prefer an explicit
 resolution when you know how the target was recorded.
 
+A continuous domain describes possible values. A grid measurement describes how a reading identifies an interval at a fixed resolution. See [recorded measurements](data.qmd#inspect-recorded-measurements) for construction and inspection.
+
 [Return to Quick start](quickstart/univariate.qmd) · [API reference](api.qmd)

@@ -6,7 +6,7 @@ use arrow_schema::{DataType, Schema};
 use partition_tree::frame::{FieldSemantics, PTFrame};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBool, PyDict};
 
 #[pyclass(name = "Field", module = "pyo3_partition_tree", frozen)]
 pub struct PyField {
@@ -445,6 +445,56 @@ impl PyPTFrame {
         Ok(frame)
     }
 
+    #[pyo3(signature = (name, *, resolution=None))]
+    fn quantize(
+        &self,
+        name: &Bound<'_, PyAny>,
+        resolution: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mut selected = Vec::new();
+        let step = |field: &str, value: &Bound<'_, PyAny>| -> PyResult<f64> {
+            if value.is_instance_of::<PyBool>()
+                || value.is_instance(&value.py().import("numpy")?.getattr("bool_")?)?
+            {
+                return Err(PyValueError::new_err(format!(
+                    "field {field:?} resolution {value} must be a positive finite number"
+                )));
+            }
+            value.extract::<f64>()
+        };
+        if let Ok(name) = name.extract::<String>() {
+            let resolution =
+                resolution.ok_or_else(|| PyValueError::new_err("resolution is required"))?;
+            let resolution = step(&name, resolution)?;
+            selected.push((name, resolution));
+        } else {
+            if resolution.is_some() {
+                return Err(PyValueError::new_err("supply resolutions in the mapping"));
+            }
+            for pair in name.call_method0("items")?.try_iter()? {
+                let (name, value): (String, Bound<PyAny>) = pair?.extract()?;
+                let resolution = step(&name, &value)?;
+                selected.push((name, resolution));
+            }
+        }
+        let selected: Vec<_> = selected
+            .iter()
+            .map(|(name, step)| (name.as_str(), *step))
+            .collect();
+        self.inner
+            .quantize(&selected)
+            .map(Self::from)
+            .map_err(PyValueError::new_err)
+    }
+
+    fn representatives(&self, name: &str, py: Python<'_>) -> PyResult<PyObject> {
+        self.inner
+            .representatives(name)
+            .map_err(PyValueError::new_err)?
+            .to_data()
+            .to_pyarrow(py)
+    }
+
     fn intervals(&self, name: &str, py: Python<'_>) -> PyResult<PyObject> {
         self.inner
             .intervals(name)
@@ -475,8 +525,66 @@ impl PyPTFrame {
     }
 
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
-        let batch = self.inner.slice(0, 10).batch().to_pyarrow(py)?;
-        let text = batch.bind(py).call_method0("to_pydict")?.str()?.to_string();
+        let visible = self.inner.slice(0, 10);
+        let batch = visible.batch().to_pyarrow(py)?;
+        let mut text = String::new();
+        for field in visible.batch().schema_ref().fields() {
+            if let Some(partition_tree::dataset_view::LogicalDType::QuantizedContinuous(spec)) =
+                FieldSemantics::decode(field)
+                    .map_err(PyValueError::new_err)?
+                    .domain
+            {
+                let bounds = match visible.intervals(field.name()) {
+                    Ok(bounds) => {
+                        let low = bounds
+                            .column_by_name("low")
+                            .unwrap()
+                            .as_any()
+                            .downcast_ref::<arrow_array::Float64Array>()
+                            .unwrap();
+                        let high = bounds
+                            .column_by_name("high")
+                            .unwrap()
+                            .as_any()
+                            .downcast_ref::<arrow_array::Float64Array>()
+                            .unwrap();
+                        (0..bounds.len())
+                            .map(|row| {
+                                if bounds.is_null(row) {
+                                    "None".to_string()
+                                } else {
+                                    format!("[{:?}, {:?})", low.value(row), high.value(row))
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                    Err(_) => "bounds not representable".to_string(),
+                };
+                let centers = match visible.representatives(field.name()) {
+                    Ok(centers) => centers
+                        .to_data()
+                        .to_pyarrow(py)?
+                        .bind(py)
+                        .call_method0("to_pylist")?
+                        .str()?
+                        .to_string(),
+                    Err(_) => "representatives not representable".to_string(),
+                };
+                let raw = batch
+                    .bind(py)
+                    .call_method1("column", (field.name(),))?
+                    .call_method0("to_pylist")?;
+                text.push_str(&format!("\n{} grid resolution {}\nraw readings {}\nrepresentatives {}\ninterval bounds {}",
+                    field.name(), spec.resolution(), raw, centers, bounds));
+            } else {
+                let raw = batch
+                    .bind(py)
+                    .call_method1("column", (field.name(),))?
+                    .call_method0("to_pylist")?;
+                text.push_str(&format!("\n{} raw readings {}", field.name(), raw));
+            }
+        }
         let escaped = py
             .import("html")?
             .call_method1("escape", (text,))?

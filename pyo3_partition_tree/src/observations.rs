@@ -189,6 +189,8 @@ pub(crate) fn observations(frame: &PTFrame, name: &str, py: Python<'_>) -> PyRes
         .get(OBSERVATION)
         .map(String::as_str);
     let array = batch.column(index);
+    let semantics = partition_tree::frame::FieldSemantics::decode(schema.field(index))
+        .map_err(PyValueError::new_err)?;
     match kind {
         Some("piecewise") => {
             let payloads = array
@@ -214,7 +216,7 @@ pub(crate) fn observations(frame: &PTFrame, name: &str, py: Python<'_>) -> PyRes
             }
             Ok(result.into_any().unbind())
         }
-        Some("range") => Ok(frame
+        _ if semantics.observation == "range" || semantics.observation == "interval" => Ok(frame
             .intervals(name)
             .map_err(PyValueError::new_err)?
             .to_data()
