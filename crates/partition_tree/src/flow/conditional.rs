@@ -24,6 +24,85 @@ pub(super) enum FlowLaws {
 }
 
 impl ConditionalBatch for FlowConditionalBatch {
+    fn category_code(&self, field: &str, _label: &str) -> Result<Option<usize>, PredictError> {
+        if field == self.target || field == original_target_name(&self.target) {
+            Ok(None)
+        } else {
+            Err(PredictError::InvalidInput(format!(
+                "unknown output '{field}'"
+            )))
+        }
+    }
+    fn probability(
+        &self,
+        events: &[crate::predict::events::Event],
+    ) -> Result<Vec<f64>, PredictError> {
+        use crate::predict::events::EventOperator;
+        let mut low = f64::NEG_INFINITY;
+        let mut high = f64::INFINITY;
+        let mut empty = false;
+        for event in events {
+            if event.field != self.target && event.field != original_target_name(&self.target) {
+                return Err(PredictError::InvalidInput(format!(
+                    "unknown output '{}'",
+                    event.field
+                )));
+            }
+            let value = match event.value {
+                crate::rule::DynValue::Continuous(v) => v,
+                crate::rule::DynValue::Integer(v) => v as f64,
+                _ => {
+                    return Err(PredictError::InvalidInput(
+                        "Flow event requires numeric operands".into(),
+                    ));
+                }
+            };
+            if value.is_nan() {
+                return Err(PredictError::InvalidInput("event operand is NaN".into()));
+            }
+            match event.operator {
+                EventOperator::Equal => empty = true,
+                EventOperator::Less | EventOperator::LessEqual => high = high.min(value),
+                EventOperator::Greater | EventOperator::GreaterEqual => low = low.max(value),
+            }
+        }
+        match &self.laws {
+            FlowLaws::Continuous(base, maps) => Ok(maps
+                .iter()
+                .map(|map| {
+                    if empty || low >= high {
+                        0.
+                    } else {
+                        map.interval_mass(base.probability(low), base.probability(high))
+                    }
+                })
+                .collect()),
+            FlowLaws::Quantized(batch) => (0..batch.n_rows())
+                .map(|row| {
+                    let mut sum = 0.;
+                    let mut total = 0.;
+                    let constraints: Vec<_> = events.iter().collect();
+                    for i in batch.row_offsets()[row]..batch.row_offsets()[row + 1] {
+                        let rule = crate::rules::QuantizedContinuousInterval::new(
+                            batch.low_indices()[i],
+                            batch.high_indices()[i],
+                            batch.resolution(),
+                            None,
+                            false,
+                        );
+                        let mass = batch.atom_masses()[i]
+                            * (i128::from(batch.high_indices()[i])
+                                - i128::from(batch.low_indices()[i])
+                                + 1) as f64;
+                        sum += mass * crate::predict::events::rule_fraction(&rule, &constraints)?;
+                        total += mass;
+                    }
+                    Ok(sum / total)
+                })
+                .collect(),
+        }
+    }
+
     fn output_names(&self) -> Vec<&str> {
         vec![original_target_name(&self.target)]
     }

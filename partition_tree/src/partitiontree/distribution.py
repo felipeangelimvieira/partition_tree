@@ -10,6 +10,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from pyo3_partition_tree import Domain, PTFrame, PyConditionalDistributions
 
+from partitiontree.events import _Event
+
 
 @dataclass(frozen=True, slots=True)
 class _OutputField:
@@ -103,6 +105,14 @@ class Distribution:
 
     def _result(self, columns):
         return PTFrame({"query_id": self._keys, **columns})
+
+    def probability(self, event: _Event) -> PTFrame:
+        """Integrate a joint event built from comparisons of named fields."""
+        if not isinstance(event, _Event):
+            raise TypeError("Expected an event built with partitiontree.field")
+        terms = event.resolve(self.schema)
+        values = self.materialize()._source.probability(terms)
+        return self._result({"probability": pa.array(values, type=pa.float64())})
 
     def density(self, observed: PTFrame) -> PTFrame:
         """Evaluate paired joint densities or masses, matching supplied row keys."""

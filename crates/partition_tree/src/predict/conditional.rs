@@ -29,6 +29,8 @@ pub trait PredictDistribution {
 pub struct ConditionalDistributions(pub(super) Box<dyn ConditionalBatch>);
 
 pub(crate) trait ConditionalBatch: Send + Sync {
+    fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError>;
+    fn probability(&self, events: &[super::events::Event]) -> Result<Vec<f64>, PredictError>;
     fn output_names(&self) -> Vec<&str>;
     fn project(&self, indices: &[usize]) -> Result<ConditionalDistributions, PredictError>;
     fn means(&self) -> Result<Vec<Vec<f64>>, PredictError>;
@@ -193,6 +195,13 @@ pub(crate) fn query_outcomes(
 }
 
 impl ConditionalDistributions {
+    pub fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError> {
+        self.0.category_code(field, label)
+    }
+    pub fn probability(&self, events: &[super::events::Event]) -> Result<Vec<f64>, PredictError> {
+        self.0.probability(events)
+    }
+
     pub(crate) fn new(
         schema: Arc<PredictionSchema>,
         laws: Vec<Arc<PiecewiseConstantDistribution>>,
@@ -319,6 +328,62 @@ impl GeometricDistributions {
 }
 
 impl ConditionalBatch for GeometricDistributions {
+    fn category_code(&self, field: &str, label: &str) -> Result<Option<usize>, PredictError> {
+        let axis = self
+            .schema
+            .axes()
+            .iter()
+            .find(|a| {
+                a.role == AxisRole::Target
+                    && (a.name == field || original_target_name(&a.name) == field)
+            })
+            .ok_or_else(|| PredictError::InvalidInput(format!("unknown output '{field}'")))?;
+        Ok((axis.dtype == LogicalDType::Categorical).then(|| {
+            axis.categories
+                .iter()
+                .position(|v| v == label)
+                .unwrap_or(usize::MAX)
+        }))
+    }
+    fn probability(&self, events: &[super::events::Event]) -> Result<Vec<f64>, PredictError> {
+        let mut constraints = std::collections::BTreeMap::new();
+        for event in events {
+            let name = self
+                .schema
+                .axes()
+                .iter()
+                .find(|axis| {
+                    axis.role == AxisRole::Target && original_target_name(&axis.name) == event.field
+                })
+                .ok_or_else(|| {
+                    PredictError::InvalidInput(format!("unknown output '{}'", event.field))
+                })?;
+            constraints
+                .entry(&name.name)
+                .or_insert_with(Vec::new)
+                .push(event);
+        }
+        self.laws
+            .iter()
+            .map(|law| {
+                let total = law.total_mass();
+                if total <= 0. {
+                    return Err(invalid_region());
+                }
+                let mut sum = 0.;
+                for cell in &law.cells {
+                    let mut fraction = 1.;
+                    for (name, events) in &constraints {
+                        let rule = cell.target_rules.get(*name).ok_or_else(invalid_region)?;
+                        fraction *= super::events::rule_fraction(rule.as_ref(), events)?;
+                    }
+                    sum += cell.mass * fraction;
+                }
+                Ok((sum / total).clamp(0., 1.))
+            })
+            .collect()
+    }
+
     fn output_names(&self) -> Vec<&str> {
         self.schema
             .axes()

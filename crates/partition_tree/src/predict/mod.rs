@@ -45,3 +45,5 @@ pub use density_ratio_distribution::{
 };
 pub use mixture::MarginalPredict;
 pub use piecewise_distribution::{MeanVector, PiecewiseConstantDistribution};
+
+pub mod events;
