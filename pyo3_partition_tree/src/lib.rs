@@ -2842,6 +2842,7 @@ fn pyo3_partition_tree(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(conditional::_marginal_reference, m)?)?;
     m.add_class::<Domain>()?;
     m.add_class::<frame::PyPTFrame>()?;
+    m.add_class::<observations::PyInterval>()?;
     m.add_class::<PyPartitionTree>()?;
     m.add_class::<PyPartitionForest>()?;
     m.add_class::<PyBalancingPartitionTree>()?;

@@ -1,8 +1,8 @@
-from pyo3_partition_tree import Domain, PTFrame, TARGET_PREFIX
+from pyo3_partition_tree import Domain, Interval, PTFrame, TARGET_PREFIX
 
 TARGET_COLUMN = "target"
 
-__all__ = ["Domain", "PTFrame", "TARGET_COLUMN", "TARGET_PREFIX"]
+__all__ = ["Domain", "Interval", "PTFrame", "TARGET_COLUMN", "TARGET_PREFIX"]
 
 
 def _restore_estimator(version, adapter, metadata, artifact):

@@ -138,3 +138,47 @@ fn field_contract_validates_mixed_measure_and_preserves_metadata() {
     assert_eq!(semantics.atom_weight, Some(1.));
     assert_eq!(field.metadata()["source"], "sensor");
 }
+
+#[test]
+fn explicit_integer_intervals_validate_exact_bounds_and_parent_validity() {
+    use arrow_array::{BooleanArray, StructArray};
+    use arrow_buffer::NullBuffer;
+    let n = (1_i64 << 53) + 1;
+    let children: Vec<ArrayRef> = vec![
+        Arc::new(Int64Array::from(vec![n, 9])),
+        Arc::new(Int64Array::from(vec![n + 1, 1])),
+        Arc::new(BooleanArray::from(vec![false, true])),
+        Arc::new(BooleanArray::from(vec![true, false])),
+    ];
+    let fields = vec![
+        Field::new("low", DataType::Int64, true),
+        Field::new("high", DataType::Int64, true),
+        Field::new("lower_closed", DataType::Boolean, true),
+        Field::new("upper_closed", DataType::Boolean, true),
+    ];
+    let array = StructArray::new(
+        fields.into(),
+        children,
+        Some(NullBuffer::from(vec![true, false])),
+    );
+    let field =
+        Field::new("count", array.data_type().clone(), true).with_metadata(HashMap::from([
+            ("pt.logical_dtype".into(), "integer".into()),
+            ("pt.observation".into(), "range".into()),
+        ]));
+    let batch =
+        RecordBatch::try_new(Arc::new(Schema::new(vec![field])), vec![Arc::new(array)]).unwrap();
+    let frame = PTFrame::from_batch(batch).unwrap();
+    let ranges = frame.intervals("count").unwrap();
+    assert!(ranges.is_null(1));
+    assert_eq!(
+        ranges
+            .column_by_name("low")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap()
+            .value(0),
+        n
+    );
+}

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use arrow_array::{RecordBatch, RecordBatchOptions};
+use arrow_array::{Array, RecordBatch, RecordBatchOptions};
 use arrow_pyarrow::{FromPyArrow, ToPyArrow};
 use arrow_schema::{DataType, Schema};
 use partition_tree::frame::{FieldSemantics, PTFrame};
@@ -29,7 +29,11 @@ impl PyField {
     }
     #[getter]
     fn observation(&self) -> &str {
-        &self.semantics.observation
+        if self.semantics.observation == "range" {
+            "interval"
+        } else {
+            &self.semantics.observation
+        }
     }
     #[getter]
     fn resolution(&self) -> Option<f64> {
@@ -328,7 +332,24 @@ impl PyPTFrame {
     #[new]
     #[pyo3(signature = (data, *, schema=None))]
     fn new(data: &Bound<'_, PyAny>, schema: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
-        let mut frame = Self::from_data(data)?;
+        let mut intervals = Vec::new();
+        let columns = PyDict::new(data.py());
+        let normalized = if data.hasattr("items")? && !data.hasattr("iloc")? {
+            for pair in data.call_method0("items")?.try_iter()? {
+                let (key, value): (Bound<PyAny>, Bound<PyAny>) = pair?.extract()?;
+                if let Ok(interval) = value.extract::<PyRef<crate::observations::PyInterval>>() {
+                    let name: String = key.extract()?;
+                    intervals.push(name.clone());
+                    columns.set_item(key, interval.normalized(data.py(), &name)?)?;
+                } else {
+                    columns.set_item(key, value)?;
+                }
+            }
+            columns.as_any()
+        } else {
+            data
+        };
+        let mut frame = Self::from_data(normalized)?;
         if let Some(schema) = schema {
             for pair in schema.call_method0("items")?.try_iter()? {
                 let (key, value): (Bound<PyAny>, Bound<PyAny>) = pair?.extract()?;
@@ -341,7 +362,16 @@ impl PyPTFrame {
                     .map_err(|_| PyValueError::new_err(format!("unknown schema field {name:?}")))?
                     .clone();
                 let mut metadata = field.metadata().clone();
+                let interval = intervals.contains(&name);
+                if interval {
+                    metadata.insert("pt.observation".into(), "range".into());
+                }
                 if let Ok(saved) = value.extract::<PyRef<PyField>>() {
+                    if interval && saved.semantics.observation != "range" {
+                        return Err(PyValueError::new_err(format!(
+                            "field {name:?}: conflicting observation semantics"
+                        )));
+                    }
                     if saved.field.data_type() != field.data_type()
                         || saved.field.dict_is_ordered() != field.dict_is_ordered()
                     {
@@ -353,6 +383,7 @@ impl PyPTFrame {
                     if FieldSemantics::METADATA_KEYS
                         .iter()
                         .any(|key| metadata.contains_key(*key))
+                        && !interval
                         && current != saved.semantics
                     {
                         return Err(PyValueError::new_err(format!(
@@ -388,7 +419,38 @@ impl PyPTFrame {
                     .map_err(PyValueError::new_err)?;
             }
         }
+        for name in intervals {
+            let field = frame
+                .inner
+                .batch()
+                .schema_ref()
+                .field_with_name(&name)
+                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let mut metadata = field.metadata().clone();
+            if metadata.get("pt.observation").map(String::as_str) == Some("range")
+                && metadata.contains_key("pt.logical_dtype")
+            {
+                continue;
+            }
+            metadata.insert("pt.observation".into(), "range".into());
+            metadata
+                .entry("pt.logical_dtype".into())
+                .or_insert_with(|| "continuous".into());
+            frame = frame
+                .inner
+                .with_field_metadata(&name, metadata)
+                .map(Self::from)
+                .map_err(PyValueError::new_err)?;
+        }
         Ok(frame)
+    }
+
+    fn intervals(&self, name: &str, py: Python<'_>) -> PyResult<PyObject> {
+        self.inner
+            .intervals(name)
+            .map_err(PyValueError::new_err)?
+            .to_data()
+            .to_pyarrow(py)
     }
 
     #[getter]

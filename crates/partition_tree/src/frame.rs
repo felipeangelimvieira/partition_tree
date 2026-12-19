@@ -1,3 +1,5 @@
+mod interval;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -27,6 +29,9 @@ impl FieldSemantics {
     pub fn decode(field: &Field) -> Result<Self, String> {
         let metadata = field.metadata();
         let inferred = match field.data_type() {
+            _ if metadata.get("pt.observation").map(String::as_str) == Some("range") => {
+                Some(LogicalDType::Continuous)
+            }
             _ if metadata.contains_key("pt.numpy_dtype") => Some(LogicalDType::Continuous),
             DataType::Null | DataType::Float16 | DataType::Float32 | DataType::Float64 => {
                 Some(LogicalDType::Continuous)
@@ -64,6 +69,14 @@ impl FieldSemantics {
             .unwrap_or("point");
         if !matches!(observation, "point" | "range" | "class_set" | "piecewise") {
             return Err(format!("unknown observation {observation:?}"));
+        }
+        if observation == "range"
+            && !matches!(
+                domain,
+                Some(LogicalDType::Continuous | LogicalDType::Integer)
+            )
+        {
+            return Err("intervals require a continuous or integer domain".into());
         }
         if observation == "point"
             && matches!(
@@ -176,14 +189,36 @@ impl PTFrame {
 
     pub fn from_batch(batch: RecordBatch) -> Result<Self, String> {
         let mut names = HashSet::with_capacity(batch.num_columns());
-        for field in batch.schema_ref().fields() {
-            FieldSemantics::decode(field)
+        for (index, field) in batch.schema_ref().fields().iter().enumerate() {
+            let semantics = FieldSemantics::decode(field)
                 .map_err(|error| format!("field {:?}: {error}", field.name()))?;
+            if semantics.observation == "range" {
+                interval::validate(field.name(), batch.column(index), semantics.domain)?;
+            }
             if !names.insert(field.name()) {
                 return Err(format!("duplicate field {:?}", field.name()));
             }
         }
         Ok(Self { batch })
+    }
+
+    pub fn intervals(&self, name: &str) -> Result<arrow_array::StructArray, String> {
+        let index = self
+            .batch
+            .schema_ref()
+            .index_of(name)
+            .map_err(|e| e.to_string())?;
+        let field = self.batch.schema_ref().field(index);
+        if FieldSemantics::decode(field)?.observation != "range" {
+            return Err(format!("field {name:?}: expected an interval column"));
+        }
+        Ok(self
+            .batch
+            .column(index)
+            .as_any()
+            .downcast_ref::<arrow_array::StructArray>()
+            .ok_or_else(|| format!("field {name:?}: expected a struct array"))?
+            .clone())
     }
 
     pub fn batch(&self) -> &RecordBatch {
