@@ -6,6 +6,7 @@ quantized target. It uses the data preparation helpers in
 """
 from __future__ import annotations
 
+
 from collections.abc import Mapping
 from typing import Optional
 
@@ -18,6 +19,7 @@ from sklearn.utils.validation import check_is_fitted, validate_data
 from .._partition_pickle import FlowArtifactMixin
 from .._distribution import PiecewiseDistribution
 from ..utils import (
+    _validate_outcome_frames,
     _call_with_pyo3_panic_translation,
     _prepare_regression_features,
     _prepare_regression_training_data,
@@ -38,6 +40,8 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
     Targets are continuous by default. Use ``dtype_overrides`` to set or infer
     a quantized outcome lattice. Fitted layer diagnostics are member-major.
     """
+
+    _native_estimator = PyFlowPartitionTree
 
     _artifact_adapter = "sklearn.flow.regressor"
     _artifact_backend = "partition_tree_"
@@ -344,6 +348,7 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
         X_val, y_val : array-like or DataFrame, optional
             Explicit validation features and scalar targets.
         """
+        _validate_outcome_frames(self, y, y_val=y_val)
         previous_state = self.__dict__.copy()
         try:
             return self._fit_transactionally(X, y, X_val, y_val)

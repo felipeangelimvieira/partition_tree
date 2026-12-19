@@ -31,6 +31,75 @@ use numpy::{IntoPyArray, PyArray1, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::*;
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[pyclass(
+    name = "OutcomeForm",
+    module = "pyo3_partition_tree",
+    frozen,
+    eq,
+    hash,
+    rename_all = "SCREAMING_SNAKE_CASE"
+)]
+pub enum PyOutcomeForm {
+    Point,
+    QuantizedInterval,
+    ExplicitInterval,
+    ClassSet,
+    Distribution,
+}
+
+impl From<OutcomeForm> for PyOutcomeForm {
+    fn from(form: OutcomeForm) -> Self {
+        match form {
+            OutcomeForm::Point => Self::Point,
+            OutcomeForm::QuantizedInterval => Self::QuantizedInterval,
+            OutcomeForm::ExplicitInterval => Self::ExplicitInterval,
+            OutcomeForm::ClassSet => Self::ClassSet,
+            OutcomeForm::Distribution => Self::Distribution,
+        }
+    }
+}
+
+#[pyclass(name = "EstimatorCapabilities", module = "pyo3_partition_tree", frozen)]
+pub struct PyEstimatorCapabilities {
+    #[pyo3(get)]
+    outcomes: Py<PyFrozenSet>,
+}
+
+fn capabilities<T: EstimatorCapabilities>(py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+    let forms = T::SUPPORTED_OUTCOMES
+        .iter()
+        .map(|&form| Py::new(py, PyOutcomeForm::from(form)))
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(PyEstimatorCapabilities {
+        outcomes: PyFrozenSet::new(py, forms)?.unbind(),
+    })
+}
+
+fn supports<T: EstimatorCapabilities>(form: PyOutcomeForm) -> bool {
+    T::SUPPORTED_OUTCOMES
+        .iter()
+        .any(|&supported| PyOutcomeForm::from(supported) == form)
+}
+
+fn validate_outcomes<T: EstimatorCapabilities>(
+    frame: &frame::PyPTFrame,
+    role: &str,
+) -> PyResult<()> {
+    let role = match role {
+        "target" => "target",
+        "validation target" => "validation target",
+        "treatment" => "treatment",
+        _ => {
+            return Err(PyValueError::new_err(
+                "role must be target, validation target, or treatment",
+            ));
+        }
+    };
+    T::validate_outcomes_for(&frame.inner, role)
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
 #[pyclass(module = "pyo3_partition_tree", name = "Domain", frozen)]
 pub struct Domain {
     inner: LogicalDType,
@@ -700,6 +769,21 @@ pub struct PyPartitionTree {
 #[pymethods]
 impl PyPartitionTree {
     #[getter]
+    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+        capabilities::<PartitionTree>(py)
+    }
+
+    fn supports(&self, form: PyOutcomeForm) -> bool {
+        supports::<PartitionTree>(form)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (frame, *, role="target"))]
+    fn _validate_outcomes(frame: &frame::PyPTFrame, role: &str) -> PyResult<()> {
+        validate_outcomes::<PartitionTree>(frame, role)
+    }
+
+    #[getter]
     fn split_selection(&self) -> &'static str {
         split_selection_name(self.inner.params().split_selection)
     }
@@ -1131,6 +1215,21 @@ pub struct PyPartitionForest {
 
 #[pymethods]
 impl PyPartitionForest {
+    #[getter]
+    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+        capabilities::<PartitionForest>(py)
+    }
+
+    fn supports(&self, form: PyOutcomeForm) -> bool {
+        supports::<PartitionForest>(form)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (frame, *, role="target"))]
+    fn _validate_outcomes(frame: &frame::PyPTFrame, role: &str) -> PyResult<()> {
+        validate_outcomes::<PartitionForest>(frame, role)
+    }
+
     #[getter]
     fn split_selection(&self) -> &'static str {
         split_selection_name(self.inner.params().split_selection)
@@ -1730,6 +1829,21 @@ pub struct PyBalancingPartitionTree {
 #[pymethods]
 impl PyBalancingPartitionTree {
     #[getter]
+    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+        capabilities::<BalancingPartitionTree>(py)
+    }
+
+    fn supports(&self, form: PyOutcomeForm) -> bool {
+        supports::<BalancingPartitionTree>(form)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (frame, *, role="target"))]
+    fn _validate_outcomes(frame: &frame::PyPTFrame, role: &str) -> PyResult<()> {
+        validate_outcomes::<BalancingPartitionTree>(frame, role)
+    }
+
+    #[getter]
     fn split_selection(&self) -> &'static str {
         split_selection_name(self.inner.split_selection)
     }
@@ -2042,6 +2156,21 @@ pub struct PyBalancingPartitionForest {
 
 #[pymethods]
 impl PyBalancingPartitionForest {
+    #[getter]
+    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+        capabilities::<BalancingPartitionForest>(py)
+    }
+
+    fn supports(&self, form: PyOutcomeForm) -> bool {
+        supports::<BalancingPartitionForest>(form)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (frame, *, role="target"))]
+    fn _validate_outcomes(frame: &frame::PyPTFrame, role: &str) -> PyResult<()> {
+        validate_outcomes::<BalancingPartitionForest>(frame, role)
+    }
+
     #[getter]
     fn split_selection(&self) -> &'static str {
         split_selection_name(self.inner.split_selection)
@@ -2840,6 +2969,8 @@ impl PyQuantizedDistributionBatch {
 fn pyo3_partition_tree(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add("TARGET_PREFIX", partition_tree::conf::TARGET_PREFIX)?;
     m.add_function(wrap_pyfunction!(conditional::_marginal_reference, m)?)?;
+    m.add_class::<PyOutcomeForm>()?;
+    m.add_class::<PyEstimatorCapabilities>()?;
     m.add_class::<Domain>()?;
     m.add_class::<frame::PyPTFrame>()?;
     m.add_class::<observations::PyInterval>()?;
@@ -2868,6 +2999,21 @@ pub struct PyFlowPartitionTree {
 
 #[pymethods]
 impl PyFlowPartitionTree {
+    #[getter]
+    fn capabilities(&self, py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
+        capabilities::<partition_tree::FlowPartitionTree>(py)
+    }
+
+    fn supports(&self, form: PyOutcomeForm) -> bool {
+        supports::<partition_tree::FlowPartitionTree>(form)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (frame, *, role="target"))]
+    fn _validate_outcomes(frame: &frame::PyPTFrame, role: &str) -> PyResult<()> {
+        validate_outcomes::<partition_tree::FlowPartitionTree>(frame, role)
+    }
+
     #[getter]
     fn split_selection(&self) -> &'static str {
         split_selection_name(self.inner.split_selection)

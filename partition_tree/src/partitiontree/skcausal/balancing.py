@@ -163,6 +163,8 @@ class BalancingPartitionTreeDensity(
     fraction, with a minimum of one row.
     """
 
+    _native_estimator = PyBalancingPartitionTree
+
     _artifact_adapter = "skcausal.balancing.tree.density"
     _artifact_backend = "estimator_"
 
@@ -301,6 +303,8 @@ class BalancingPartitionForestDensity(
     ``row_subsampling_per_tree``, Python converts the named count to a
     fraction, with a minimum of one row.
     """
+
+    _native_estimator = PyBalancingPartitionForest
 
     _artifact_adapter = "skcausal.balancing.forest.density"
     _artifact_backend = "estimator_"

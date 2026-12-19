@@ -4,9 +4,14 @@ import numpy as np
 from skpro.regression.base import BaseProbaRegressor
 
 from partitiontree import PTFrame
+from partitiontree.utils import _validate_outcome_frames
 
 
 class FrameRegressor(BaseProbaRegressor):
+    def fit(self, X, y, C=None):
+        _validate_outcome_frames(self, y)
+        return super().fit(X, y, C=C)
+
     def _check_X(self, X, return_metadata=False):
         if not isinstance(X, PTFrame):
             return super()._check_X(X, return_metadata=return_metadata)

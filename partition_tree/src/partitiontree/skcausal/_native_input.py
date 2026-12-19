@@ -2,7 +2,7 @@
 import pandas as pd
 
 from partitiontree import PTFrame
-from partitiontree.utils import _scalar_target_batch
+from partitiontree.utils import _scalar_target_batch, _validate_outcome_frames
 
 
 def treatment_dataframe(frame, *, schema_only=False):
@@ -16,6 +16,10 @@ def treatment_dataframe(frame, *, schema_only=False):
 
 
 class NativeDensityInputs:
+    def fit(self, X, t):
+        _validate_outcome_frames(self, t, role="treatment")
+        return super().fit(X, t)
+
     def _check_and_transform_X(self, X, is_fit=False):
         if isinstance(X, PTFrame):
             return X
