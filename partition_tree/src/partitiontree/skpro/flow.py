@@ -1,43 +1,29 @@
-"""Skpro probabilistic regressor wrapping
-:class:`pyo3_partition_tree.PyFlowPartitionTree` (stacked-flow, scalar
-continuous target observed as points, bounded intervals or grid readings).
-
-Continuous forecasts are piecewise-constant densities wrapped in an
-:class:`IntervalDistribution`. Quantized forecasts are sparse lattice laws
-wrapped in a :class:`QuantizedDistribution`.
-"""
-
+"""Probabilistic Flow regression with continuous densities or sparse lattice masses."""
 from __future__ import annotations
 
 
 from collections.abc import Mapping
 from typing import Optional
 
-import numpy as np
-import pandas as pd
-from pyo3_partition_tree import PyFlowPartitionTree
 from partitiontree import core
-from partitiontree.skpro._frame import FrameRegressor
-
-from partitiontree._sample_sizes import resolve_sample_size
-from partitiontree._partition_pickle import FlowArtifactMixin
+from partitiontree._adapter import FlowAdapterMixin, fit_flow, fit_transaction, mean_frame, query_frame
+from partitiontree.core import _operations as operations
+from partitiontree.utils import (
+    _in_fitted_column_order,
+    _prepare_regression_features,
+    _validate_flow_dtype_overrides,
+    _validate_flow_dtype_override_name_collisions,
+    _validate_outcome_frames,
+)
+import pandas as pd
 from partitiontree import TARGET_COLUMN, TARGET_PREFIX
+from partitiontree.skpro._frame import FrameRegressor
 from partitiontree.skpro._marginal import ReferenceMarginalMixin
 from partitiontree.skpro.distribution import IntervalDistribution
 from partitiontree.skpro.quantized_distribution import QuantizedDistribution
-from partitiontree.core._operations import _call_with_pyo3_panic_translation
-from partitiontree.utils import (
-    _validate_outcome_frames,
-    _named_features,
-    _prepare_regression_features,
-    _prepare_regression_training_data,
-    _prepare_regression_validation_data,
-    _validate_flow_dtype_overrides,
-    _validate_flow_dtype_override_name_collisions,
-)
 
 
-class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, FrameRegressor):
+class FlowPartitionTreeRegressor(FlowAdapterMixin, ReferenceMarginalMixin, FrameRegressor):
     """Stacked-flow probabilistic regressor for a scalar outcome.
 
     For bounded measurements, pass a continuous ``PTFrame`` interval column
@@ -61,15 +47,12 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
 
     _core_type = core.FlowPartitionTree
 
-    _artifact_adapter = "skpro.flow.regressor"
-    _artifact_backend = "partition_tree_"
-
     _tags = {
         "authors": ["felipeangelimvieira"],
     }
 
     def _check_X(self, X, return_metadata=False):
-        return super()._check_X(_named_features(X), return_metadata=return_metadata)
+        return super()._check_X(_in_fitted_column_order(X, self), return_metadata=return_metadata)
 
     def __init__(
         self,
@@ -310,55 +293,6 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         cloned.set_config(**self.get_config())
         return cloned
 
-    def _build_backend(
-        self, *, n_samples=None, explicit_validation=False
-    ) -> PyFlowPartitionTree:
-        """Construct the Rust ``PyFlowPartitionTree`` backend."""
-        return _call_with_pyo3_panic_translation(
-            PyFlowPartitionTree,
-            n_rounds=self.n_rounds,
-            learning_rate=self.learning_rate,
-            leaf_smoothing_lambda=self.leaf_smoothing_lambda,
-            base_cdf=self.base_cdf,
-            base_cdf_knots=self.base_cdf_knots,
-            boundaries_expansion_factor=self.boundaries_expansion_factor,
-            max_depth=int(1e6) if self.max_depth is None else self.max_depth,
-            max_leaves=self.max_leaves,
-            split_selection=self.split_selection,
-            max_x_splits=self.max_x_splits,
-            max_y_splits=self.max_y_splits,
-            n_jobs=self.n_jobs,
-            min_samples_xy=resolve_sample_size(self.min_samples_xy, n_samples, "min_samples_xy"),
-            min_samples_x=resolve_sample_size(self.min_samples_x, n_samples, "min_samples_x"),
-            min_samples_y=resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y"),
-            min_gain=self.min_gain,
-            min_volume_fraction=self.min_volume_fraction,
-            validation_fraction=0.0 if explicit_validation else resolve_sample_size(
-                self.validation_fraction, n_samples, "validation_fraction", fraction=True
-            ),
-            validation_criterion=self.validation_criterion,
-            early_stopping_rounds=self.early_stopping_rounds,
-            col_subsample_per_tree=self.col_subsample_per_tree,
-            seed=self.random_state,
-            row_subsampling_per_tree=resolve_sample_size(
-                self.row_subsampling_per_tree, n_samples, "row_subsampling_per_tree", fraction=True
-            ),
-            row_subsampling_per_tree_with_replacement=self.row_subsampling_per_tree_with_replacement,
-            col_subsample_per_node=self.col_subsample_per_node,
-            max_candidate_split_points=self.max_candidate_split_points,
-            min_samples_split=resolve_sample_size(
-                self.min_samples_split, n_samples, "min_samples_split"
-            ),
-            x_split_backend=self.x_split_backend,
-            x_max_bins=self.x_max_bins,
-            n_members=self.n_members,
-            n_exhaustive_members=self.n_exhaustive_members,
-            member_pair_budget=self.member_pair_budget,
-            objective=self.objective,
-            leaf_density_floor=self.leaf_density_floor,
-            split_gain_mode=self.split_gain_mode,
-        )
-
     def _dtype_overrides_for_preparation(self, y):
         """Map skpro's unnamed single-target column to the public target alias."""
         overrides = self.dtype_overrides
@@ -384,8 +318,9 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
 
     def fit(self, X, y, C=None, *, X_val=None, y_val=None):
         """Fit on training data, optionally monitoring an explicit validation set."""
-        previous_state = self.__dict__.copy()
-        try:
+        with fit_transaction(self):
+            if self.is_fitted:
+                self.reset()
             if X_val is None and y_val is None:
                 return super().fit(X, y, C=C)
             _validate_outcome_frames(self, y, y_val=y_val)
@@ -399,67 +334,23 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             self._y_metadata = checked["y_metadata"]
             self._is_fitted = True
             return self
-        except BaseException:
-            self.__dict__.clear()
-            self.__dict__.update(previous_state)
-            raise
 
     def _fit(self, X, y, *, X_val=None, y_val=None):
-        """Fit the estimator on training data.
-
-        Parameters
-        ----------
-        X : array-like or DataFrame
-            Feature matrix.
-        y : array-like, DataFrame or PTFrame
-            One continuous outcome observed as points, intervals or grid readings.
-        """
         _validate_flow_dtype_overrides(self.dtype_overrides)
-        _validate_flow_dtype_override_name_collisions(
-            self.dtype_overrides, X, y
-        )
-        dtype_overrides = self._dtype_overrides_for_preparation(y)
-        (
-            features,
-            targets,
-            y_columns,
-            categorical_metadata,
-        ) = _prepare_regression_training_data(X, y, dtype_overrides)
-
-        validation = {}
-        if X_val is not None or y_val is not None:
-            vx, vy = _prepare_regression_validation_data(
-                X_val, y_val, targets, categorical_metadata
-            )
-            validation = {"X_val": vx, "y_val": vy}
-        backend = self._build_backend(
-            n_samples=features.height,
-            explicit_validation=bool(validation),
-        )
-        try:
-            _call_with_pyo3_panic_translation(backend.fit, features, targets, **validation)
-        except ValueError:
-            raise
-        except Exception as exc:  # pragma: no cover - surfaced as ValueError
-            raise ValueError(f"Error fitting FlowPartitionTreeRegressor: {exc}")
-        self._y_columns = y_columns
-        self._categorical_metadata = categorical_metadata
-        self._set_native_backend(backend)
-        return self
+        _validate_flow_dtype_override_name_collisions(self.dtype_overrides, X, y)
+        overrides = self._dtype_overrides_for_preparation(y)
+        return fit_flow(self, X, y, X_val, y_val, overrides)
 
     def _features(self, X):
-        """Prepare features for Flow prediction."""
-        return _prepare_regression_features(
-            X, categorical_metadata=getattr(self, "_categorical_metadata", None)
-        )
+        self.check_is_fitted()
+        features = _prepare_regression_features(_in_fitted_column_order(X, self), self._categorical_metadata)
+        return query_frame(self, features)
 
     def _predict(self, X):
         """Predict mean responses for each row and return a DataFrame."""
         self.check_is_fitted()
         features = self._features(X)
-        means = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict, features
-        )
+        means = mean_frame(self.core_, features)
         index = X.index if isinstance(X, pd.DataFrame) else None
         return pd.DataFrame(means.to_arrow().column(0).to_numpy(), columns=self._y_columns, index=index)
 
@@ -467,41 +358,11 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         """Predict per-row quantiles at the given ``alpha`` levels."""
         self.check_is_fitted()
         features = self._features(X)
-        q = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_quantiles, features, list(alpha)
-        )
+        q = operations.flow_quantiles(self.core_, features, list(alpha))
         index = X.index if isinstance(X, pd.DataFrame) else None
         y_col = self._y_columns[0]
         cols = pd.MultiIndex.from_product([[y_col], list(alpha)])
         return pd.DataFrame(q, index=index, columns=cols)
-
-    def _predict_paired(self, X, values, backend_method_name):
-        """Evaluate one scalar outcome per query row."""
-        self.check_is_fitted()
-        values = np.asarray(values, dtype=np.float64)
-        if values.ndim != 1 or values.shape[0] != len(X):
-            raise ValueError(
-                f"{backend_method_name} requires one value per query row; "
-                f"got {len(X)} rows and shape {values.shape}"
-            )
-        features = self._features(X)
-        method = getattr(self.partition_tree_, backend_method_name)
-        return np.asarray(
-            _call_with_pyo3_panic_translation(method, features, values.tolist()),
-            dtype=np.float64,
-        )
-
-    def predict_log_prob(self, X, y):
-        """Return the paired log probability mass or density."""
-        return self._predict_paired(X, y, "predict_log_prob")
-
-    def predict_pdf(self, X, y):
-        """Return the paired conditional density."""
-        return self._predict_paired(X, y, "predict_pdf")
-
-    def predict_pmf(self, X, y):
-        """Return the paired conditional probability mass."""
-        return self._predict_paired(X, y, "predict_pmf")
 
     def _predict_proba(self, X):
         """Return the fitted conditional distributions for the supplied rows.
@@ -516,10 +377,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         features = self._features(X)
         index = X.index if isinstance(X, pd.DataFrame) else None
         if self.target_kind_ == "quantized_continuous":
-            batch = _call_with_pyo3_panic_translation(
-                self.partition_tree_.predict_quantized_proba_packed,
-                features,
-            )
+            batch = operations.quantized_batch(self.core_, features)
             return QuantizedDistribution(
                 batch,
                 resolution=self.quantized_resolution_,
@@ -527,14 +385,12 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
                 columns=self._y_columns,
             )
 
-        dists = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_proba, features
-        )
+        dists = operations.row_distributions(self.core_, features)
 
         intervals_per_row = []
         pdf_values_per_row = []
         for dist in dists:
-            segments = _call_with_pyo3_panic_translation(
+            segments = operations._call_with_pyo3_panic_translation(
                 dist.pdf_segments
             )  # list of (density, low, high)
             intervals_per_row.append([(low, high) for (_d, low, high) in segments])

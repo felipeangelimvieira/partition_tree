@@ -89,7 +89,9 @@ def test_skpro_quantized_default_fits_nine_members_and_normalizes():
 
     assert model.n_members == 9
     assert model.n_members_ == 9
-    raw_rows = model.partition_tree_.predict_proba(model._features(x.iloc[:3]))
+    from partitiontree.core._operations import row_distributions
+
+    raw_rows = row_distributions(model.core_, model._features(x.iloc[:3]))
     for raw in raw_rows:
         total = sum(
             (high - low + 1) * atom_mass
@@ -119,7 +121,7 @@ def test_skpro_quantized_validation_histories_are_finite_and_member_major(criter
         dtype_overrides={"y": Domain.quantized_continuous(0.5)},
     ).fit(x, y)
 
-    assert model.partition_tree_.validation_criterion == criterion
+    assert model.core_.validation_criterion == criterion
     assert len(model.validation_losses_) == len(model.member_layer_counts_) == 5
     assert len(set(model.member_layer_counts_)) > 1
     assert all(
@@ -152,7 +154,7 @@ def test_skpro_failed_refit_preserves_fitted_wrapper_state():
     outcomes = pd.DataFrame(
         {"outcome": y["outcome"].iloc[:3].to_numpy()}, index=query.index
     )
-    backend = model.partition_tree_
+    fitted_core = model.core_
     before_predictions = model.predict(query)
     before_distribution = model.predict_proba(query)
     before_pmf = before_distribution.pmf(outcomes)
@@ -177,7 +179,7 @@ def test_skpro_failed_refit_preserves_fitted_wrapper_state():
     with pytest.raises(ValueError, match="outside the quantized i64 range"):
         model.fit(refit_x, refit_y)
 
-    assert model.partition_tree_ is backend
+    assert model.core_ is fitted_core
     assert model._X_metadata == before_x_metadata
     assert model._y_metadata == before_y_metadata
     assert model._y_columns == before_target_columns
@@ -207,7 +209,7 @@ def test_skpro_failed_first_fit_leaves_estimator_unfitted():
 
     assert not model.is_fitted
     for attribute in (
-        "partition_tree_",
+        "core_",
         "target_kind_",
         "quantized_resolution_",
         "quantized_domain_indices_",
@@ -274,15 +276,11 @@ def test_skpro_quantized_flow_mean_and_ppf_match_backend():
 
     np.testing.assert_allclose(
         distribution.mean().to_numpy().reshape(-1),
-        model.partition_tree_.predict(model._features(query)).to_arrow().column(0).to_numpy(),
+        model.predict(query).to_numpy().ravel(),
     )
     np.testing.assert_allclose(
         distribution.ppf(probabilities).to_numpy().reshape(-1),
-        np.asarray(
-            model.partition_tree_.predict_quantile_pairs(
-                model._features(query), probabilities["y"].tolist()
-            )
-        ),
+        np.diag(model.predict_quantiles(query, alpha=probabilities["y"].tolist())),
     )
 
 

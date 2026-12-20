@@ -80,7 +80,7 @@ def test_named_series_and_reserved_feature_in_marginals():
         model.predict_marginal(explicit, over=["query_id"], reference=X)
     with pytest.raises(ValueError, match="fitted feature"):
         model.predict_marginal(X[["b"]], over=["_query_id"])
-    with pytest.raises(ValueError, match="fitted feature"):
+    with pytest.raises(ValueError, match="fitted field"):
         model.predict_marginal(X[["query_id"]].rename(columns={"query_id": "_query_id"}), over=["b"])
     assert len(model.predict_marginal(X[["b"]], over=["query_id"]).means()[0]) == len(X)
 
@@ -188,3 +188,42 @@ def test_grid_probability_and_treatment_density():
     probability = core.predict(X).density(t).to_arrow().column("density").to_numpy()
     np.testing.assert_allclose(probability, 1 / 5)
     np.testing.assert_allclose(treatment_density(core, X, t), (1 / 5) / .25)
+
+
+def test_flow_mixed_fit_and_exact_holdout():
+    X = pt.PTFrame({"x": np.linspace(0., 1., 48)})
+    Y = pt.PTFrame({
+        "time": pt.Interval([1., 2., 3.] * 16, [1., 2.5, 4.] * 16, closed="both")
+    })
+    vx = pt.PTFrame({"x": [.25, .75]})
+    vy = pt.PTFrame({"time": [1.5, 3.5]})
+    params = dict(n_rounds=2, n_members=1, random_state=7,
+                  validation_criterion="nll", early_stopping_rounds=None)
+    fitted = [
+        cls(**params).fit(X, Y, X_val=vx, y_val=vy)
+        for cls in [sklearn.FlowPartitionTreeRegressor, skpro.FlowPartitionTreeRegressor]
+    ]
+    for model in fitted:
+        assert isinstance(model.core_, pt.FlowPartitionTree)
+        assert model.core_.predict(vx).schema["time"].reference_measure == "lebesgue"
+        assert model.core_.validation_fraction == 0.
+        assert len(model.validation_losses_[0]) == 2
+    np.testing.assert_allclose(fitted[0].validation_losses_, fitted[1].validation_losses_)
+    np.testing.assert_allclose(fitted[0].predict(vx), fitted[1].predict(vx).to_numpy().ravel())
+    density = skcausal.FlowPartitionTreeDensity(estimator=skpro.FlowPartitionTreeRegressor(**params))
+    with pytest.raises(ValueError, match="treatment"):
+        density.fit(X, Y)
+
+
+@pytest.mark.parametrize("cls", [sklearn.FlowPartitionTreeRegressor, skpro.FlowPartitionTreeRegressor])
+def test_flow_holdout_uses_public_frame_names(cls):
+    X = pt.PTFrame({"query_id": np.linspace(0., 1., 48)})
+    Y = pt.PTFrame({"draw": np.linspace(1., 2., 48)})
+    model = cls(n_members=1, n_rounds=2)
+    model.fit(X, Y, X_val=X, y_val=Y)
+    fitted = model.core_
+    with pytest.raises(ValueError, match="query_id"):
+        model.fit(X, Y, X_val=X.rename("query_id", "_query_id"), y_val=Y)
+    with pytest.raises(ValueError, match="draw"):
+        model.fit(X, Y, X_val=X, y_val=Y.rename("draw", "_draw"))
+    assert model.core_ is fitted

@@ -1,40 +1,27 @@
-"""Scikit-learn wrapper around :class:`pyo3_partition_tree.PyFlowPartitionTree`.
-
-Flow fits conditional CDF layers for one continuous target observed as
-points, bounded intervals or grid readings. It uses the data preparation helpers in
-:mod:`partitiontree.utils`.
-"""
+"""Scikit-learn interface for a continuous, bounded or grid-observed Flow target."""
 from __future__ import annotations
 
 
 from collections.abc import Mapping
 from typing import Optional
 
-import numpy as np
-import pandas as pd
-from pyo3_partition_tree import PyFlowPartitionTree
-from sklearn.base import BaseEstimator, RegressorMixin
-from sklearn.utils.validation import check_is_fitted, validate_data
-
-from .._partition_pickle import FlowArtifactMixin
-from .._distribution import PiecewiseDistribution
-from ..core._operations import _call_with_pyo3_panic_translation
-from ..utils import (
-    _validate_outcome_frames,
+from partitiontree import core
+from partitiontree._adapter import FlowAdapterMixin, fit_flow, fit_transaction, mean_frame, query_frame
+from partitiontree.core import _operations as operations
+from partitiontree.utils import (
+    _in_fitted_column_order,
     _prepare_regression_features,
-    _prepare_regression_training_data,
-    _prepare_regression_validation_data,
     _validate_flow_dtype_overrides,
     _validate_flow_dtype_override_name_collisions,
-    _target_override_names,
+    _validate_outcome_frames,
 )
-
-
-from partitiontree import core
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.utils.validation import check_is_fitted, validate_data
+from partitiontree._distribution import PiecewiseDistribution
 from partitiontree._marginal import ReferenceRegressorMixin
-from partitiontree._sample_sizes import resolve_sample_size
 
-class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, RegressorMixin, BaseEstimator):
+
+class FlowPartitionTreeRegressor(FlowAdapterMixin, ReferenceRegressorMixin, RegressorMixin, BaseEstimator):
     """Stacked-flow partition-tree regressor for a scalar outcome.
 
     For bounded measurements, pass a continuous ``PTFrame`` interval column
@@ -46,9 +33,6 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
     """
 
     _core_type = core.FlowPartitionTree
-
-    _artifact_adapter = "sklearn.flow.regressor"
-    _artifact_backend = "partition_tree_"
 
     def __init__(
         self,
@@ -285,55 +269,6 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
             parameters["dtype_overrides"] = dict(self.dtype_overrides)
         return self.__class__(**parameters)
 
-    def _build_backend(
-        self, *, n_samples=None, explicit_validation=False
-    ) -> PyFlowPartitionTree:
-        """Construct the Rust ``PyFlowPartitionTree`` backend."""
-        return _call_with_pyo3_panic_translation(
-            PyFlowPartitionTree,
-            n_rounds=self.n_rounds,
-            learning_rate=self.learning_rate,
-            leaf_smoothing_lambda=self.leaf_smoothing_lambda,
-            base_cdf=self.base_cdf,
-            base_cdf_knots=self.base_cdf_knots,
-            boundaries_expansion_factor=self.boundaries_expansion_factor,
-            max_depth=int(1e6) if self.max_depth is None else self.max_depth,
-            max_leaves=self.max_leaves,
-            split_selection=self.split_selection,
-            max_x_splits=self.max_x_splits,
-            max_y_splits=self.max_y_splits,
-            n_jobs=self.n_jobs,
-            min_samples_xy=resolve_sample_size(self.min_samples_xy, n_samples, "min_samples_xy"),
-            min_samples_x=resolve_sample_size(self.min_samples_x, n_samples, "min_samples_x"),
-            min_samples_y=resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y"),
-            min_gain=self.min_gain,
-            min_volume_fraction=self.min_volume_fraction,
-            validation_fraction=0.0 if explicit_validation else resolve_sample_size(
-                self.validation_fraction, n_samples, "validation_fraction", fraction=True
-            ),
-            validation_criterion=self.validation_criterion,
-            early_stopping_rounds=self.early_stopping_rounds,
-            col_subsample_per_tree=self.col_subsample_per_tree,
-            col_subsample_per_node=self.col_subsample_per_node,
-            row_subsampling_per_tree=resolve_sample_size(
-                self.row_subsampling_per_tree, n_samples, "row_subsampling_per_tree", fraction=True
-            ),
-            row_subsampling_per_tree_with_replacement=self.row_subsampling_per_tree_with_replacement,
-            max_candidate_split_points=self.max_candidate_split_points,
-            min_samples_split=resolve_sample_size(
-                self.min_samples_split, n_samples, "min_samples_split"
-            ),
-            seed=self.random_state,
-            x_split_backend=self.x_split_backend,
-            x_max_bins=self.x_max_bins,
-            n_members=self.n_members,
-            n_exhaustive_members=self.n_exhaustive_members,
-            member_pair_budget=self.member_pair_budget,
-            objective=self.objective,
-            leaf_density_floor=self.leaf_density_floor,
-            split_gain_mode=self.split_gain_mode,
-        )
-
     def fit_with_validation(self, X, y, X_val, y_val):
         """Fit using the supplied validation data."""
         if X_val is None or y_val is None:
@@ -353,117 +288,35 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
             Explicit validation features and scalar targets.
         """
         _validate_outcome_frames(self, y, y_val=y_val)
-        previous_state = self.__dict__.copy()
-        try:
-            return self._fit_transactionally(X, y, X_val, y_val)
-        except BaseException:
-            self.__dict__.clear()
-            self.__dict__.update(previous_state)
-            raise
-
-    def _fit_transactionally(self, X, y, X_val, y_val):
-        """Build and commit a complete fitted wrapper state."""
-        X, y = validate_data(
-            self, X, y, accept_sparse=False, multi_output=False, skip_check_array=True
-        )
-
-        _validate_flow_dtype_overrides(self.dtype_overrides)
-        _validate_flow_dtype_override_name_collisions(
-            self.dtype_overrides, X, y
-        )
-        (
-            features,
-            targets,
-            y_columns,
-            categorical_metadata,
-        ) = _prepare_regression_training_data(X, y, self.dtype_overrides)
-
-        validation = {}
-        if X_val is not None or y_val is not None:
-            vx, vy = _prepare_regression_validation_data(
-                X_val, y_val, targets, categorical_metadata
+        with fit_transaction(self):
+            X, y = validate_data(
+                self, X, y, accept_sparse=False, multi_output=False, skip_check_array=True
             )
-            validation = {"X_val": vx, "y_val": vy}
-        backend = self._build_backend(
-            n_samples=features.height,
-            explicit_validation=bool(validation),
-        )
-        _call_with_pyo3_panic_translation(backend.fit, features, targets, **validation)
-        self._y_columns = y_columns
-        self._public_target_names = dict(zip(
-            targets.columns, _target_override_names(y, y_columns), strict=True
-        ))
-        self._categorical_metadata = categorical_metadata
-        self._set_native_backend(backend)
-        return self
+            _validate_flow_dtype_overrides(self.dtype_overrides)
+            _validate_flow_dtype_override_name_collisions(self.dtype_overrides, X, y)
+            return fit_flow(self, X, y, X_val, y_val, self.dtype_overrides)
 
     def _features(self, X):
-        """Prepare features for Flow prediction."""
-        return _prepare_regression_features(
-            X, categorical_metadata=getattr(self, "_categorical_metadata", None)
+        check_is_fitted(self)
+        X = validate_data(
+            self, _in_fitted_column_order(X, self), accept_sparse=False, reset=False,
+            skip_check_array=True,
         )
+        return query_frame(self, _prepare_regression_features(X, self._categorical_metadata))
 
     def predict(self, X):
-        """Predict conditional mean for each sample in ``X``."""
-        check_is_fitted(self)
-        X = validate_data(
-            self, X, accept_sparse=False, reset=False, skip_check_array=True
-        )
+        """Predict the conditional mean for each row."""
         features = self._features(X)
-        preds = _call_with_pyo3_panic_translation(self.partition_tree_.predict, features)
-        return preds.to_arrow().column(0).to_numpy()
+        return mean_frame(self.core_, features).to_arrow().column(0).to_numpy()
 
     def predict_quantiles(self, X, alphas):
-        """Predict per-row quantiles at the given ``alphas``.
-
-        Returns
-        -------
-        ndarray of shape (n_samples, len(alphas))
-        """
-        check_is_fitted(self)
-        X = validate_data(
-            self, X, accept_sparse=False, reset=False, skip_check_array=True
-        )
+        """Return one column per requested quantile level."""
         features = self._features(X)
-        q = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_quantiles, features, list(alphas)
-        )
-        return np.asarray(q, dtype=np.float64)
+        return operations.flow_quantiles(self.core_, features, list(alphas))
 
     def predict_cdf(self, X, y):
-        """Predict ``P(Y <= y_i | X_i)`` for each row/value pair."""
-        return self._predict_paired(X, y, "predict_cdf")
-
-    def _predict_paired(self, X, values, backend_method_name):
-        """Evaluate one scalar outcome per query row."""
-        check_is_fitted(self)
-        X = validate_data(
-            self, X, accept_sparse=False, reset=False, skip_check_array=True
-        )
-        values = np.asarray(values, dtype=np.float64)
-        if values.ndim != 1 or values.shape[0] != len(X):
-            raise ValueError(
-                f"{backend_method_name} requires one value per query row; "
-                f"got {len(X)} rows and shape {values.shape}"
-            )
-        features = self._features(X)
-        method = getattr(self.partition_tree_, backend_method_name)
-        return np.asarray(
-            _call_with_pyo3_panic_translation(method, features, values.tolist()),
-            dtype=np.float64,
-        )
-
-    def predict_log_prob(self, X, y):
-        """Return the paired log probability mass or density."""
-        return self._predict_paired(X, y, "predict_log_prob")
-
-    def predict_pdf(self, X, y):
-        """Return the paired conditional density."""
-        return self._predict_paired(X, y, "predict_pdf")
-
-    def predict_pmf(self, X, y):
-        """Return the paired conditional probability mass."""
-        return self._predict_paired(X, y, "predict_pmf")
+        """Predict P(Y <= y) for each paired query row and value."""
+        return self._predict_paired(X, y, operations.flow_cdf)
 
     def predict_proba(self, X):
         """Return one fitted conditional distribution per row.
@@ -474,12 +327,6 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
             Distributions with public target labels and piecewise-constant densities
             for continuous targets or sparse lattice masses for quantized targets.
         """
-        check_is_fitted(self)
-        X = validate_data(
-            self, X, accept_sparse=False, reset=False, skip_check_array=True
-        )
         features = self._features(X)
-        laws = _call_with_pyo3_panic_translation(
-            self.partition_tree_.predict_proba, features
-        )
-        return [PiecewiseDistribution(law, self._public_target_names) for law in laws]
+        return [PiecewiseDistribution(row, self._public_target_names)
+                for row in operations.row_distributions(self.core_, features)]

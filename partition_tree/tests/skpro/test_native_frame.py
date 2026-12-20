@@ -21,4 +21,4 @@ def test_native_regression_preserves_target_name_and_positional_index(model):
     assert result.index.equals(pd.RangeIndex(6))
     assert model.predict_proba(X).shape == (6, 1)
     if isinstance(model, FlowPartitionTreeRegressor):
-        assert model.partition_tree_.target_kind == "quantized_continuous"
+        assert model.target_kind_ == "quantized_continuous"

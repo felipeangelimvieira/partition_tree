@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 skpro = pytest.importorskip("skpro")
+from partitiontree.core._operations import flow_cdf
 from partitiontree.skpro import (
     FlowPartitionTreeRegressor,
     IntervalDistribution,
@@ -139,7 +140,7 @@ def test_skpro_flow_forwards_malformed_learning_rate_schedule_to_pyo3():
     )
 
     with pytest.raises(ValueError, match=r"learning_rate.*initial"):
-        model._build_backend()
+        model.fit(*_data(n=32))
 
 
 def test_predict_proba_returns_interval_distribution():
@@ -241,8 +242,8 @@ def test_skpro_bounded_distribution_preserves_backend_mixture():
     quantiles = np.asarray(model.predict_quantiles(X.iloc[:4], alpha=levels))
     cdf_at_quantiles = np.column_stack(
         [
-            model.partition_tree_.predict_cdf(
-                model._features(X.iloc[:4]), list(quantiles[:, column])
+            flow_cdf(
+                model.core_, model._features(X.iloc[:4]), list(quantiles[:, column])
             )
             for column in range(len(levels))
         ]
@@ -308,15 +309,15 @@ def test_skpro_marginal_member_ensemble_uses_averaged_cdf_and_quantiles():
     dist = model.predict_proba(X_query)
     observations = pd.DataFrame(values, index=X_query.index, columns=dist.columns)
     direct_cdf = np.asarray(
-        model.partition_tree_.predict_cdf(model._features(X_query), list(values)),
+        flow_cdf(model.core_, model._features(X_query), list(values)),
         dtype=float,
     )
     levels = np.array([0.1, 0.5, 0.9])
     quantiles = np.asarray(model.predict_quantiles(X_query, alpha=levels), dtype=float)
     cdf_at_quantiles = np.column_stack(
         [
-            model.partition_tree_.predict_cdf(
-                model._features(X_query), list(quantiles[:, column])
+            flow_cdf(
+                model.core_, model._features(X_query), list(quantiles[:, column])
             )
             for column in range(len(levels))
         ]
@@ -360,8 +361,8 @@ def test_skpro_exposes_flow_validation_parameters():
     assert params["random_state"] == 14
     assert cloned.validation_criterion == "mae"
     assert (
-        restored.partition_tree_.validation_criterion
-        == model.partition_tree_.validation_criterion
+        restored.core_.validation_criterion
+        == model.core_.validation_criterion
         == "mae"
     )
     assert restored.validation_losses_ == model.validation_losses_
@@ -476,7 +477,7 @@ def test_skpro_exposes_flow_histogram_options_and_fits():
 def test_flow_rejects_invalid_sampling_fraction(name, value):
     kwargs = {name: value}
     with pytest.raises(ValueError, match=rf"{name}.*\(0, 1\]"):
-        FlowPartitionTreeRegressor(**kwargs)._build_backend()
+        FlowPartitionTreeRegressor(**kwargs).fit(*_data(n=32))
 
 
 def test_skpro_flow_fits_and_predicts_with_tree_sampling():

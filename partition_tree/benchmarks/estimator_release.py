@@ -131,8 +131,6 @@ def run(family, mode, rows, queries):
     result["fit_peak_mib"] = peak_mib()
     if family.startswith("balancing"):
         result["rust_bytes"] = len(model.estimator_.__getstate__())
-    elif family == "flow":
-        result["rust_bytes"] = len(model.partition_tree_.__getstate__())
     else:
         result["rust_bytes"] = artifact_size(model.core_)
     result["pickle_bytes"] = len(pickle.dumps(model, protocol=5))

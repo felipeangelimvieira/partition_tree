@@ -1,4 +1,5 @@
 """Native operations for framework results with specialized representations."""
+import numpy as np
 from pyo3_partition_tree import TARGET_PREFIX
 
 
@@ -74,3 +75,63 @@ def treatment_density(core, X, t):
 def artifact_size(core) -> int:
     core.check_is_fitted()
     return len(core._snapshot.backend.to_bytes())
+
+
+def flow_diagnostics(core):
+    core.check_is_fitted()
+    backend = core._snapshot.backend
+    result = dict(
+        n_members_=backend.n_members,
+        member_layer_counts_=list(backend.member_layer_counts),
+        learning_rates_=backend.fitted_learning_rates(),
+        split_counts_=backend.fitted_split_counts(),
+        validation_losses_=backend.validation_losses,
+        target_kind_=backend.target_kind,
+    )
+    if backend.target_kind == "quantized_continuous":
+        result.update(quantized_resolution_=backend.quantized_resolution,
+                      quantized_domain_indices_=tuple(backend.quantized_domain_indices),
+                      domain_=tuple(backend.quantized_domain))
+    return result
+
+
+def flow_cdf(core, X, values):
+    core.check_is_fitted()
+    return np.asarray(_call_with_pyo3_panic_translation(
+        core._snapshot.backend.predict_cdf, X, values
+    ), dtype=np.float64)
+
+
+def flow_pdf(core, X, values):
+    core.check_is_fitted()
+    return np.asarray(_call_with_pyo3_panic_translation(
+        core._snapshot.backend.predict_pdf, X, values
+    ), dtype=np.float64)
+
+
+def flow_pmf(core, X, values):
+    core.check_is_fitted()
+    return np.asarray(_call_with_pyo3_panic_translation(
+        core._snapshot.backend.predict_pmf, X, values
+    ), dtype=np.float64)
+
+
+def flow_log_prob(core, X, values):
+    core.check_is_fitted()
+    return np.asarray(_call_with_pyo3_panic_translation(
+        core._snapshot.backend.predict_log_prob, X, values
+    ), dtype=np.float64)
+
+
+def flow_quantiles(core, X, levels):
+    core.check_is_fitted()
+    return np.asarray(_call_with_pyo3_panic_translation(
+        core._snapshot.backend.predict_quantiles, X, levels
+    ), dtype=np.float64)
+
+
+def quantized_batch(core, X):
+    core.check_is_fitted()
+    return _call_with_pyo3_panic_translation(
+        core._snapshot.backend.predict_quantized_proba_packed, X
+    )
