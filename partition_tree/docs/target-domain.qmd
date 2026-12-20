@@ -110,9 +110,12 @@ transformed interval as uniform when allocating mass across a split. For
 example, a first cut at 14 minutes splits the observation `[13, 15)` evenly.
 An exact reading goes to one child. Bounds can overlap and widths can vary.
 
-Use finite bounds, a continuous domain and an affine base. Missing outcomes,
-one-sided censoring and a column consisting of a single repeated exact value
-cannot be fitted. Flow fits the support to the smallest lower and largest
+Use finite bounds, a continuous domain and an affine base. Flow cannot fit
+missing outcomes, infinite endpoints or a single repeated exact value.
+For a worked example of approximating an open-ended observation with a
+finite upper bound, see [Fit right-censored durations](tutorials/censored.qmd).
+
+Flow fits the support to the smallest lower and largest
 upper bounds, with the usual padding. An internal holdout contributes to
 these extrema. External validation leaves this support fixed.
 
