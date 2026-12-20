@@ -69,8 +69,8 @@ def test_target_domain_and_observation_filters(readings):
     assert set(pt.all_estimators(pt.PTFrame({"count": [7, 12]}))) == multi
     assert set(pt.all_estimators(pt.PTFrame({"a": [1., 2.], "b": [2., 3.]}))) == multi
     assert set(pt.all_estimators(target_domains=["continuous", "categorical"])) == multi
-    assert pt.all_estimators(outcome_forms=["point", "explicit_interval"]) == []
-    assert pt.all_estimators(pt.PTFrame({"y": pt.Interval([1.], [2.])})) == []
+    assert pt.all_estimators(outcome_forms=["point", "explicit_interval"]) == [pt.FlowPartitionTree]
+    assert pt.all_estimators(pt.PTFrame({"y": pt.Interval([1.], [2.])})) == [pt.FlowPartitionTree]
     classes = pt.PTFrame.from_observations(
         "y", "class_set", [{"labels": ["a"], "weights": None}]
     )

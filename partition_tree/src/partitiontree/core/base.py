@@ -14,12 +14,16 @@ def _require_frame(value, role):
         raise TypeError(f"{role} must be a PTFrame")
 
 
-def _align(frame, expected, role):
+def _align(frame, expected, role, *, outcome=False):
     actual = frame.schema
     if actual.keys() != expected.keys():
         raise ValueError(f"{role} must have columns {list(expected)}, got {list(actual)}")
     for name, field in expected.items():
         other = actual[name]
+        if (outcome and field.domain.kind == other.domain.kind == "continuous"
+                and (field.resolution == other.resolution
+                     or (other.resolution is None and other.observation == "point"))):
+            continue
         if (field.domain.kind, field.resolution, field.observation) != (
             other.domain.kind, other.resolution, other.observation
         ):
@@ -105,7 +109,7 @@ class BasePartitionEstimator(BaseEstimator):
             if len(X_val) != len(Y_val):
                 raise ValueError("X_val and Y_val must have the same row count")
             fit_args["X_val"] = _align(X_val, X.schema, "X_val")
-            fit_args["y_val"] = _align(Y_val, Y.schema, "Y_val")
+            fit_args["y_val"] = _align(Y_val, Y.schema, "Y_val", outcome=True)
             params["validation_fraction"] = 0.
         backend = self._native_estimator(**params)
         backend.fit(X, Y, **fit_args)

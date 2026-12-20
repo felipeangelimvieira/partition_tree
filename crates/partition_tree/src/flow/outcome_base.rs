@@ -69,26 +69,25 @@ impl QuantizedFlowBase {
         Ok(Self { spec, domain_idx })
     }
 
-    pub(super) fn project(&self, value: f64) -> Result<ProjectedObservation, String> {
+    pub(super) fn offset(&self, value: f64) -> Result<usize, String> {
         let index = self.spec.quantize_value(value)?;
         let (low, high) = self.domain_idx;
         if index < low || index > high {
             return Err(QUANTIZED_FLOW_OUTSIDE_FITTED_DOMAIN_ERROR.to_string());
         }
+        Ok((i128::from(index) - i128::from(low)) as usize)
+    }
+
+    pub(super) fn project(&self, value: f64) -> Result<ProjectedObservation, String> {
+        let offset = self.offset(value)? as f64;
         let count = checked_domain_span(self.domain_idx)? as f64;
-        let offset = (i128::from(index) - i128::from(low)) as f64;
         ProjectedObservation::new(offset / count, (offset + 1.0) / count)
     }
 
     pub(super) fn query_edges(&self, value: f64) -> Result<(f64, f64), String> {
-        let Ok(index) = self.spec.quantize_value(value) else {
+        let Ok(offset) = self.offset(value) else {
             return Ok((0.0, 0.0));
         };
-        let (low, high) = self.domain_indices();
-        if index < low || index > high {
-            return Ok((0.0, 0.0));
-        }
-        let offset = (i128::from(index) - i128::from(low)) as usize;
         Ok((self.cdf_edge(offset)?, self.cdf_edge(offset + 1)?))
     }
 

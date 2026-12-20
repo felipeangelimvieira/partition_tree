@@ -27,7 +27,8 @@ assert set(candidates) == {pt.PartitionTree, pt.PartitionForest}
 The temperature field has a continuous domain and a quantized interval
 observation. The weather field adds a categorical domain. The estimator
 must support both domains, both observation forms and multiple outputs.
-An explicit interval requires its own capability.
+Only `FlowPartitionTree` supports `outcome_forms="explicit_interval"`.
+Fitting requires finite bounds and `base_cdf="affine"`.
 
 You can also filter by tag values without a frame. Inspect the full set
 of tags with `get_class_tags()`.
@@ -64,8 +65,8 @@ The five native estimators are `PartitionTree`, `PartitionForest`,
 `BalancingPartitionTree`, `BalancingPartitionForest` and `FlowPartitionTree`.
 They accept `PTFrame` inputs. Fit pairs rows of `X` and `Y` by position.
 Trees and forests accept `sample_weights`. Flow accepts one continuous
-outcome, optionally on a grid, and an optional pair of validation frames
-`X_val` and `Y_val`.
+outcome observed as points, [bounded intervals](target-domain.qmd#bounded-flow-targets)
+or grid readings. Supply `X_val` and `Y_val` together for external validation.
 
 ```python
 import partitiontree as pt
@@ -239,7 +240,7 @@ capabilities are available before fitting and remain the same after fitting.
 | `PyPartitionForest` | Yes | Yes | Reject | Reject | Reject |
 | `PyBalancingPartitionTree` | Yes | Yes | Reject | Reject | Reject |
 | `PyBalancingPartitionForest` | Yes | Yes | Reject | Reject | Reject |
-| `PyFlowPartitionTree` | Yes | Yes | Reject | Reject | Reject |
+| `PyFlowPartitionTree` | Yes | Yes | Bounded, continuous | Reject | Reject |
 
 Support describes an outcome's observation form. The estimator also checks its
 domain, bounds and number of outcomes. Feature and treatment roles have their

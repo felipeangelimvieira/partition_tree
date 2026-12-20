@@ -3,7 +3,7 @@ use crate::api::FitError;
 use crate::flow::base_cdf::BaseCdf;
 use crate::flow::interval_state::ProjectedObservation;
 use crate::flow::online_quantile::OnlineQuantileState;
-use crate::flow::outcome_base::QuantizedFlowBase;
+use crate::flow::outcome_base::{FlowOutcomeBase, QuantizedFlowBase};
 use crate::flow::transport::PiecewiseLinearMap;
 use crate::validation::{CRPS_QUANTILE_LEVELS, crps10_from_quantiles};
 
@@ -98,6 +98,70 @@ fn quantized_crps_quantiles(
     Ok(quantiles)
 }
 
+pub(super) enum ValidationData {
+    PointNll(Vec<f64>),
+    ProjectedNll(Vec<ProjectedObservation>),
+    Mae(Vec<f64>),
+    Crps(Vec<f64>),
+}
+
+pub(super) enum ValidationScorer<'a> {
+    Continuous(ContinuousValidationScorer<'a>),
+    Projected(ProjectedValidationScorer<'a>),
+}
+
+impl<'a> ValidationScorer<'a> {
+    pub(super) fn new(
+        data: &'a ValidationData,
+        base: &'a FlowOutcomeBase,
+        rows: usize,
+        source_rows: Option<&'a [usize]>,
+    ) -> Result<Self, FitError> {
+        use ContinuousValidationPayload as Continuous;
+        use QuantizedValidationPayload as Projected;
+        let continuous =
+            |payload| ContinuousValidationScorer::new(payload, rows).map(Self::Continuous);
+        let projected =
+            |payload| ProjectedValidationScorer::new(payload, rows).map(Self::Projected);
+        match (data, base) {
+            (ValidationData::PointNll(initial_u), _) => continuous(Continuous::Nll { initial_u }),
+            (ValidationData::ProjectedNll(initial), _) => projected(Projected::Nll {
+                initial,
+                source_rows,
+            }),
+            (ValidationData::Mae(outcomes), FlowOutcomeBase::Continuous(base)) => {
+                continuous(Continuous::Mae { outcomes, base })
+            }
+            (ValidationData::Crps(outcomes), FlowOutcomeBase::Continuous(base)) => {
+                continuous(Continuous::Crps { outcomes, base })
+            }
+            (ValidationData::Mae(representatives), FlowOutcomeBase::Quantized(base)) => {
+                projected(Projected::Mae {
+                    representatives,
+                    base,
+                })
+            }
+            (ValidationData::Crps(representatives), FlowOutcomeBase::Quantized(base)) => {
+                projected(Projected::Crps {
+                    representatives,
+                    base,
+                })
+            }
+        }
+    }
+
+    pub(super) fn update(
+        &mut self,
+        maps: Vec<PiecewiseLinearMap>,
+        round: usize,
+    ) -> Result<f64, FitError> {
+        match self {
+            Self::Continuous(scorer) => scorer.update(maps, round),
+            Self::Projected(scorer) => scorer.update(maps, round),
+        }
+    }
+}
+
 pub(super) enum ContinuousValidationPayload<'a> {
     Nll {
         initial_u: &'a [f64],
@@ -115,6 +179,7 @@ pub(super) enum ContinuousValidationPayload<'a> {
 pub(super) enum QuantizedValidationPayload<'a> {
     Nll {
         initial: &'a [ProjectedObservation],
+        source_rows: Option<&'a [usize]>,
     },
     Mae {
         representatives: &'a [f64],
@@ -148,6 +213,7 @@ pub(super) enum ContinuousValidationScorer<'a> {
 pub(super) enum ProjectedValidationScorer<'a> {
     Nll {
         states: Vec<ProjectedObservation>,
+        source_rows: Option<&'a [usize]>,
         log_prob: Vec<f64>,
     },
     Quantile(QuantizedQuantileScorer<'a>),
@@ -270,7 +336,10 @@ impl<'a> ProjectedValidationScorer<'a> {
         row_count: usize,
     ) -> Result<Self, FitError> {
         match payload {
-            QuantizedValidationPayload::Nll { initial } => {
+            QuantizedValidationPayload::Nll {
+                initial,
+                source_rows,
+            } => {
                 if initial.len() != row_count {
                     return Err(FitError::InvalidInput(
                         "quantized validation view and states must have equal lengths".to_string(),
@@ -293,6 +362,7 @@ impl<'a> ProjectedValidationScorer<'a> {
                 }
                 Ok(Self::Nll {
                     states: initial.to_vec(),
+                    source_rows,
                     log_prob: initial
                         .iter()
                         .map(|state| {
@@ -559,7 +629,11 @@ impl ProjectedValidationScorer<'_> {
         layer_count: usize,
     ) -> Result<f64, FitError> {
         match self {
-            Self::Nll { states, log_prob } => {
+            Self::Nll {
+                states,
+                log_prob,
+                source_rows,
+            } => {
                 if maps.len() != states.len() || states.len() != log_prob.len() {
                     return Err(FitError::Numerical(
                         "projected NLL validation state count mismatch".to_string(),
@@ -585,22 +659,35 @@ impl ProjectedValidationScorer<'_> {
                         "projected validation map is malformed at layer {layer_count}"
                     )));
                 }
-                for ((state, probability), map) in
-                    states.iter_mut().zip(log_prob.iter_mut()).zip(&maps)
+                for (row, ((state, probability), map)) in states
+                    .iter_mut()
+                    .zip(log_prob.iter_mut())
+                    .zip(&maps)
+                    .enumerate()
                 {
                     if state.is_interval() {
-                        let next = state
-                            .transport_endpoints_for_validation(map)
-                            .map_err(FitError::Numerical)?;
-                        if next.width() <= 0.0 {
+                        let row = source_rows.map_or(row, |indices| indices[row]);
+                        let next = state.transport_endpoints_for_validation(map).map_err(
+                            |error| {
+                                FitError::Numerical(format!(
+                                    "projected validation row {row} at round {layer_count}: {error}"
+                                ))
+                            },
+                        )?;
+                        if !next.is_interval() {
                             return Err(FitError::Numerical(format!(
-                                "projected quantized interval collapsed at layer {layer_count}"
+                                "projected validation interval has zero likelihood at row {row}, round {layer_count}"
                             )));
                         }
-                        *probability = next.width().ln();
+                        // Endpoint subtraction preserves ordinary scores; integrate when cancellation dominates.
+                        *probability = if next.width() < f64::EPSILON.sqrt() * next.right() {
+                            map.interval_mass(state.left(), state.right()).ln()
+                        } else {
+                            next.width().ln()
+                        };
                         if !probability.is_finite() {
                             return Err(FitError::Numerical(format!(
-                                "projected validation interval likelihood is non-finite at layer {layer_count}"
+                                "projected validation interval likelihood is non-finite at row {row}, round {layer_count}"
                             )));
                         }
                         *state = next;
@@ -730,6 +817,24 @@ mod tests {
             .map(|edge| edge - 1)
             .unwrap_or(base.n_bins() - 1);
         base.representative_at_offset(offset).unwrap()
+    }
+
+    #[test]
+    fn validation_dispatch_scores_mixed_evidence_and_continuous_targets() {
+        let base = FlowOutcomeBase::Continuous(BaseCdf::Affine { lo: 0., hi: 1. });
+        let data = ValidationData::ProjectedNll(vec![
+            ProjectedObservation::new(0.0, 0.5).unwrap(),
+            ProjectedObservation::new(0.25, 0.25).unwrap(),
+        ]);
+        let mut scorer = ValidationScorer::new(&data, &base, 2, None).unwrap();
+        let transport = map(1.5);
+        let loss = scorer
+            .update(vec![transport.clone(), transport], 1)
+            .unwrap();
+        approx_eq(loss, -(0.75_f64.ln() + 1.5_f64.ln()) / 2.0);
+        let data = ValidationData::Mae(vec![0.5]);
+        let mut scorer = ValidationScorer::new(&data, &base, 1, None).unwrap();
+        approx_eq(scorer.update(vec![map(1.0)], 1).unwrap(), 0.0);
     }
 
     #[test]
@@ -1109,7 +1214,13 @@ mod tests {
     #[test]
     fn projected_nll_constructor_rejects_empty_validation() {
         assert!(matches!(
-            ProjectedValidationScorer::new(QuantizedValidationPayload::Nll { initial: &[] }, 0,),
+            ProjectedValidationScorer::new(
+                QuantizedValidationPayload::Nll {
+                    source_rows: None,
+                    initial: &[]
+                },
+                0,
+            ),
             Err(FitError::InvalidInput(_))
         ));
     }
@@ -1118,6 +1229,7 @@ mod tests {
     fn projected_nll_update_rejects_empty_state() {
         let mut scorer = ProjectedValidationScorer::Nll {
             states: Vec::new(),
+            source_rows: None,
             log_prob: Vec::new(),
         };
         assert!(matches!(
@@ -1149,6 +1261,7 @@ mod tests {
         assert!(matches!(
             ProjectedValidationScorer::new(
                 QuantizedValidationPayload::Nll {
+                    source_rows: None,
                     initial: &[malformed],
                 },
                 1,
@@ -1177,7 +1290,10 @@ mod tests {
         let initial = [ProjectedObservation::new(0.25, 0.75).unwrap()];
         for malformed in malformed_maps() {
             let mut scorer = ProjectedValidationScorer::new(
-                QuantizedValidationPayload::Nll { initial: &initial },
+                QuantizedValidationPayload::Nll {
+                    source_rows: None,
+                    initial: &initial,
+                },
                 1,
             )
             .unwrap();
@@ -1225,7 +1341,10 @@ mod tests {
             ProjectedObservation::new(0.25, 0.25).unwrap(),
         ];
         let mut scorer = ProjectedValidationScorer::new(
-            QuantizedValidationPayload::Nll { initial: &initial },
+            QuantizedValidationPayload::Nll {
+                source_rows: None,
+                initial: &initial,
+            },
             2,
         )
         .unwrap();
@@ -1246,7 +1365,10 @@ mod tests {
     fn projected_interval_nll_is_terminal_mapped_endpoint_probability() {
         let initial = [ProjectedObservation::new(0.2, 0.6).unwrap()];
         let mut scorer = ProjectedValidationScorer::new(
-            QuantizedValidationPayload::Nll { initial: &initial },
+            QuantizedValidationPayload::Nll {
+                source_rows: None,
+                initial: &initial,
+            },
             1,
         )
         .unwrap();

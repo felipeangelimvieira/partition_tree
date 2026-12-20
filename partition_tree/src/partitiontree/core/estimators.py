@@ -266,7 +266,7 @@ class BalancingPartitionForest(_WeightedEstimator):
 
 
 class FlowPartitionTree(BasePartitionEstimator):
-    """Fit a flow to one continuous outcome, optionally recorded on a grid."""
+    """Fit one continuous outcome observed as points, bounded intervals or grid readings."""
 
     _native_estimator = native.PyFlowPartitionTree
     _tags = {**_outcome_tags(_native_estimator), "capability:external_validation": True}

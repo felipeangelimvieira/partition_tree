@@ -48,6 +48,17 @@ mod tests {
     }
 
     #[test]
+    fn reprojection_preserves_the_distinction_between_ranges_and_atoms() {
+        let map = PiecewiseLinearMap {
+            knots_x: vec![0., 0.5, 1.],
+            knots_y: vec![0., 0.99, 1.],
+        };
+        let range = ProjectedObservation::new(0.5, 0.5_f64.next_up()).unwrap();
+        let law = ProjectedLaw::from_observation(range).unwrap();
+        assert!(law.uniform_reprojection(&map).is_err());
+    }
+
+    #[test]
     fn point_observation_preserves_rule_closure() {
         let law =
             ProjectedLaw::from_observation(ProjectedObservation::new(0.5, 0.5).unwrap()).unwrap();
@@ -209,7 +220,11 @@ impl ProjectedLaw {
     /// next round. Routing within a round stays exact on this representation.
     pub(super) fn uniform_reprojection(&self, map: &PiecewiseLinearMap) -> Result<Self, String> {
         let (low, high) = self.support();
-        Self::from_observation(ProjectedObservation::new(map.eval(low), map.eval(high))?)
+        let image = ProjectedObservation::new(map.eval(low), map.eval(high))?;
+        if low < high && !image.is_interval() {
+            return Err("positive-width observation collapsed during transport".into());
+        }
+        Self::from_observation(image)
     }
 
     pub(super) fn support(&self) -> (f64, f64) {

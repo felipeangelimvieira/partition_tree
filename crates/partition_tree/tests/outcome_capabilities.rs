@@ -3,14 +3,11 @@ use partition_tree::{
     FlowPartitionTree, OutcomeForm, PartitionForest, PartitionTree,
 };
 
-fn check<T: EstimatorCapabilities>() {
+fn check<T: EstimatorCapabilities>(intervals: bool) {
     assert!(T::supports(OutcomeForm::Point));
     assert!(T::supports(OutcomeForm::QuantizedInterval));
-    for form in [
-        OutcomeForm::ExplicitInterval,
-        OutcomeForm::ClassSet,
-        OutcomeForm::Distribution,
-    ] {
+    assert_eq!(T::supports(OutcomeForm::ExplicitInterval), intervals);
+    for form in [OutcomeForm::ClassSet, OutcomeForm::Distribution] {
         assert!(
             matches!(T::validate_outcome("temperature", form), Err(FitError::UnsupportedOutcome { column, received, .. }) if column == "temperature" && received == form)
         );
@@ -24,7 +21,7 @@ fn all_estimators_enforce_declared_outcomes() {
     let grid = y.quantize(&[("temperature", 1.)]).unwrap();
     macro_rules! exercise {
         ($kind:ty, $model:expr) => {{
-            check::<$kind>();
+            check::<$kind>(false);
             for target in [&y, &grid] {
                 let mut model = $model;
                 model = model.fit(&x, target, None).unwrap();
@@ -45,7 +42,7 @@ fn all_estimators_enforce_declared_outcomes() {
         BalancingPartitionForest,
         BalancingPartitionForest::default()
     );
-    exercise!(FlowPartitionTree, FlowPartitionTree::default());
+    check::<FlowPartitionTree>(true);
 }
 
 fn targets(singleton: bool) -> partition_tree::PTFrame {
@@ -104,24 +101,21 @@ fn second_target_reports_public_name() {
 }
 
 #[test]
-fn external_validation_is_checked_before_fitting() {
+fn flow_accepts_explicit_intervals_and_points_in_either_role() {
     let x = points("hour");
     let y = points("public temperature");
-    let mut model = FlowPartitionTree::default();
-    model.fit_frames(&x, &y).unwrap();
-    let before = model.predict(&x).unwrap();
+    let mut model = FlowPartitionTree {
+        n_rounds: 1,
+        n_members: 1,
+        early_stopping_rounds: None,
+        validation_fraction: Some(0.),
+        ..Default::default()
+    };
     for singleton in [false, true] {
         let explicit = targets(singleton).select(&["public temperature"]).unwrap();
-        let error = model
-            .fit_with_validation(&x, &y, &x, &explicit)
-            .unwrap_err();
-        assert_unsupported::<FlowPartitionTree>(error, "validation target");
-        assert_eq!(before.batch(), model.predict(&x).unwrap().batch());
-        let error = model.fit_frames(&x, &explicit).unwrap_err();
-        assert_unsupported::<FlowPartitionTree>(error, "target");
-        assert_eq!(before.batch(), model.predict(&x).unwrap().batch());
+        model.fit_with_validation(&x, &y, &x, &explicit).unwrap();
+        model.fit_with_validation(&x, &explicit, &x, &y).unwrap();
     }
-    model.fit_with_validation(&x, &y, &x, &y).unwrap();
 }
 
 fn points(name: &str) -> partition_tree::PTFrame {

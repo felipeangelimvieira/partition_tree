@@ -47,7 +47,12 @@ pub trait EstimatorCapabilities {
         form: OutcomeForm,
         role: &'static str,
     ) -> Result<(), FitError> {
-        if Self::supports(form) {
+        let supported = if role == "treatment" {
+            &[OutcomeForm::Point, OutcomeForm::QuantizedInterval][..]
+        } else {
+            Self::SUPPORTED_OUTCOMES
+        };
+        if supported.contains(&form) {
             return Ok(());
         }
         Err(FitError::UnsupportedOutcome {
@@ -55,7 +60,7 @@ pub trait EstimatorCapabilities {
             role,
             column: column.to_owned(),
             received: form,
-            supported: Self::SUPPORTED_OUTCOMES,
+            supported,
         })
     }
 

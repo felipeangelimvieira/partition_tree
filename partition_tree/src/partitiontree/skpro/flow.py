@@ -1,6 +1,6 @@
 """Skpro probabilistic regressor wrapping
 :class:`pyo3_partition_tree.PyFlowPartitionTree` (stacked-flow, scalar
-continuous or explicitly quantized target).
+continuous target observed as points, bounded intervals or grid readings).
 
 Continuous forecasts are piecewise-constant densities wrapped in an
 :class:`IntervalDistribution`. Quantized forecasts are sparse lattice laws
@@ -38,6 +38,10 @@ from partitiontree.utils import (
 
 class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, FrameRegressor):
     """Stacked-flow probabilistic regressor for a scalar outcome.
+
+    For bounded measurements, pass a continuous ``PTFrame`` interval column
+    with an affine base. A closed singleton represents an exact measurement.
+    Use ``validation_criterion="nll"`` when validation includes ranges.
 
     Targets are continuous by default. Use ``dtype_overrides`` to set or infer
     a quantized outcome lattice. Fitted layer diagnostics are member-major.
@@ -178,7 +182,8 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
             setup. Explicit validation rows use the training-fitted setup.
         validation_criterion : {"nll", "mae", "crps"}, default="crps"
             Score used for member-local validation model selection. ``"nll"`` is
-            cumulative mean unit-space negative log likelihood. ``"mae"`` is exact
+            cumulative mean unit-space negative log likelihood. It scores
+            intervals by their probability. ``"mae"`` is exact
             median absolute error in original target units. ``"crps"`` is the fixed
             ten-quantile midpoint approximation to CRPS in original target units.
         objective : {"nll", "mise", "hellinger", "jensen-shannon"} or dict, default="nll"
@@ -405,8 +410,8 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
         ----------
         X : array-like or DataFrame
             Feature matrix.
-        y : array-like or DataFrame
-            Continuous or explicitly quantized scalar target values.
+        y : array-like, DataFrame or PTFrame
+            One continuous outcome observed as points, intervals or grid readings.
         """
         _validate_flow_dtype_overrides(self.dtype_overrides)
         _validate_flow_dtype_override_name_collisions(

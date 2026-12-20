@@ -21,8 +21,9 @@ def test_fit_lifecycle(model, readings):
     assert not model.clone().is_fitted
     old = model.predict(query)
     reference = model.predict(query).mean().to_arrow()
-    Yi = pt.PTFrame({"temperature": pt.Interval([19.] * len(X), [20.] * len(X))})
-    with pytest.raises(ValueError, match="temperature.*explicit interval"):
+    Yi = pt.PTFrame({"temperature": pt.Interval([19.] * len(X), [float("inf")] * len(X))})
+    reason = "non-finite endpoint" if isinstance(model, pt.FlowPartitionTree) else "explicit interval"
+    with pytest.raises(ValueError, match=f"temperature.*{reason}"):
         model.fit(X, Yi)
     assert model.predict(query).mean().to_arrow().equals(reference)
     model.fit(X, pt.PTFrame({"temperature": [150., 160.] * 24}))
