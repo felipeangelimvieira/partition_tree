@@ -5,8 +5,9 @@ from sklearn.base import clone
 from skcausal.density.base import BaseDensityEstimator
 from skcausal.density.sklearn import SklearnCategoricalDensity
 
-from partitiontree import core
-from partitiontree import PTFrame, sklearn, skpro
+from partitiontree import PTFrame, core, sklearn, skpro
+from partitiontree._adapter import make_core, query_frame, training_frames, _rename
+from partitiontree.core._operations import _call_with_pyo3_panic_translation, treatment_density
 from partitiontree.skcausal._native_input import NativeDensityInputs, treatment_dataframe
 from partitiontree.utils import (
     _prepare_density_prediction_data,
@@ -32,6 +33,16 @@ class _ConditionalTreatmentDensity(NativeDensityInputs, BaseDensityEstimator):
     def __init__(self, estimator=None):
         self.estimator = estimator
         super().__init__()
+
+    @property
+    def core_(self):
+        """Fitted native estimator used by the configured partition model."""
+        fitted = self.estimator_
+        if isinstance(fitted, core.BasePartitionEstimator):
+            return fitted
+        if self._is_categorical:
+            fitted = fitted.classifier_
+        return fitted.core_
 
     def _check_and_transform(self, X, t, is_fit=False):
         if not is_fit:
@@ -83,9 +94,10 @@ class _JointTreatmentDensity(_ConditionalTreatmentDensity):
         features, treatments, x_categories, t_categories = (
             _prepare_density_training_data(X, t, estimator.dtype_overrides)
         )
-        backend = estimator._make_backend(len(X))
-        backend.fit(features, treatments, None)
-        self.estimator_ = backend
+        features, treatments = training_frames(self, features, treatments, treatments.columns)
+        candidate = make_core(estimator, len(features))
+        _call_with_pyo3_panic_translation(candidate.fit, features, treatments)
+        self.estimator_ = candidate
         self._x_categories = x_categories
         self._t_categories = t_categories
         self._joint = True
@@ -97,7 +109,10 @@ class _JointTreatmentDensity(_ConditionalTreatmentDensity):
             features, treatments = _prepare_density_prediction_data(
                 X, t, self._x_categories, self._t_categories
             )
-            return np.asarray(self.estimator_.predict_density(features, treatments))
+            features = query_frame(self, features)
+            treatments = _rename(treatments, self._target_aliases)
+            values = treatment_density(self.core_, features, treatments)
+            return np.asarray(values, dtype=float).reshape(-1, 1)
         return super()._predict_density(X, t)
 
 

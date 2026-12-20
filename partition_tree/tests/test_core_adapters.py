@@ -8,7 +8,7 @@ import pytest
 from sklearn.base import clone
 
 import partitiontree as pt
-from partitiontree import sklearn
+from partitiontree import skcausal, sklearn, skpro
 
 
 @pytest.mark.parametrize("cls,core_type", [
@@ -111,3 +111,80 @@ def test_classifier_core_names_and_paired_leaves():
     query = X[["b"]].iloc[[3, 0]]
     probs = model.predict_marginal(query, over=["query_id"], reference=X)
     np.testing.assert_allclose(probs, model.predict_proba(X.iloc[[3, 0]]))
+
+
+@pytest.mark.parametrize("cls,core_type", [
+    (skpro.PartitionTreeRegressor, pt.PartitionTree),
+    (skpro.PartitionForestRegressor, pt.PartitionForest),
+])
+def test_skpro_fitted_core(cls, core_type, monkeypatch):
+    X = pd.DataFrame({"x": np.arange(32.)})
+    y = pd.DataFrame({"b": np.cos(X.x), "a": X.x ** 2})
+    model = cls(max_leaves=4, random_state=42, dtype_overrides=None).fit(X, y)
+    assert isinstance(model.core_, core_type)
+    query = X.iloc[[6, 2, 6]]
+    expected = model.predict(query)
+    assert list(expected) == ["b", "a"]
+    assert expected.index.equals(query.index)
+    core_mean = model.core_.predict(pt.PTFrame(query)).mean()
+    np.testing.assert_allclose(expected, core_mean.select(["b", "a"]).to_arrow().to_pandas())
+
+    def unexpected_materialization(self):
+        raise AssertionError("interval batches should be produced directly")
+
+    monkeypatch.setattr(pt.Distribution, "materialize", unexpected_materialization)
+    forecast = model.predict_proba(query)
+    assert forecast.index.equals(query.index)
+    assert list(forecast.columns) == ["b", "a"]
+    with pytest.raises(ValueError, match="constant"):
+        model.fit(X.rename(columns={"x": "z"}), pd.DataFrame({"other": np.ones(len(X))}))
+    pd.testing.assert_frame_equal(model.predict(query), expected)
+    model.fit(X.rename(columns={"x": "z"}), y)
+    assert list(model.core_.feature_schema_) == ["z"]
+
+
+@pytest.mark.parametrize("density,regressor", [
+    (skcausal.PartitionTreeDensity, skpro.PartitionTreeRegressor),
+    (skcausal.PartitionForestDensity, skpro.PartitionForestRegressor),
+])
+def test_treatment_uses_one_core(density, regressor):
+    X = pd.DataFrame({"x": np.linspace(0., 1., 32)})
+    t = pd.DataFrame({"dose": np.sin(5 * X.x)})
+    group = pd.DataFrame({"group": pd.Categorical(np.where(X.x < .5, "low", "high"))})
+    joint = pd.concat([group, t], axis=1)
+    configured = regressor(random_state=3, max_leaves=4)
+    model = density(estimator=configured).fit(X, t)
+    assert model.core_ is model.estimator_.core_
+    model.fit(X, joint)
+    assert model.core_ is model.estimator_
+    assert list(model.core_.target_schema_) == ["group", "dose"]
+    assert model.predict_density(X, joint).shape == (len(X), 1)
+    model.fit(X, t)
+    assert model.core_ is model.estimator_.core_
+    assert not configured.is_fitted
+    categorical = density().fit(X, group)
+    assert categorical.core_ is categorical.estimator_.classifier_.core_
+
+
+def test_external_classifier_for_scalar_treatment():
+    from sklearn.dummy import DummyClassifier
+
+    X = pd.DataFrame({"x": np.arange(32.)})
+    group = pd.DataFrame({"group": pd.Categorical(["a", "a", "a", "b"] * 8)})
+    configured = DummyClassifier(strategy="prior")
+    model = skcausal.PartitionTreeDensity(estimator=configured).fit(X, group)
+    assert model.estimator_.classifier_ is not configured
+    np.testing.assert_allclose(model.predict_density(X[:4], group[:4]).ravel(), [.75, .75, .75, .25])
+
+
+def test_grid_probability_and_treatment_density():
+    from partitiontree.core._operations import treatment_density
+
+    X = pt.PTFrame({"x": np.zeros(40)})
+    t = pt.PTFrame({"dose": np.tile(np.arange(5) * .25, 8)})
+    core = pt.PartitionTree(max_leaves=1, boundaries_expansion_factor=0.).fit(
+        X, t.quantize({"dose": .25})
+    )
+    probability = core.predict(X).density(t).to_arrow().column("density").to_numpy()
+    np.testing.assert_allclose(probability, 1 / 5)
+    np.testing.assert_allclose(treatment_density(core, X, t), (1 / 5) / .25)

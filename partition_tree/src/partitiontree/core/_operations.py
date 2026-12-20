@@ -50,3 +50,27 @@ def apply_xy(core, X, Y):
 def leaf_info(core):
     core.check_is_fitted()
     return _call_with_pyo3_panic_translation(core._snapshot.backend.get_leaves_info)
+
+
+def interval_batch(core, X, *, over=()):
+    core.check_is_fitted()
+    backend = core._snapshot.backend
+    return (_call_with_pyo3_panic_translation(backend._predict_marginal_interval_batch, X, over=over)
+            if over else _call_with_pyo3_panic_translation(backend.predict_interval_batch, X))
+
+
+def feature_importances(core, *, normalize=True):
+    core.check_is_fitted()
+    values = _call_with_pyo3_panic_translation(core._snapshot.backend.get_feature_importances, normalize)
+    return dict(sorted(values.items(), key=lambda item: item[1], reverse=True))
+
+
+def treatment_density(core, X, t):
+    """Evaluate density per unit treatment volume, including recording cells."""
+    core.check_is_fitted()
+    return _call_with_pyo3_panic_translation(core._snapshot.backend.predict_density, X, t)
+
+
+def artifact_size(core) -> int:
+    core.check_is_fitted()
+    return len(core._snapshot.backend.to_bytes())
