@@ -12,14 +12,12 @@ use crate::flow::fiber_law::ProjectedLaw;
 use crate::flow::flow_tree::FlowPartitionTree;
 use crate::flow::interval_state::ProjectedObservation;
 use crate::flow::layer::FlowLayer;
+use crate::flow::outcome_base::FlowOutcomeBase;
 use crate::flow::projected_builder::build_projected_tree;
 use crate::flow::projected_dataset::ProjectedFlowDataset;
 use crate::flow::projected_split::ProjectedTargetCandidatePolicy;
 use crate::flow::transport::{CDF_ROUNDOFF, PiecewiseLinearMap, Wide};
-use crate::flow::validation::{
-    ContinuousValidationPayload, ContinuousValidationScorer, EarlyStoppingMonitor,
-    ProjectedValidationScorer, QuantizedValidationPayload,
-};
+use crate::flow::validation::{EarlyStoppingMonitor, ValidationData, ValidationScorer};
 use crate::tree_builder::TreeBuilder;
 use crate::x_split::histogram::HistogramXSplitStrategy;
 
@@ -270,30 +268,46 @@ pub(super) fn validate_terminal_map(map: &PiecewiseLinearMap) -> Result<(), Pred
 pub(super) struct MemberFitInputs<'a> {
     pub training_features: &'a NativeDataset,
     pub initial_u_train: &'a [f64],
-    pub validation: Option<ContinuousValidationInputs<'a>>,
+    pub validation: Option<ValidationInputs<'a>>,
     pub x_strategy: Option<&'a HistogramXSplitStrategy>,
     pub registry: Arc<DTypeRegistry>,
     pub resolved_seed: Option<u64>,
 }
 
-pub(super) struct ContinuousValidationInputs<'a> {
+pub(super) struct ValidationInputs<'a> {
+    pub source_rows: Option<&'a [usize]>,
     pub view: &'a dyn DatasetView,
-    pub payload: ContinuousValidationPayload<'a>,
+    pub data: &'a ValidationData,
+    pub base: &'a FlowOutcomeBase,
+}
+
+impl<'a> ValidationInputs<'a> {
+    fn start(
+        self,
+        patience: Option<usize>,
+    ) -> Result<
+        (
+            &'a dyn DatasetView,
+            ValidationScorer<'a>,
+            EarlyStoppingMonitor,
+        ),
+        FitError,
+    > {
+        let scorer =
+            ValidationScorer::new(self.data, self.base, self.view.n_rows(), self.source_rows)?;
+        Ok((self.view, scorer, EarlyStoppingMonitor::new(patience)))
+    }
 }
 
 pub(super) struct ProjectedMemberFitInputs<'a> {
+    pub source_rows: Option<&'a [usize]>,
     pub target_policy: ProjectedTargetCandidatePolicy,
     pub training_features: &'a NativeDataset,
     pub initial_train: &'a [ProjectedObservation],
-    pub validation: Option<QuantizedValidationInputs<'a>>,
+    pub validation: Option<ValidationInputs<'a>>,
     pub x_strategy: Option<&'a HistogramXSplitStrategy>,
     pub registry: Arc<DTypeRegistry>,
     pub resolved_seed: Option<u64>,
-}
-
-pub(super) struct QuantizedValidationInputs<'a> {
-    pub view: &'a dyn DatasetView,
-    pub payload: QuantizedValidationPayload<'a>,
 }
 
 pub(super) fn fit_member(
@@ -304,15 +318,7 @@ pub(super) fn fit_member(
     let mut training_view = FlowDatasetView::new(inputs.training_features, &u_train)?;
     let mut validation = inputs
         .validation
-        .map(|validation| {
-            let scorer =
-                ContinuousValidationScorer::new(validation.payload, validation.view.n_rows())?;
-            Ok((
-                validation.view,
-                scorer,
-                EarlyStoppingMonitor::new(estimator.early_stopping_rounds),
-            ))
-        })
+        .map(|v| v.start(estimator.early_stopping_rounds))
         .transpose()?;
     let mut layers = Vec::with_capacity(estimator.n_rounds);
     let mut validation_losses = Vec::new();
@@ -392,15 +398,7 @@ pub(super) fn fit_projected_member(
         .map_err(FitError::Numerical)?;
     let mut validation = inputs
         .validation
-        .map(|validation| {
-            let scorer =
-                ProjectedValidationScorer::new(validation.payload, validation.view.n_rows())?;
-            Ok((
-                validation.view,
-                scorer,
-                EarlyStoppingMonitor::new(estimator.early_stopping_rounds),
-            ))
-        })
+        .map(|v| v.start(estimator.early_stopping_rounds))
         .transpose()?;
     let mut layers = Vec::with_capacity(estimator.n_rounds);
     let mut validation_losses = Vec::new();
@@ -429,7 +427,12 @@ pub(super) fn fit_projected_member(
             .damped_maps(&training_dataset)
             .map_err(|error| FitError::Numerical(error.to_string()))?;
         drop(training_dataset);
-        transport_projected_laws(&mut train, &training_maps, layer_index)?;
+        transport_projected_laws(
+            &mut train,
+            &training_maps,
+            layer_index + 1,
+            inputs.source_rows,
+        )?;
 
         let layer_count = layers.len() + 1;
         let mut should_stop = false;
@@ -466,11 +469,12 @@ pub(super) fn fit_projected_member(
 fn transport_projected_laws(
     laws: &mut Vec<ProjectedLaw>,
     maps: &[PiecewiseLinearMap],
-    layer_index: usize,
+    layer_count: usize,
+    source_rows: Option<&[usize]>,
 ) -> Result<(), FitError> {
     if laws.len() != maps.len() {
         return Err(FitError::Numerical(format!(
-            "projected law transport map count mismatch at layer {layer_index}: {} projected laws and {} maps",
+            "projected law transport map count mismatch at layer {layer_count}: {} projected laws and {} maps",
             laws.len(),
             maps.len()
         )));
@@ -483,8 +487,9 @@ fn transport_projected_laws(
         .enumerate()
         .map(|(row, (law, map))| {
             law.uniform_reprojection(map).map_err(|error| {
+                let row = source_rows.map_or(row, |indices| indices[row]);
                 FitError::Numerical(format!(
-                    "projected law transport failed at layer {layer_index}, row {row}: {error}"
+                    "projected law transport failed at layer {layer_count}, row {row}: {error}"
                 ))
             })
         })
@@ -593,7 +598,7 @@ mod tests {
             PiecewiseLinearMap::from_density_segments(&[(1.0, 0.0, 1.0)]),
         ];
 
-        transport_projected_laws(&mut laws, &maps, 7).unwrap();
+        transport_projected_laws(&mut laws, &maps, 7, None).unwrap();
 
         assert_eq!(laws[0].segment_count(), 1);
         assert_eq!(laws[0].support(), (0.125, 0.625));
@@ -610,7 +615,7 @@ mod tests {
             ProjectedLaw::from_observation(ProjectedObservation::new(0.2, 0.8).unwrap()).unwrap(),
         ];
 
-        let error = transport_projected_laws(&mut laws, &[], 3).unwrap_err();
+        let error = transport_projected_laws(&mut laws, &[], 3, None).unwrap_err();
 
         assert!(matches!(
             error,
@@ -640,7 +645,7 @@ mod tests {
             },
         ];
 
-        let error = transport_projected_laws(&mut laws, &maps, 11).unwrap_err();
+        let error = transport_projected_laws(&mut laws, &maps, 11, None).unwrap_err();
 
         assert!(matches!(
             error,
@@ -679,11 +684,15 @@ mod tests {
                 target_policy: ProjectedTargetCandidatePolicy::Exhaustive,
                 training_features: &training_features,
                 initial_train: &initial_train,
-                validation: Some(QuantizedValidationInputs {
+                source_rows: None,
+                validation: Some(ValidationInputs {
                     view: &validation_features,
-                    payload: QuantizedValidationPayload::Nll {
-                        initial: &validation_state,
-                    },
+                    source_rows: None,
+                    data: &ValidationData::ProjectedNll(validation_state.to_vec()),
+                    base: &FlowOutcomeBase::Continuous(crate::flow::BaseCdf::Affine {
+                        lo: 0.,
+                        hi: 1.,
+                    }),
                 }),
                 x_strategy: Some(&strategy),
                 registry: Arc::new(DTypeRegistry::default()),

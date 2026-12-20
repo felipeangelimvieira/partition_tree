@@ -55,7 +55,9 @@ means = model.predict(features).to_arrow().column("score")
 
 Use `select` to project named columns, `rename` to change a name, and `take` to gather rows. Field metadata survives these operations. `with_field` returns a new frame and shares the value buffers. Supported logical dtypes are `continuous`, `integer`, `categorical` and `quantized_continuous`. Reference measures include `lebesgue`, `counting`, and `lebesgue_plus_zero_atom` with a positive finite `atom_weight`. Estimators check that they implement the declared measure before fitting.
 
-For interval observations, use `pt.Interval` inside a frame mapping. For class sets and piecewise distributions, use `PTFrame.from_observations(name, kind, rows)`. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. This release supports lossless storage and interchange of uncertain observations. Training and prediction support point observations and numeric grid observations. Explicit ranges remain storage-only.
+For interval observations, use `pt.Interval` inside a frame mapping. For class sets and piecewise distributions, use `PTFrame.from_observations(name, kind, rows)`. A `class_set` records ordered labels and optional probabilities. A `piecewise` column accepts native predicted distributions, including quantized mass runs. Use `None` for a missing observation and `frame.observations(name)` to read the column. Flow can fit one continuous outcome containing bounded intervals
+and exact measurements. See [bounded Flow targets](target-domain.qmd#bounded-flow-targets)
+for an example. Missing and unbounded intervals are valid for storage only.
 
 Whole-degree readings can have integer storage and a continuous domain.
 

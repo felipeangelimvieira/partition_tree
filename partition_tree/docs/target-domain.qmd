@@ -65,7 +65,8 @@ from_override = sklearn.PartitionTreeRegressor(
 Use a unique public column name for each override. An explicit declaration
 on a frame takes precedence over automatic inference. Conflicting declarations
 raise an error. Flow uses the training grid for validation readings, even if
-the validation sample occupies different bins.
+the validation sample occupies different bins. Every validation bin must
+lie within the fitted grid for NLL, MAE and CRPS.
 
 ## Continuous Flow targets
 
@@ -73,6 +74,63 @@ Flow applies any boundary padding in the target's original units when fitting
 the base CDF. Every layer, including the first, uses a uniform reference on
 $[0, 1]$, so an interval $[a, b]$ has reference probability $b - a$.
 Saved models keep their fitted domains. Refit to apply this training rule.
+
+## Bounded Flow targets
+
+Suppose a timer gives exact readings for some trips. For others, an observer
+only knows the trip finished between two checks. Put both kinds of observation
+in one continuous column. A closed singleton such as `[12, 12]` records an
+exact duration of 12 minutes. The interval `[13, 15)` records a two-minute
+window with an unknown duration inside it.
+
+```{python}
+import partitiontree as pt
+
+trips = pt.PTFrame({"distance": [1., 2., 3., 4.] * 12})
+durations = pt.PTFrame({
+    "minutes": pt.Interval(
+        [10., 12., 13., 14.] * 12,
+        [11., 12., 15., 17.] * 12,
+        closed=["left", "both", "left", "left"] * 12,
+    )
+})
+assert pt.all_estimators(durations) == [pt.FlowPartitionTree]
+
+flow = pt.FlowPartitionTree(
+    n_members=1, n_rounds=8, base_cdf="affine",
+    validation_criterion="nll", seed=7,
+).fit(trips, durations)
+prediction = flow.predict(pt.PTFrame({"distance": [2., 3.]}))
+minutes = pt.field("minutes")
+prediction.probability((minutes >= 13.) & (minutes < 15.)).to_arrow()
+```
+
+The prediction describes the continuous duration. Each layer treats the
+transformed interval as uniform when allocating mass across a split. For
+example, a first cut at 14 minutes splits the observation `[13, 15)` evenly.
+An exact reading goes to one child. Bounds can overlap and widths can vary.
+
+Use finite bounds, a continuous domain and an affine base. Missing outcomes,
+one-sided censoring and a column consisting of a single repeated exact value
+cannot be fitted. Flow fits the support to the smallest lower and largest
+upper bounds, with the usual padding. An internal holdout contributes to
+these extrema. External validation leaves this support fixed.
+
+Training and validation may use different combinations of continuous points
+and intervals. Select `validation_criterion="nll"` for validation containing
+positive-width intervals, including an internal holdout. The sklearn and
+skpro Flow regressors default to CRPS. MAE and CRPS require exact continuous
+labels or recorded grid values.
+
+For stopping, an interval contributes the negative log of its predicted
+probability inside the fitted support. A disjoint interval has zero probability
+and raises an error. An exact reading contributes the negative log of the
+density in transformed coordinates. The point score omits the constant base
+density term, so compare stopping histories on the same support and evidence.
+
+Use a [measurement grid](#quantized-flow-targets) to predict values recorded
+at a fixed resolution. An explicit interval column always yields continuous
+predictions, even if every interval has the same width.
 
 ## Quantized Flow targets
 

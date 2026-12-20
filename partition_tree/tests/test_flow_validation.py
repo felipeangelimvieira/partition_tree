@@ -38,7 +38,8 @@ def test_external_monitor_scores_fixed_training_path(cls, quantized):
     base = cls(**params).fit(X, y)
     X_val = pd.DataFrame({"x": [100.0] * 8, "category": pd.Categorical(["external"] * 8)})
     a = cls(**params).fit(X, y, X_val=X_val, y_val=y.iloc[:8])
-    b = cls(**params).fit(X, y, X_val=X_val, y_val=pd.DataFrame({"y": [1000.0] * 8}))
+    extreme = y.y.max() if quantized else 1000.0
+    b = cls(**params).fit(X, y, X_val=X_val, y_val=pd.DataFrame({"y": [extreme] * 8}))
     assert a.member_layer_counts_ == b.member_layer_counts_ == [4, 4]
     assert all(len(scores) == 4 for scores in a.validation_losses_)
     assert not np.array_equal(a.validation_losses_, b.validation_losses_)

@@ -16,6 +16,8 @@ def test_binding_capabilities_match_fit(cls):
     model = cls(**({'n_rounds': 2, 'n_members': 1, 'seed': 7}
                    if cls is pt.PyFlowPartitionTree else {}))
     forms = frozenset({pt.OutcomeForm.POINT, pt.OutcomeForm.QUANTIZED_INTERVAL})
+    if cls is pt.PyFlowPartitionTree:
+        forms |= {pt.OutcomeForm.EXPLICIT_INTERVAL}
     domains = frozenset({'continuous'} if cls is pt.PyFlowPartitionTree
                         else {'continuous', 'integer', 'categorical'})
     assert isinstance(cls.capabilities.target_domains, frozenset)
@@ -32,6 +34,9 @@ def test_binding_capabilities_match_fit(cls):
         model.capabilities.outcomes = frozenset()
     frame = pt.PTFrame({'temperature': pt.Interval([19., 20.], [20., 21.])})
     for role in ('target', 'validation target', 'treatment'):
+        if cls is pt.PyFlowPartitionTree and role != 'treatment':
+            cls._validate_outcomes(frame, role=role)
+            continue
         with pytest.raises(ValueError, match=role + ".*temperature.*explicit interval"):
             cls._validate_outcomes(frame, role=role)
     x = pt.PTFrame({'x': [float(i) for i in range(24)]})
@@ -45,14 +50,16 @@ def test_binding_capabilities_match_fit(cls):
     before = model.predict_proba(x)[0].mean()
     bad = pt.PTFrame({'temperature': [0.] * 24,
                       'temperature_extra': pt.Interval([0.] * 24, [1.] * 24)})
-    with pytest.raises(ValueError, match='temperature_extra.*explicit interval'):
+    message = ('exactly one target' if cls is pt.PyFlowPartitionTree
+               else 'temperature_extra.*explicit interval')
+    with pytest.raises(ValueError, match=message):
         model.fit(x, bad)
     assert model.predict_proba(x)[0].mean() == pytest.approx(before)
     class_set = pt.PTFrame.from_observations('classes', 'class_set', [{'labels': ['a'], 'weights': None}] * 24)
     with pytest.raises(ValueError, match='classes.*class set'):
         model.fit(x, class_set)
     if cls is pt.PyFlowPartitionTree:
-        with pytest.raises(ValueError, match='validation target.*temperature_extra.*explicit interval'):
+        with pytest.raises(ValueError, match='validation columns must match'):
             model.fit(x, y, X_val=x, y_val=bad)
 
 

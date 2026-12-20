@@ -9,6 +9,7 @@ pub(crate) fn flow_target_name() -> &'static str {
 
 mod conditional;
 mod dataset;
+mod evidence;
 mod fiber_law;
 mod online_quantile;
 mod outcome_base;

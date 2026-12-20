@@ -1,7 +1,7 @@
 """Scikit-learn wrapper around :class:`pyo3_partition_tree.PyFlowPartitionTree`.
 
-Flow fits conditional CDF layers for a scalar continuous or explicitly
-quantized target. It uses the data preparation helpers in
+Flow fits conditional CDF layers for one continuous target observed as
+points, bounded intervals or grid readings. It uses the data preparation helpers in
 :mod:`partitiontree.utils`.
 """
 from __future__ import annotations
@@ -35,6 +35,10 @@ from partitiontree._sample_sizes import resolve_sample_size
 
 class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, RegressorMixin, BaseEstimator):
     """Stacked-flow partition-tree regressor for a scalar outcome.
+
+    For bounded measurements, pass a continuous ``PTFrame`` interval column
+    with an affine base. A closed singleton represents an exact measurement.
+    Use ``validation_criterion="nll"`` when validation includes ranges.
 
     Targets are continuous by default. Use ``dtype_overrides`` to set or infer
     a quantized outcome lattice. Fitted layer diagnostics are member-major.
@@ -157,7 +161,8 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
             setup. Explicit validation rows use the training-fitted setup.
         validation_criterion : {"nll", "mae", "crps"}, default="crps"
             Score used for member-local validation model selection. ``"nll"`` is
-            cumulative mean unit-space negative log likelihood. ``"mae"`` is exact
+            cumulative mean unit-space negative log likelihood. It scores
+            intervals by their probability. ``"mae"`` is exact
             median absolute error in original target units. ``"crps"`` is the fixed
             ten-quantile midpoint approximation to CRPS in original target units.
         objective : {"nll", "mise", "hellinger", "jensen-shannon"} or dict, default="nll"
@@ -341,8 +346,8 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
         ----------
         X : array-like or DataFrame
             Training features.
-        y : array-like or Series
-            Continuous or explicitly quantized scalar target.
+        y : array-like, Series or PTFrame
+            One continuous outcome observed as points, intervals or grid readings.
         X_val, y_val : array-like or DataFrame, optional
             Explicit validation features and scalar targets.
         """

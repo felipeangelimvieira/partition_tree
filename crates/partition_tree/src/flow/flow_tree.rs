@@ -19,10 +19,11 @@ use crate::conf::{original_target_name, target_name};
 use crate::dataset_view::{DatasetView, LogicalDType, NativeDataset};
 use crate::dtype_plugin::{ContinuousPlugin, DTypeRegistry};
 use crate::flow::base_cdf::{BaseCdf, BaseCdfKind};
+use crate::flow::evidence::{project_interval, read_intervals};
 use crate::flow::interval_state::ProjectedObservation;
 use crate::flow::member::{
-    ContinuousValidationInputs, FlowMember, MemberFitInputs, ProjectedMemberFitInputs,
-    QuantizedValidationInputs, fit_member, fit_projected_member,
+    FlowMember, MemberFitInputs, ProjectedMemberFitInputs, ValidationInputs, fit_member,
+    fit_projected_member,
 };
 use crate::flow::outcome_base::{
     FlowOutcomeBase, QUANTIZED_FLOW_OUTSIDE_FITTED_DOMAIN_ERROR, QuantizedFlowBase,
@@ -33,7 +34,7 @@ use crate::flow::projected_split::ProjectedTargetCandidatePolicy;
 use crate::flow::quantized_predict;
 use crate::flow::split_gain::{FlowAwareSplitObjective, FlowSplitGainMode};
 use crate::flow::transport::PiecewiseLinearMap;
-use crate::flow::validation::{ContinuousValidationPayload, QuantizedValidationPayload};
+use crate::flow::validation::ValidationData;
 use crate::flow::{QuantizedRunBatch, QuantizedRunDistribution};
 use crate::learning_rate::LearningRateSchedule;
 use crate::loss::{LossFunc, SplitObjective};
@@ -209,6 +210,7 @@ impl Default for FlowPartitionTree {
 }
 
 struct PreparedFlowFit {
+    split: Option<(Vec<usize>, Vec<usize>)>,
     training_features: NativeDataset,
     validation_view: Option<NativeDataset>,
     target: PreparedFlowTarget,
@@ -217,60 +219,35 @@ struct PreparedFlowFit {
     resolved_seed: Option<u64>,
 }
 
-enum PreparedFlowTarget {
-    Continuous {
-        base: BaseCdf,
-        train: Vec<f64>,
-        validation: Option<ContinuousValidationData>,
-    },
-    Quantized {
-        base: QuantizedFlowBase,
-        train: Vec<ProjectedObservation>,
-        validation: Option<QuantizedValidationData>,
-    },
+struct PreparedFlowTarget {
+    base: FlowOutcomeBase,
+    train: TrainingData,
+    validation: Option<ValidationData>,
 }
 
-enum ContinuousValidationData {
-    Nll { initial_u: Vec<f64> },
-    Mae { outcomes: Vec<f64> },
-    Crps { outcomes: Vec<f64> },
-}
-
-enum QuantizedValidationData {
-    Nll { initial: Vec<ProjectedObservation> },
-    Mae { representatives: Vec<f64> },
-    Crps { representatives: Vec<f64> },
+enum TrainingData {
+    Points(Vec<f64>),
+    Projected(Vec<ProjectedObservation>),
 }
 
 impl PreparedFlowFit {
+    fn validation_inputs(&self) -> Option<ValidationInputs<'_>> {
+        Some(ValidationInputs {
+            view: self.validation_view.as_ref()?,
+            source_rows: self.split.as_ref().map(|(_, rows)| rows.as_slice()),
+            data: self.target.validation.as_ref()?,
+            base: &self.target.base,
+        })
+    }
+
     fn member_inputs(&self, registry: Arc<DTypeRegistry>) -> MemberFitInputs<'_> {
-        let PreparedFlowTarget::Continuous {
-            base,
-            train,
-            validation,
-        } = &self.target
-        else {
-            unreachable!("continuous member inputs require a continuous prepared target")
+        let TrainingData::Points(train) = &self.target.train else {
+            unreachable!("scalar member inputs require point training data")
         };
         MemberFitInputs {
             training_features: &self.training_features,
             initial_u_train: train,
-            validation: self.validation_view.as_ref().zip(validation.as_ref()).map(
-                |(view, validation)| ContinuousValidationInputs {
-                    view,
-                    payload: match validation {
-                        ContinuousValidationData::Nll { initial_u } => {
-                            ContinuousValidationPayload::Nll { initial_u }
-                        }
-                        ContinuousValidationData::Mae { outcomes } => {
-                            ContinuousValidationPayload::Mae { outcomes, base }
-                        }
-                        ContinuousValidationData::Crps { outcomes } => {
-                            ContinuousValidationPayload::Crps { outcomes, base }
-                        }
-                    },
-                },
-            ),
+            validation: self.validation_inputs(),
             x_strategy: self.histogram_strategy.as_ref(),
             registry,
             resolved_seed: self.resolved_seed,
@@ -313,8 +290,11 @@ impl crate::PredictDistribution for FlowPartitionTree {
 impl EstimatorCapabilities for FlowPartitionTree {
     const NAME: &'static str = "FlowPartitionTree";
     const TARGET_DOMAINS: &'static [LogicalDType] = &[LogicalDType::Continuous];
-    const SUPPORTED_OUTCOMES: &'static [OutcomeForm] =
-        &[OutcomeForm::Point, OutcomeForm::QuantizedInterval];
+    const SUPPORTED_OUTCOMES: &'static [OutcomeForm] = &[
+        OutcomeForm::Point,
+        OutcomeForm::QuantizedInterval,
+        OutcomeForm::ExplicitInterval,
+    ];
 }
 
 impl FlowPartitionTree {
@@ -528,6 +508,91 @@ impl FlowPartitionTree {
         cfg
     }
 
+    fn prepare_target(
+        &self,
+        rows: Observations,
+        split: Option<&(Vec<usize>, Vec<usize>)>,
+        external: Option<&PTFrame>,
+    ) -> Result<PreparedFlowTarget, FitError> {
+        // The full input determines support, including an internal holdout.
+        // A separate validation frame never contributes to this fit.
+        let base = match &rows {
+            Observations::Grid(values, spec) => FlowOutcomeBase::Quantized(
+                QuantizedFlowBase::fit(values, *spec, self.boundaries_expansion_factor)
+                    .map_err(FitError::InvalidInput)?,
+            ),
+            Observations::Points(values) => FlowOutcomeBase::Continuous(BaseCdf::fit(
+                values,
+                self.base_cdf_kind,
+                self.base_cdf_knots,
+                self.boundaries_expansion_factor,
+            )),
+            Observations::Intervals(bounds) => {
+                if self.base_cdf_kind != BaseCdfKind::Affine {
+                    return Err(FitError::InvalidInput(
+                        "explicit intervals require an affine Flow base".into(),
+                    ));
+                }
+                let low = bounds.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
+                let high = bounds.iter().map(|b| b.1).fold(f64::NEG_INFINITY, f64::max);
+                if low == high {
+                    return Err(FitError::InvalidInput(
+                        "constant interval target has no continuous support".into(),
+                    ));
+                }
+                FlowOutcomeBase::Continuous(BaseCdf::fit(
+                    &[low, high],
+                    BaseCdfKind::Affine,
+                    self.base_cdf_knots,
+                    self.boundaries_expansion_factor,
+                ))
+            }
+        };
+        if let FlowOutcomeBase::Continuous(cdf) = &base {
+            let (lo, hi) = (cdf.inverse(0.0), cdf.inverse(1.0));
+            if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+                return Err(FitError::InvalidInput(
+                    "Flow support must have finite, ordered endpoints".into(),
+                ));
+            }
+        }
+
+        let (train, holdout) = if let Some((training, validation)) = split {
+            (rows.take(training), Some(rows.take(validation)))
+        } else {
+            let holdout = external
+                .map(|v| Observations::read(v, Some(base.logical_dtype()), "validation target"))
+                .transpose()?;
+            (rows, holdout)
+        };
+        let validation = holdout
+            .map(|rows| {
+                if matches!(rows, Observations::Intervals(_))
+                    && self.base_cdf_kind != BaseCdfKind::Affine
+                {
+                    return Err(FitError::InvalidInput(
+                        "explicit validation intervals require an affine Flow base".into(),
+                    ));
+                }
+                rows.validation(
+                    &base,
+                    self.validation_criterion,
+                    split.map(|(_, indices)| indices.as_slice()),
+                )
+            })
+            .transpose()?;
+        let train = train.project(
+            &base,
+            "target",
+            split.map(|(indices, _)| indices.as_slice()),
+        )?;
+        Ok(PreparedFlowTarget {
+            base,
+            train,
+            validation,
+        })
+    }
+
     fn prepare_fit(
         &self,
         x: &PTFrame,
@@ -555,8 +620,7 @@ impl FlowPartitionTree {
             .get(&target_name(&y_name))
             .or_else(|| self.dtype_overrides.get(&y_name))
             .copied();
-        let (target_dtype, y_values) = numeric_flow_outcomes(y, target_override)?;
-        if x.height() != y_values.len() {
+        if x.height() != y.height() {
             return Err(FitError::InvalidInput(
                 "x and y must have the same number of rows".into(),
             ));
@@ -575,132 +639,16 @@ impl FlowPartitionTree {
                 ));
             }
         }
-        let n_validation =
-            self.validation_size(y_values.len(), external.map(|(vx, _)| vx.height()))?;
-        let split = n_validation.map(|size| holdout_indices(y_values.len(), size, resolved_seed));
+        let rows = Observations::read(y, target_override, "target")?;
+        let n_validation = self.validation_size(y.height(), external.map(|(vx, _)| vx.height()))?;
+        let split = n_validation.map(|size| holdout_indices(y.height(), size, resolved_seed));
         let x_train_storage = split
             .as_ref()
             .map(|(training, _)| take_rows(x, training))
             .transpose()?;
         let x_train = x_train_storage.as_ref().unwrap_or(x);
 
-        let y_train_storage: Option<Vec<f64>> = split
-            .as_ref()
-            .map(|(training, _)| training.iter().map(|&idx| y_values[idx]).collect());
-        let y_train = y_train_storage.as_deref().unwrap_or(&y_values);
-        let y_validation = if let Some((_, y_val)) = external {
-            Some(numeric_flow_outcomes(y_val, Some(target_dtype))?.1)
-        } else {
-            split
-                .as_ref()
-                .map(|(_, indices)| indices.iter().map(|&i| y_values[i]).collect())
-        };
-
-        let target = match target_dtype {
-            LogicalDType::Continuous => {
-                // Setup is deliberately transductive with respect to the internal
-                // holdout so every scored outcome lies inside the fitted base.
-                let base = BaseCdf::fit(
-                    &y_values,
-                    self.base_cdf_kind,
-                    self.base_cdf_knots,
-                    self.boundaries_expansion_factor,
-                );
-                let (lo, hi) = (base.inverse(0.0), base.inverse(1.0));
-                if !lo.is_finite() || !hi.is_finite() || hi <= lo {
-                    return Err(FitError::InvalidInput(
-                        "Flow support must have finite, ordered endpoints".into(),
-                    ));
-                }
-                if self.validation_criterion == ValidationCriterion::Nll
-                    && external.is_some()
-                    && y_validation
-                        .as_ref()
-                        .is_some_and(|rows| rows.iter().any(|&v| base.density(v) == 0.0))
-                {
-                    return Err(FitError::InvalidInput(
-                        "validation outcome outside the fitted Flow support".into(),
-                    ));
-                }
-                PreparedFlowTarget::Continuous {
-                    train: y_train.iter().map(|&value| base.forward(value)).collect(),
-                    validation: y_validation.as_ref().map(|values| {
-                        match self.validation_criterion {
-                            ValidationCriterion::Nll => ContinuousValidationData::Nll {
-                                initial_u: values
-                                    .iter()
-                                    .map(|&value| base.forward(value))
-                                    .collect(),
-                            },
-                            ValidationCriterion::Crps => ContinuousValidationData::Crps {
-                                outcomes: values.clone(),
-                            },
-                            ValidationCriterion::Mae => ContinuousValidationData::Mae {
-                                outcomes: values.clone(),
-                            },
-                        }
-                    }),
-                    base,
-                }
-            }
-            LogicalDType::QuantizedContinuous(spec) => {
-                // Fractional holdouts share the fitted lattice window.
-                let base =
-                    QuantizedFlowBase::fit(&y_values, spec, self.boundaries_expansion_factor)
-                        .map_err(FitError::InvalidInput)?;
-                let train = y_train
-                    .iter()
-                    .map(|&value| base.project(value).map_err(FitError::InvalidInput))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let validation = y_validation
-                    .as_ref()
-                    .map(|values| match self.validation_criterion {
-                        ValidationCriterion::Nll => {
-                            let initial = values
-                                .iter()
-                                .map(|&value| project_quantized_validation(&base, value))
-                                .collect::<Result<Vec<_>, _>>()?;
-                            Ok(QuantizedValidationData::Nll { initial })
-                        }
-                        criterion @ (ValidationCriterion::Crps | ValidationCriterion::Mae) => {
-                            let representatives = values
-                                .iter()
-                                .map(|&value| {
-                                    let index = spec
-                                        .quantize_value(value)
-                                        .map_err(FitError::InvalidInput)?;
-                                    let representative = index as f64 * spec.resolution();
-                                    if representative.is_finite() {
-                                        Ok(representative)
-                                    } else {
-                                        Err(FitError::InvalidInput(format!(
-                                            "quantized Flow validation representative is non-finite for value {value}"
-                                        )))
-                                    }
-                                })
-                                .collect::<Result<Vec<_>, _>>()?;
-                            Ok(match criterion {
-                                ValidationCriterion::Crps => {
-                                    QuantizedValidationData::Crps { representatives }
-                                }
-                                ValidationCriterion::Mae => {
-                                    QuantizedValidationData::Mae { representatives }
-                                }
-                                ValidationCriterion::Nll => unreachable!(),
-                            })
-                        }
-                    })
-                    .transpose()?;
-                PreparedFlowTarget::Quantized {
-                    base,
-                    train,
-                    validation,
-                }
-            }
-            LogicalDType::Categorical | LogicalDType::Integer => {
-                unreachable!("unsupported target dtype returned after validation")
-            }
-        };
+        let target = self.prepare_target(rows, split.as_ref(), external.map(|(_, frame)| frame))?;
 
         let feature_overrides = x
             .column_names()
@@ -760,6 +708,7 @@ impl FlowPartitionTree {
         Ok((
             y_name,
             PreparedFlowFit {
+                split: split.filter(|_| matches!(target.train, TrainingData::Projected(_))),
                 training_features,
                 validation_view,
                 target,
@@ -864,86 +813,39 @@ impl FlowPartitionTree {
         self.validate_params()?;
         let resolved_seed = self.resolved_fit_seed();
         let (y_name, prepared) = self.prepare_fit(x, y, resolved_seed, external)?;
-        let members = match &prepared.target {
-            PreparedFlowTarget::Quantized {
-                base,
-                train,
-                validation,
-            } => fit_all_members(self.n_members, |member_index| {
-                fit_projected_member(
+        let members = fit_all_members(self.n_members, |member_index| {
+            let seed = member_seed(prepared.resolved_seed, member_index);
+            let budget = self.pair_budget_for(member_index);
+            match &prepared.target.train {
+                TrainingData::Projected(train) => fit_projected_member(
                     self,
                     ProjectedMemberFitInputs {
-                        target_policy: projected_policy(
-                            self.pair_budget_for(member_index),
-                            member_seed(prepared.resolved_seed, member_index),
-                        ),
+                        target_policy: projected_policy(budget, seed),
                         training_features: &prepared.training_features,
                         initial_train: train,
-                        validation: prepared
-                            .validation_view
-                            .as_ref()
-                            .zip(validation.as_ref())
-                            .map(|(view, validation)| QuantizedValidationInputs {
-                                view,
-                                payload: match validation {
-                                    QuantizedValidationData::Nll { initial } => {
-                                        QuantizedValidationPayload::Nll { initial }
-                                    }
-                                    QuantizedValidationData::Mae { representatives } => {
-                                        QuantizedValidationPayload::Mae {
-                                            representatives,
-                                            base,
-                                        }
-                                    }
-                                    QuantizedValidationData::Crps { representatives } => {
-                                        QuantizedValidationPayload::Crps {
-                                            representatives,
-                                            base,
-                                        }
-                                    }
-                                },
-                            }),
+                        source_rows: prepared.split.as_ref().map(|(rows, _)| rows.as_slice()),
+                        validation: prepared.validation_inputs(),
                         x_strategy: prepared.histogram_strategy.as_ref(),
                         registry: Arc::new(DTypeRegistry::default()),
-                        resolved_seed: member_seed(prepared.resolved_seed, member_index),
+                        resolved_seed: seed,
                     },
-                )
-            })?,
-            PreparedFlowTarget::Continuous { .. } => {
-                fit_all_members(self.n_members, |member_index| {
-                    let seed = member_seed(prepared.resolved_seed, member_index);
-                    let mut inputs = prepared.member_inputs(registry_for_member(
-                        self.pair_budget_for(member_index),
-                        seed,
-                    ));
-                    // Member-salted seeds decorrelate every stochastic layer
-                    // component (random-pair draws, subsampling) across members;
-                    // member zero keeps the unsalted seed.
+                ),
+                TrainingData::Points(_) => {
+                    let mut inputs = prepared.member_inputs(registry_for_member(budget, seed));
                     inputs.resolved_seed = seed;
                     fit_member(self, inputs)
-                })?
+                }
             }
-        };
+        })?;
 
-        let (base_cdf, target_kind) = match prepared.target {
-            PreparedFlowTarget::Continuous { base, .. } => (
-                FlowOutcomeBase::Continuous(base),
-                FlowTargetKind::Continuous,
-            ),
-            PreparedFlowTarget::Quantized { base, .. } => {
-                let resolution = base.resolution();
-                let domain_idx = base.domain_indices();
-                (
-                    FlowOutcomeBase::Quantized(base),
-                    FlowTargetKind::QuantizedContinuous {
-                        resolution,
-                        domain_idx,
-                    },
-                )
-            }
-        };
-        self.base_cdf = Some(base_cdf);
-        self.target_kind = Some(target_kind);
+        self.target_kind = Some(match &prepared.target.base {
+            FlowOutcomeBase::Continuous(_) => FlowTargetKind::Continuous,
+            FlowOutcomeBase::Quantized(base) => FlowTargetKind::QuantizedContinuous {
+                resolution: base.resolution(),
+                domain_idx: base.domain_indices(),
+            },
+        });
+        self.base_cdf = Some(prepared.target.base);
         self.feature_category_labels = Some(prepared.feature_category_labels);
         self.members = members;
         self.y_col = Some(y_name);
@@ -956,6 +858,139 @@ impl FlowPartitionTree {
                 .collect(),
         );
         Ok(())
+    }
+}
+
+enum Observations {
+    Points(Vec<f64>),
+    Grid(Vec<f64>, crate::dataset_view::QuantizedContinuousSpec),
+    Intervals(Vec<(f64, f64)>),
+}
+
+impl Observations {
+    fn read(y: &PTFrame, required: Option<LogicalDType>, role: &str) -> Result<Self, FitError> {
+        if y.height() == 0 {
+            return Err(FitError::InvalidInput(
+                "target column must not be empty".into(),
+            ));
+        }
+        let field = y.batch().schema_ref().field(0);
+        let semantics =
+            crate::frame::FieldSemantics::decode(field).map_err(FitError::InvalidInput)?;
+        if semantics.outcome_form() == OutcomeForm::ExplicitInterval {
+            if required.is_some_and(|dtype| dtype != LogicalDType::Continuous) {
+                return Err(FitError::InvalidInput(format!(
+                    "{role} {:?}: explicit intervals require a continuous target without a grid",
+                    field.name()
+                )));
+            }
+            return read_intervals(y, &semantics, role).map(Self::Intervals);
+        }
+        let (dtype, values) = numeric_flow_outcomes(y, required)?;
+        Ok(match dtype {
+            LogicalDType::Continuous => Self::Points(values),
+            LogicalDType::QuantizedContinuous(spec) => Self::Grid(values, spec),
+            _ => unreachable!("unsupported Flow target"),
+        })
+    }
+
+    fn take(&self, indices: &[usize]) -> Self {
+        match self {
+            Self::Points(values) => Self::Points(indices.iter().map(|&i| values[i]).collect()),
+            Self::Grid(values, spec) => {
+                Self::Grid(indices.iter().map(|&i| values[i]).collect(), *spec)
+            }
+            Self::Intervals(values) => {
+                Self::Intervals(indices.iter().map(|&i| values[i]).collect())
+            }
+        }
+    }
+
+    fn project(
+        self,
+        base: &FlowOutcomeBase,
+        role: &str,
+        indices: Option<&[usize]>,
+    ) -> Result<TrainingData, FitError> {
+        match (self, base) {
+            (Self::Points(values), FlowOutcomeBase::Continuous(cdf)) => Ok(TrainingData::Points(
+                values.into_iter().map(|v| cdf.forward(v)).collect(),
+            )),
+            (Self::Intervals(bounds), FlowOutcomeBase::Continuous(cdf)) => {
+                let states = bounds
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, b)| project_interval(cdf, b, indices.map_or(i, |idx| idx[i]), role))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(TrainingData::Projected(states))
+            }
+            (Self::Grid(values, _), FlowOutcomeBase::Quantized(grid)) => {
+                let states = values
+                    .into_iter()
+                    .map(|value| grid.project(value).map_err(FitError::InvalidInput))
+                    .collect::<Result<_, _>>()?;
+                Ok(TrainingData::Projected(states))
+            }
+            _ => unreachable!("observation and base domains were checked at input"),
+        }
+    }
+
+    fn validation(
+        self,
+        base: &FlowOutcomeBase,
+        criterion: ValidationCriterion,
+        indices: Option<&[usize]>,
+    ) -> Result<ValidationData, FitError> {
+        if criterion == ValidationCriterion::Nll {
+            if let (Self::Points(values), FlowOutcomeBase::Continuous(cdf)) = (&self, base) {
+                if values.iter().any(|&v| cdf.density(v) == 0.) {
+                    return Err(FitError::InvalidInput(
+                        "validation outcome outside the fitted Flow support".into(),
+                    ));
+                }
+            }
+            if let (Self::Grid(values, _), FlowOutcomeBase::Quantized(grid)) = (&self, base) {
+                return values
+                    .iter()
+                    .map(|&v| grid.project(v).map_err(quantized_validation_error))
+                    .collect::<Result<_, _>>()
+                    .map(ValidationData::ProjectedNll);
+            }
+            return Ok(match self.project(base, "validation target", indices)? {
+                TrainingData::Points(points) => ValidationData::PointNll(points),
+                TrainingData::Projected(states) => ValidationData::ProjectedNll(states),
+            });
+        }
+        let outcomes = match self {
+            Self::Points(values) => values,
+            Self::Intervals(bounds) => bounds
+                .into_iter()
+                .enumerate()
+                .map(|(i, (left, right))| {
+                    if left != right {
+                        let row = indices.map_or(i, |idx| idx[i]);
+                        return Err(FitError::InvalidInput(format!(
+                            "validation target row {row}: unresolved intervals require validation_criterion='nll'"
+                        )));
+                    }
+                    Ok(left)
+                })
+                .collect::<Result<_, _>>()?,
+            Self::Grid(values, _) => {
+                let FlowOutcomeBase::Quantized(grid) = base else {
+                    unreachable!("grid validation requires a fitted grid")
+                };
+                values.into_iter().map(|value| {
+                    let offset = grid.offset(value).map_err(quantized_validation_error)?;
+                    grid.representative_at_offset(offset).map_err(FitError::InvalidInput)
+                }).collect::<Result<_, _>>()?
+            }
+        };
+        Ok(match criterion {
+            ValidationCriterion::Mae => ValidationData::Mae(outcomes),
+            ValidationCriterion::Crps => ValidationData::Crps(outcomes),
+            ValidationCriterion::Nll => unreachable!(),
+        })
     }
 }
 
@@ -977,11 +1012,6 @@ fn numeric_flow_outcomes(
             "flow target logical dtype must be Continuous or QuantizedContinuous; got {dtype:?}"
         )));
     }
-    if column.is_empty() {
-        return Err(FitError::InvalidInput(
-            "target column must not be empty".into(),
-        ));
-    }
     let values = (0..column.len())
         .map(|row| {
             let value = column.get_f64(row).ok_or_else(|| {
@@ -1000,20 +1030,15 @@ fn numeric_flow_outcomes(
     Ok((dtype, values))
 }
 
-fn project_quantized_validation(
-    base: &QuantizedFlowBase,
-    value: f64,
-) -> Result<ProjectedObservation, FitError> {
-    base.project(value).map_err(|error| {
-        if error == QUANTIZED_FLOW_OUTSIDE_FITTED_DOMAIN_ERROR {
-            FitError::InvalidInput(
-                "quantized Flow validation bin lies outside the shared fitted domain; increase boundaries_expansion_factor or provide a domain covering every supplied target"
-                    .to_string(),
-            )
-        } else {
-            FitError::InvalidInput(error)
-        }
-    })
+fn quantized_validation_error(error: String) -> FitError {
+    if error == QUANTIZED_FLOW_OUTSIDE_FITTED_DOMAIN_ERROR {
+        FitError::InvalidInput(
+            "quantized Flow validation bin lies outside the shared fitted domain; increase boundaries_expansion_factor or provide a domain covering every supplied target"
+                .to_string(),
+        )
+    } else {
+        FitError::InvalidInput(error)
+    }
 }
 
 fn registry_for_member(pair_budget: Option<usize>, seed: Option<u64>) -> Arc<DTypeRegistry> {

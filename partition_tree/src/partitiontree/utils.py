@@ -473,6 +473,10 @@ def _prepare_regression_validation_data(X, y, targets, categorical_metadata):
     if isinstance(y, PTFrame):
         if list(y.columns) != list(y_columns):
             raise ValueError(f"validation target columns must match training columns {list(y_columns)!r}")
+        for name, field in y.schema.items():
+            trained = targets.schema[name]
+            if field.resolution is not None and field.resolution != trained.resolution:
+                raise ValueError(f"validation target {name!r} has an incompatible grid")
         return _prepare_regression_features(X, categorical_metadata), _apply_frame_domains(y, target_schema)
     y_df = _coerce_target_dataframe(y)
     if len(y_df.columns) != len(y_columns):
