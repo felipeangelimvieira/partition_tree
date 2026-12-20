@@ -34,6 +34,8 @@ website:
             href: data.qmd
           - text: Specify the target domain
             href: target-domain.qmd
+          - text: Fit right-censored durations
+            href: tutorials/censored.qmd
           - text: Predict with a subset of features
             href: marginal.qmd
           - text: Estimator scaling

@@ -1,0 +1,211 @@
+---
+title: "Fit right-censored durations"
+subtitle: "Estimate how long a job will run when some jobs are still in progress."
+---
+
+A job has been running for four hours. What is the chance it will still be
+running at hour eight? To answer this with `FlowPartitionTree`, keep the
+jobs that were still running when monitoring stopped. For these jobs we
+know a lower bound on the duration. This is called **right censoring**.
+
+Flow requires finite bounds. We'll use **24 hours** as a plausible upper
+limit, then repeat the fit with 48 hours to see how much the answer depends
+on that choice.
+
+## Start with the monitoring records
+
+For each job, record the elapsed time and whether it finished before the
+last check. The same four-hour reading has two possible meanings.
+
+| Elapsed hours | Finished | What we know | Interval supplied to Flow |
+|---:|:---:|---|---|
+| 4 | Yes | The job took exactly four hours. | `[4, 4]` |
+| 4 | No | The job was still running at hour four. | `(4, 24]` |
+
+Here we simulate two job sizes. Monitoring ends independently of job
+duration, between hours 2 and 12. In your own data, start with `size`,
+`observed` and a Boolean `finished` flag. Check the flag's meaning first.
+Some datasets use 1 to mean censored, in which case `finished` is false.
+
+```{python}
+import numpy as np
+import partitiontree as pt
+
+rng = np.random.default_rng(42)
+size = rng.choice(["small", "large"], size=1600)
+median = np.where(size == "small", 3.0, 5.5)
+duration = rng.lognormal(np.log(median), 0.4)
+follow_up = rng.uniform(2.0, 12.0, len(size))
+
+finished = duration <= follow_up
+observed = np.minimum(duration, follow_up)
+print(f"{(~finished).mean():.1%} of jobs were still running at the last check.")
+```
+
+The fit uses only information available in the monitoring records.
+If monitoring tends to stop because a job is unusually slow, even after
+accounting for its size, this example's independent censoring assumption
+may fail.
+
+## Encode both kinds of observations in one column
+
+Use `observed` as the lower endpoint for every job. For a completed job,
+repeat the value as the upper endpoint and close both ends. For a censored
+job, use the cap as the upper endpoint and leave the lower end open.
+The flag determines the bounds and closures. Job size is the only predictor.
+
+```{python}
+X = pt.PTFrame({"size": size})
+
+def make_target(cap):
+    if not np.isfinite(cap) or cap <= observed.max():
+        raise ValueError("Choose a finite cap above every observed time.")
+    return pt.PTFrame({
+        "hours": pt.Interval(
+            observed,
+            np.where(finished, observed, cap),
+            closed=np.where(finished, "both", "right").tolist(),
+        )
+    })
+
+Y = make_target(24.0)
+for row in Y.intervals("hours").slice(0, 4).to_pylist():
+    opening = "[" if row["lower_closed"] else "("
+    print(f"{opening}{row['low']:.2f}, {row['high']:.2f}]")
+```
+
+The first job was still running after about 3.24 hours. The third finished
+in about 6.09 hours. Its two equal, closed endpoints tell Flow to use the
+exact time. A censored job contributes the entire window to training.
+
+::: {.callout-important}
+## Choose the cap in the units of the outcome
+
+Use a known maximum duration when one exists. Otherwise choose a time
+beyond which completion is very unlikely, based on prior experience with
+the process. Here the larger jobs have a simulated median of 5.5 hours,
+and 24 hours is more than 3.6 standard deviations above the median on
+the log scale. The last check at hour 12 only tells us when monitoring
+ended.
+
+Right censoring tells us $T > t$. The bounded interval covers
+$t < T \leq \text{cap}$, omitting any probability beyond the cap.
+The approximation is reasonable only when that omitted probability is
+negligible. Flow distributes each window's mass uniformly in the transformed
+coordinates at each layer, so a very large arbitrary cap can also affect
+the fit.
+:::
+
+## Fit Flow and ask about hour eight
+
+Use an affine base with zero boundary expansion so the fitted support
+ends at the cap. Choose `"nll"` for the internal validation set. Flow
+scores a window by the probability assigned to it and a closed singleton
+by the point density in transformed coordinates. MAE and CRPS require
+exact validation times for continuous durations.
+
+```{python}
+def fit_flow(target):
+    return pt.FlowPartitionTree(
+        base_cdf="affine",
+        boundaries_expansion_factor=0.0,
+        validation_criterion="nll",
+        n_members=1,
+        n_rounds=60,
+        early_stopping_rounds=8,
+        seed=42,
+    ).fit(X, target)
+
+jobs = pt.PTFrame({
+    "query_id": ["S", "L"],
+    "size": ["small", "large"],
+})
+model = fit_flow(Y)
+forecast = model.predict(jobs).materialize()
+hours = pt.field("hours")
+forecast.probability(hours > 8.0).to_arrow()
+```
+
+This gives the probability of running longer than eight hours **at the
+start of a job**. To update the estimate for a job still running at hour
+four, use the survival probability $S(t) = P(T > t \mid X)$. Every job
+that runs past hour eight also ran past hour four, so
+
+$$
+P(T > 8 \mid T > 4, X) = \frac{S(8)}{S(4)}.
+$$
+
+```{python}
+def survival(prediction, t):
+    result = prediction.probability(hours > t)
+    return result.to_arrow().column("probability").to_numpy()
+
+at_four = survival(forecast, 4.0)
+at_eight = survival(forecast, 8.0)
+if np.any(at_four == 0):
+    raise ValueError("The model gives zero probability to reaching hour four.")
+
+for label, risk in zip(["small", "large"], at_eight / at_four):
+    print(f"{label} job still running at hour four: {risk:.1%} chance of passing hour eight")
+```
+
+For a large job, the estimate rises from about 21% at launch to 27%
+once we know the job ran past hour four. Both deadlines count from launch.
+
+## Check how much the upper bound matters
+
+Keep the observations, split and model settings fixed. Extend only the
+censored windows and compare the same large job in each fit.
+
+```{python}
+wider = fit_flow(make_target(48.0)).predict(jobs).materialize()
+
+for cap, prediction in [(24, forecast), (48, wider)]:
+    risk = survival(prediction, 8.0)[1]
+    p95 = prediction.quantile(0.95).to_arrow().column("hours")[1].as_py()
+    print(f"{cap} h cap   P(T > 8 h) = {risk:.1%}   95th percentile = {p95:.1f} h")
+```
+
+```{python}
+#| label: fig-censoring-cap
+#| code-fold: true
+#| code-summary: "Plot survival probabilities for both upper bounds"
+#| fig-alt: "The two estimates for large jobs are close through hour 12. The 24-hour curve then falls to zero sooner than the 48-hour curve."
+#| fig-cap: "Estimated probability that a large job is still running. The right panel magnifies the tail beyond the monitoring period."
+import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter
+
+paper, ink = "#fbfaf6", "#213b40"
+fig, axes = plt.subplots(1, 2, figsize=(8.4, 3.6), layout="constrained", facecolor=paper)
+for ax, start, end, top, title in [
+    (axes[0], 0, 12, 1.0, "During monitoring"),
+    (axes[1], 12, 48, 0.10, "Beyond the last check"),
+]:
+    times = np.linspace(start, end, 121)
+    ax.set_facecolor(paper)
+    for prediction, label, color, style in [
+        (forecast, "24 h cap", "#006d68", "-"),
+        (wider, "48 h cap", "#b74d26", "--"),
+    ]:
+        risks = [survival(prediction, t)[1] for t in times]
+        ax.plot(times, risks, style, color=color, linewidth=2.4, label=label)
+    ax.set(xlim=(start, end), ylim=(0, top), xlabel="Hours since launch")
+    ax.set_title(title, loc="left", color=ink, fontsize=12, weight="bold")
+    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="y", alpha=0.2)
+axes[0].set_ylabel("Probability still running")
+axes[0].legend(frameon=False)
+axes[1].set_xticks([12, 24, 36, 48])
+plt.show()
+```
+
+The eight-hour probability changes by about two percentage points.
+The 95th percentile moves from roughly 16 to 26 hours. No job was
+monitored beyond hour 12, so the data provide little guidance about that
+percentile. If your decision depends on a deadline this sensitive to the
+cap, report both estimates or collect longer follow-up.
+
+See [bounded Flow targets](../target-domain.qmd#bounded-flow-targets)
+for observations with two known bounds and the
+[native prediction tutorial](native.qmd) for other distribution queries.
