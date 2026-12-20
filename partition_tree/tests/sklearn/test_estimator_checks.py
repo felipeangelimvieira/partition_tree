@@ -159,7 +159,7 @@ def test_forest_classifier_basic_sklearn_interface(forest_classifier):
     assert predictions.shape == (100,)
     assert probabilities.shape == (100, 2)  # Binary classification returns both classes
     assert hasattr(forest_classifier, "classes_")
-    assert hasattr(forest_classifier, "partition_forest_")
+    assert forest_classifier.core_.is_fitted
 
 
 def test_forest_regressor_basic_sklearn_interface(forest_regressor):

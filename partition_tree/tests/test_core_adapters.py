@@ -69,6 +69,7 @@ def test_prediction_result_keys_as_training_names():
     np.testing.assert_allclose(pickle.loads(pickle.dumps(model)).predict(X),
                                plain.predict(X.set_axis(["a", "b"], axis=1)))
 
+
 def test_named_series_and_reserved_feature_in_marginals():
     X = pd.DataFrame({"query_id": np.arange(32.), "b": np.tile([0., 1.], 16)})
     model = sklearn.PartitionTreeRegressor(dtype_overrides={"b": pt.Domain.integer()})
@@ -82,3 +83,31 @@ def test_named_series_and_reserved_feature_in_marginals():
     with pytest.raises(ValueError, match="fitted feature"):
         model.predict_marginal(X[["query_id"]].rename(columns={"query_id": "_query_id"}), over=["b"])
     assert len(model.predict_marginal(X[["b"]], over=["query_id"]).means()[0]) == len(X)
+
+
+@pytest.mark.parametrize("cls,expected,core_type", [
+    (sklearn.PartitionTreeClassifier, [.25, .75], pt.PartitionTree),
+    (sklearn.PartitionForestClassifier, [.5, .5], pt.PartitionForest),
+])
+def test_weighted_one_leaf_classifier(cls, expected, core_type):
+    X = np.zeros((4, 1))
+    y = np.array([2, 7, 7, 2])
+    fitted = cls(max_leaves=1, random_state=7).fit(X, y, sample_weight=[1., 2., 4., 1.])
+    assert isinstance(fitted.core_, core_type)
+    np.testing.assert_array_equal(fitted.classes_, [2, 7])
+    np.testing.assert_allclose(fitted.predict_proba(X[:1]), [expected])
+
+
+def test_classifier_core_names_and_paired_leaves():
+    X = pd.DataFrame({"query_id": np.tile([0., 1.], 16), "b": np.arange(32.)})
+    y = pd.Series(np.where(X.query_id, "yes", "no"), name="decision")
+    model = sklearn.PartitionTreeClassifier(random_state=7).fit(X, y)
+    assert list(model.core_.target_schema_) == ["decision"]
+    assert model.core_.target_schema_["decision"].domain.kind == "categorical"
+    leaves = model.apply_x(X)
+    for paired, reachable in zip(model.apply_xy(X, y), leaves, strict=True):
+        assert len(paired) == 1
+        assert paired[0] in reachable
+    query = X[["b"]].iloc[[3, 0]]
+    probs = model.predict_marginal(query, over=["query_id"], reference=X)
+    np.testing.assert_allclose(probs, model.predict_proba(X.iloc[[3, 0]]))

@@ -5,6 +5,7 @@ import numpy as np
 
 from partitiontree import Domain, PTFrame
 from partitiontree.core import BasePartitionEstimator
+from partitiontree.core._operations import _call_with_pyo3_panic_translation
 from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
 
 
@@ -129,8 +130,6 @@ def marginal_features(adapter, X, over):
 
 def mean_frame(core, features):
     """Select outcomes in fitted order without the native row key."""
-    from partitiontree.utils import _call_with_pyo3_panic_translation
-
     prediction = core.predict(features)
     means = _call_with_pyo3_panic_translation(prediction.mean)
     return means.select(list(core.target_schema_))

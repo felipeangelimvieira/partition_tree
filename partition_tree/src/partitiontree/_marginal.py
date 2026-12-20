@@ -126,8 +126,9 @@ def ordered_reference(frame, names):
 
 class ReferenceClassifierMixin:
     def _native_feature_names(self):
-        backend = getattr(self, self._artifact_backend)
-        return backend.fitted_feature_names()
+        from partitiontree._adapter import feature_fields
+
+        return list(feature_fields(self))
 
     def predict_marginal(self, X, *, over, reference, reference_sample_weights=None):
         """Average full class probabilities for matching rows of the weighted reference."""

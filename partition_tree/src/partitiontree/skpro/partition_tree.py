@@ -6,10 +6,10 @@ from partitiontree.skpro._frame import FrameRegressor
 
 from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
 from partitiontree._partition_pickle import PartitionArtifactMixin
+from partitiontree.core._operations import _call_with_pyo3_panic_translation
 from partitiontree.utils import (
     _in_fitted_column_order,
     _prepare_marginal_features,
-    _call_with_pyo3_panic_translation,
     _coerce_target_dataframe,
     _prepare_regression_training_data,
     _apply_frame_domains,

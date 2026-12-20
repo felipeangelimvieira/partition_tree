@@ -233,9 +233,8 @@ def test_sklearn_classifier_pickle_round_trip_preserves_predictions() -> None:
     np.testing.assert_array_equal(
         restored.predict_proba(query), model.predict_proba(query)
     )
-    state = restored.partition_tree_.__getstate__()
-    assert state[:8] == MAGIC
-    assert restored.partition_tree_.artifact_metadata()["profile"] == "production"
+    assert restored.core_.is_fitted
+    assert restored.core_.get_params() == model.core_.get_params()
 
 
 def test_sklearn_regressor_pickle_round_trip_preserves_predictions() -> None:
@@ -386,7 +385,7 @@ def test_adapter_split_selection_clone(framework, name):
     else:
         y = pd.DataFrame({"target": np.sin(values / 9)})
     copied.fit(x, y)
-    if framework == "sklearn" and name in ("PartitionTreeRegressor", "PartitionForestRegressor"):
+    if framework == "sklearn" and name != "FlowPartitionTreeRegressor":
         assert copied.core_.split_selection == "uniform"
     else:
         assert getattr(copied, copied._artifact_backend).split_selection == "uniform"
