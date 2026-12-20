@@ -25,9 +25,9 @@ from partitiontree import TARGET_COLUMN, TARGET_PREFIX
 from partitiontree.skpro._marginal import ReferenceMarginalMixin
 from partitiontree.skpro.distribution import IntervalDistribution
 from partitiontree.skpro.quantized_distribution import QuantizedDistribution
+from partitiontree.core._operations import _call_with_pyo3_panic_translation
 from partitiontree.utils import (
     _validate_outcome_frames,
-    _call_with_pyo3_panic_translation,
     _named_features,
     _prepare_regression_features,
     _prepare_regression_training_data,

@@ -1,6 +1,5 @@
 import numpy as np
 import pandas as pd
-import polars as pl
 import pytest
 
 from partitiontree import sklearn, skpro
@@ -60,14 +59,10 @@ def test_regression_preserves_public_outcome_labels(label):
     np.testing.assert_allclose(prediction, [[2.0], [2.0]])
 
 
-def test_binding_and_adapter_use_the_same_target_namespace():
-    import pyo3_partition_tree as native
-    from partitiontree import TARGET_PREFIX
-
-    X = pd.DataFrame({"x": np.arange(8.0)})
-    y = pd.DataFrame({"decision": np.tile(["yes", "no"], 4)})
-    model = sklearn.PartitionTreeClassifier(max_leaves=1, n_jobs=1).fit(X, y)
-    law = model.partition_tree_.predict_proba(pl.from_pandas(X.iloc[:1]))[0]
-
-    assert set(law.category_probabilities()) == {TARGET_PREFIX + "decision"}
-    assert native.TARGET_PREFIX == TARGET_PREFIX
+@pytest.mark.parametrize("name", ["decision", "query_id", "draw"])
+def test_classifier_decodes_probabilities_for_named_targets(name):
+    X = pd.DataFrame({"x": np.repeat([0., 1.], 24)})
+    y = pd.DataFrame({name: np.where(X.x == 0, "no", "yes")})
+    model = sklearn.PartitionTreeClassifier(max_leaves=4, n_jobs=1, random_state=7).fit(X, y)
+    np.testing.assert_array_equal(model.classes_, ["no", "yes"])
+    np.testing.assert_allclose(model.predict_proba(X.iloc[[0, -1]]), np.eye(2), atol=1e-6)

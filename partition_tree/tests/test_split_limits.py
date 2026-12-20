@@ -11,8 +11,8 @@ from partitiontree import TARGET_PREFIX, sklearn, skpro
 @pytest.mark.parametrize(
     ("estimator_cls", "backend_attribute", "is_forest", "is_classifier"),
     [
-        (sklearn.PartitionTreeClassifier, "partition_tree_", False, True),
-        (sklearn.PartitionForestClassifier, "partition_forest_", True, True),
+        (sklearn.PartitionTreeClassifier, "core_._snapshot.backend", False, True),
+        (sklearn.PartitionForestClassifier, "core_._snapshot.backend", True, True),
         (sklearn.PartitionTreeRegressor, "core_._snapshot.backend", False, False),
         (sklearn.PartitionForestRegressor, "core_._snapshot.backend", True, False),
         (skpro.PartitionTreeRegressor, "partition_tree_", False, False),

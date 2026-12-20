@@ -18,9 +18,9 @@ from sklearn.utils.validation import check_is_fitted, validate_data
 
 from .._partition_pickle import FlowArtifactMixin
 from .._distribution import PiecewiseDistribution
+from ..core._operations import _call_with_pyo3_panic_translation
 from ..utils import (
     _validate_outcome_frames,
-    _call_with_pyo3_panic_translation,
     _prepare_regression_features,
     _prepare_regression_training_data,
     _prepare_regression_validation_data,

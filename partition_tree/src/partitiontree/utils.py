@@ -47,23 +47,6 @@ def _validate_flow_dtype_override_name_collisions(dtype_overrides, X, y):
         )
 
 
-def _is_pyo3_panic_exception(exc: BaseException) -> bool:
-    exc_type = type(exc)
-    return (
-        exc_type.__module__ == "pyo3_runtime"
-        and exc_type.__name__ == "PanicException"
-    )
-
-
-def _call_with_pyo3_panic_translation(callable_, *args, **kwargs):
-    try:
-        return callable_(*args, **kwargs)
-    except BaseException as exc:
-        if _is_pyo3_panic_exception(exc):
-            raise ValueError(f"Rust backend panicked: {exc}") from exc
-        raise
-
-
 def _preprocess_X(X, categorical_metadata=None):
     """Preprocess feature matrix X.
 

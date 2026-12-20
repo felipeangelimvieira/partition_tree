@@ -6,27 +6,27 @@ from typing import List, Optional, Tuple
 import numpy as np
 import pandas as pd
 import polars as pl
-from pyo3_partition_tree import PTFrame, PyPartitionForest, PyPartitionTree
+from pyo3_partition_tree import PTFrame, TARGET_PREFIX
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from sklearn.preprocessing import LabelEncoder
 from sklearn.utils.multiclass import check_classification_targets
-from sklearn.utils.validation import check_is_fitted, validate_data
+from sklearn.utils.validation import check_is_fitted, column_or_1d, validate_data
 
 from partitiontree import core
 from partitiontree._adapter import (
     fit_transaction, make_core, marginal_features, mean_frame, query_frame, training_frames,
 )
-from partitiontree.core._operations import conditional_batch, marginal_batch
+from partitiontree.core._operations import (
+    _call_with_pyo3_panic_translation, apply_x, apply_xy, conditional_batch, leaf_info,
+    marginal_batch, row_distributions,
+)
 from partitiontree._marginal import ReferenceClassifierMixin, ReferenceRegressorMixin
-from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
-from partitiontree._partition_pickle import PartitionArtifactMixin
 from partitiontree.utils import (
     _validate_outcome_frames,
     _apply_frame_domains,
     _named_features,
     _in_fitted_column_order,
     _prepare_marginal_features,
-    _call_with_pyo3_panic_translation,
     _coerce_target_dataframe,
     _feature_domains,
     _prepare_regression_features,
@@ -71,7 +71,7 @@ def _prepare_classification_training_data(
         resolved = _feature_domains(features, resolved)
     if column in (resolved or {}) and getattr(resolved[column], "kind", None) != "categorical":
         raise ValueError(f"classification target {names[0]!r} requires a categorical domain")
-    return _apply_frame_domains(features, resolved), targets, y_columns, metadata, levels
+    return _apply_frame_domains(features, resolved), targets, list(map(str, names)), metadata, levels
 
 
 def _prepare_classification_targets(y, y_columns, category_labels) -> PTFrame:
@@ -153,7 +153,7 @@ def _leaf_key(leaves):
     return tuple(sorted(leaves))
 
 
-def _build_leaf_class_probs(backend, features, y, sample_weights):
+def _build_leaf_class_probs(model, features, y, sample_weights):
     """Build per-leaf class frequency distributions from training data.
 
     The partition tree groups categorical target values into partitions and
@@ -161,7 +161,7 @@ def _build_leaf_class_probs(backend, features, y, sample_weights):
     actual class frequencies within each x-partition leaf so that
     ``_refine_probabilities_with_leaf_frequencies`` can break those ties.
     """
-    leaf_ids = _call_with_pyo3_panic_translation(backend.apply_x, features)
+    leaf_ids = apply_x(model, features)
     y_flat = np.asarray(y).ravel()
 
     leaf_class_counts = defaultdict(Counter)
@@ -251,7 +251,43 @@ def _warn_if_minority_class_below_min_samples_y(targets, sample_weights, min_sam
         )
 
 
-class _OrdinaryClassifier(ReferenceClassifierMixin, PartitionArtifactMixin, ClassifierMixin, BaseEstimator):
+class _OrdinaryClassifier(ReferenceClassifierMixin, ClassifierMixin, BaseEstimator):
+    def fit(self, X, y, sample_weight=None, *, sample_weights=None):
+        """Fit categorical outcomes with optional positional row weights."""
+        _validate_outcome_frames(self, y)
+        weights = _resolve_sample_weights(sample_weight, sample_weights)
+        if y is None:
+            raise ValueError("This estimator requires y to be passed, but the target y is None")
+        y = _classification_labels(y)
+        check_classification_targets(y)
+        with fit_transaction(self):
+            X, y = validate_data(self, _named_features(X), y, accept_sparse=False,
+                                 skip_check_array=True)
+            encoded_y = column_or_1d(np.asarray(y), warn=isinstance(y, np.ndarray))
+            encoder = LabelEncoder().fit(encoded_y)
+            features, targets, columns, categories, labels = _prepare_classification_training_data(
+                X, y, self.dtype_overrides
+            )
+            features, targets = training_frames(self, features, targets, columns)
+            candidate = make_core(self, len(features), weight_sum=None if weights is None else weights.sum(dtype=float))
+            _call_with_pyo3_panic_translation(candidate.fit, features, targets, sample_weights=weights)
+            _warn_if_minority_class_below_min_samples_y(targets, weights, candidate.min_samples_y)
+            frequencies = (_build_leaf_class_probs(candidate, features, y, weights)
+                           if self._core_type is core.PartitionTree else None)
+            self.label_encoder_ = encoder
+            self.classes_ = encoder.classes_
+            self._y_columns = list(targets.columns)
+            self._categorical_metadata = categories
+            self._category_labels = labels
+            self._leaf_class_probs = frequencies
+            self.core_ = candidate
+        return self
+
+    def predict(self, X):
+        """Predict labels in the fitted class order."""
+        check_is_fitted(self)
+        return self.classes_[np.argmax(self.predict_proba(X), axis=1)]
+
     def predict_proba(self, X):
         """Predict one probability per sample and class in ``classes_`` order."""
         check_is_fitted(self)
@@ -261,17 +297,14 @@ class _OrdinaryClassifier(ReferenceClassifierMixin, PartitionArtifactMixin, Clas
         return self._predict_proba_frame(features, over=())
 
     def _predict_proba_frame(self, features, *, over):
-        backend = getattr(self, self._artifact_backend)
-        if over:
-            laws = _call_with_pyo3_panic_translation(backend._predict_proba_marginal, features, over=over)
-        else:
-            laws = _call_with_pyo3_panic_translation(backend.predict_proba, features)
+        features = query_frame(self, features)
+        laws = row_distributions(self.core_, features, over=[self._feature_aliases.get(n, n) for n in over])
         probabilities = _probabilities_from_piecewise(
-            laws, self.classes_, self._y_columns[0], category_labels=self._category_labels
+            laws, self.classes_, TARGET_PREFIX + self._y_columns[0], category_labels=self._category_labels
         )
         if self._leaf_class_probs is None:
             return probabilities
-        leaves = _call_with_pyo3_panic_translation(backend.apply_x, features)
+        leaves = apply_x(self.core_, features)
         return _refine_probabilities_with_leaf_frequencies(
             probabilities, leaves, self._leaf_class_probs, self.classes_
         )
@@ -284,12 +317,13 @@ class _OrdinaryClassifier(ReferenceClassifierMixin, PartitionArtifactMixin, Clas
         probabilities with optional positional weights. Without a reference,
         traversal follows both children at splits on omitted features.
         """
+        check_is_fitted(self)
+        over = marginal_features(self, X, over)
         if reference is not None:
             return super().predict_marginal(X, over=over, reference=reference,
                                             reference_sample_weights=reference_sample_weights)
         if reference_sample_weights is not None:
             raise ValueError("reference_sample_weights requires a reference DataFrame")
-        check_is_fitted(self)
         features, index, over = _prepare_marginal_features(
             X, over, getattr(self, "_categorical_metadata", None), _prepare_classification_features
         )
@@ -371,8 +405,6 @@ class _OrdinaryRegressor(ReferenceRegressorMixin, RegressorMixin, BaseEstimator)
 class PartitionTreeClassifier(_OrdinaryClassifier):
     _core_type = core.PartitionTree
 
-    _artifact_adapter = "sklearn.tree.classifier"
-    _artifact_backend = "partition_tree_"
     _task = "classification"
 
     def __init__(
@@ -491,104 +523,6 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         self.dtype_overrides = dtype_overrides
         super().__init__()
 
-    @property
-    def _max_leaves(self):
-        return self.max_leaves if self.max_leaves is not None else np.iinfo(np.uintp).max
-
-    @property
-    def _max_depth(self):
-        return self.max_depth if self.max_depth is not None else int(1e6)
-
-    def fit(self, X, y, sample_weight=None, *, sample_weights=None):
-        """Fit the tree.
-
-        Parameters
-        ----------
-        X : array-like or DataFrame
-            Feature matrix.
-        y : array-like or Series
-            Discrete class labels, including integer-valued floats.
-        sample_weight : array-like, DataFrame, or None, default=None
-            Optional per-row sample weights.
-        sample_weights : array-like, DataFrame, or None, default=None
-            Alternate keyword for sample_weight; supply only one argument.
-
-        Returns
-        -------
-        self : PartitionTreeClassifier
-            Fitted estimator.
-        """
-        _validate_outcome_frames(self, y)
-        sample_weights = _resolve_sample_weights(sample_weight, sample_weights)
-        X = _named_features(X)
-        if y is None:
-            raise ValueError("This estimator requires y to be passed, but the target y is None")
-        if not isinstance(y, (PTFrame, pd.DataFrame, pd.Series)):
-            y = np.asarray(y)
-        n_samples = len(y)
-        n_weighted_samples = n_samples if sample_weights is None else sample_weights.sum(dtype=float)
-        y = _classification_labels(y)
-        check_classification_targets(y)
-        label_encoder = LabelEncoder().fit(y)
-        (
-            features,
-            targets,
-            y_columns,
-            categorical_metadata,
-            category_labels,
-        ) = _prepare_classification_training_data(X, y, self.dtype_overrides)
-        min_samples_y = resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y")
-        backend = _call_with_pyo3_panic_translation(
-            PyPartitionTree,
-            col_subsample_per_node=self.col_subsample_per_node,
-            row_subsampling_per_tree=resolve_sample_size(
-                self.row_subsampling_per_tree, n_samples, "row_subsampling_per_tree", fraction=True
-            ),
-            row_subsampling_per_tree_with_replacement=self.row_subsampling_per_tree_with_replacement,
-            max_leaves=self._max_leaves,
-            split_selection=self.split_selection,
-            max_x_splits=resolve_split_limit(self.max_x_splits, n_weighted_samples, "max_x_splits"),
-            max_y_splits=resolve_split_limit(self.max_y_splits, n_weighted_samples, "max_y_splits"),
-            n_jobs=self.n_jobs,
-            boundaries_expansion_factor=self.boundaries_expansion_factor,
-            min_samples_xy=resolve_sample_size(self.min_samples_xy, n_samples, "min_samples_xy"),
-            min_samples_x=resolve_sample_size(self.min_samples_x, n_samples, "min_samples_x"),
-            min_samples_y=min_samples_y,
-            min_gain=self.min_gain,
-            min_volume_fraction=self.min_volume_fraction,
-            max_depth=self._max_depth,
-            min_samples_split=resolve_sample_size(
-                self.min_samples_split, n_samples, "min_samples_split"
-            ),
-            max_candidate_split_points=self.max_candidate_split_points,
-            x_split_backend=self.x_split_backend,
-            x_max_bins=self.x_max_bins,
-            loss=self.loss,
-            seed=self.random_state,
-        )
-
-        _call_with_pyo3_panic_translation(
-            backend.fit, features, targets, sample_weights
-        )
-        _warn_if_minority_class_below_min_samples_y(targets, sample_weights, min_samples_y)
-        leaf_class_probs = _build_leaf_class_probs(backend, features, y, sample_weights)
-        self.label_encoder_ = label_encoder
-        self.classes_ = label_encoder.classes_
-        self._y_columns = y_columns
-        self._categorical_metadata = categorical_metadata
-        self._category_labels = category_labels
-        self.partition_tree_ = backend
-        self._leaf_class_probs = leaf_class_probs
-
-        return self
-
-    def predict(self, X):
-        """Predict class labels for each sample in ``X``."""
-        check_is_fitted(self)
-        probas = self.predict_proba(X)
-        best_class_idx = np.argmax(probas, axis=1)
-        return self.classes_[best_class_idx]
-
     def apply_x(self, X):
         """Return every leaf each sample's features can reach, for any target.
 
@@ -599,7 +533,7 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         features, _, _ = _prepare_marginal_features(
             X, (), getattr(self, "_categorical_metadata", None), _prepare_classification_features
         )
-        return _call_with_pyo3_panic_translation(self.partition_tree_.apply_x, features)
+        return apply_x(self.core_, query_frame(self, features))
 
     def apply_xy(self, X, y):
         """Return the leaf each ``(X, y)`` pair lands in."""
@@ -610,16 +544,12 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         targets = _prepare_classification_targets(
             y, self._y_columns, self._category_labels
         )
-        return _call_with_pyo3_panic_translation(
-            self.partition_tree_.apply_xy, features, targets
-        )
+        return apply_xy(self.core_, query_frame(self, features), targets)
 
     def get_leaves_info(self):
         """Return detailed per-leaf metadata from the fitted tree."""
         check_is_fitted(self)
-        return _call_with_pyo3_panic_translation(
-            self.partition_tree_.get_leaves_info
-        )
+        return leaf_info(self.core_)
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
@@ -630,8 +560,6 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
 class PartitionForestClassifier(_OrdinaryClassifier):
     _core_type = core.PartitionForest
 
-    _artifact_adapter = "sklearn.forest.classifier"
-    _artifact_backend = "partition_forest_"
     _task = "classification"
 
     def __init__(
@@ -745,104 +673,6 @@ class PartitionForestClassifier(_OrdinaryClassifier):
         self.dtype_overrides = dtype_overrides
         self.random_state = random_state
         super().__init__()
-
-    @property
-    def _max_leaves(self):
-        return self.max_leaves if self.max_leaves is not None else np.iinfo(np.uintp).max
-
-    @property
-    def _max_depth(self):
-        return self.max_depth if self.max_depth is not None else int(1e6)
-
-    def fit(self, X, y, sample_weight=None, *, sample_weights=None):
-        """Fit all trees in the forest.
-
-        Parameters
-        ----------
-        X : array-like
-            Feature matrix.
-        y : array-like
-            Discrete class labels, including integer-valued floats.
-        sample_weight : array-like or DataFrame, default=None
-            Optional sample weights.
-        sample_weights : array-like or DataFrame, default=None
-            Alternate keyword for sample_weight; supply only one argument.
-
-        Returns
-        -------
-        self : PartitionForestClassifier
-            Fitted estimator.
-        """
-        _validate_outcome_frames(self, y)
-        sample_weights = _resolve_sample_weights(sample_weight, sample_weights)
-        X = _named_features(X)
-        if y is None:
-            raise ValueError("This estimator requires y to be passed, but the target y is None")
-        if not isinstance(y, (PTFrame, pd.DataFrame, pd.Series)):
-            y = np.asarray(y)
-        n_samples = len(y)
-        n_weighted_samples = n_samples if sample_weights is None else sample_weights.sum(dtype=float)
-        y = _classification_labels(y)
-        check_classification_targets(y)
-        label_encoder = LabelEncoder().fit(y)
-        (
-            features,
-            targets,
-            y_columns,
-            categorical_metadata,
-            category_labels,
-        ) = _prepare_classification_training_data(X, y, self.dtype_overrides)
-        min_samples_y = resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y")
-        backend = _call_with_pyo3_panic_translation(
-            PyPartitionForest,
-            n_estimators=self.n_estimators,
-            max_leaves=self._max_leaves,
-            split_selection=self.split_selection,
-            max_x_splits=resolve_split_limit(self.max_x_splits, n_weighted_samples, "max_x_splits"),
-            max_y_splits=resolve_split_limit(self.max_y_splits, n_weighted_samples, "max_y_splits"),
-            n_jobs=self.n_jobs,
-            boundaries_expansion_factor=self.boundaries_expansion_factor,
-            min_samples_xy=resolve_sample_size(self.min_samples_xy, n_samples, "min_samples_xy"),
-            min_samples_x=resolve_sample_size(self.min_samples_x, n_samples, "min_samples_x"),
-            min_samples_y=min_samples_y,
-            min_gain=self.min_gain,
-            min_volume_fraction=self.min_volume_fraction,
-            max_depth=self._max_depth,
-            min_samples_split=resolve_sample_size(
-                self.min_samples_split, n_samples, "min_samples_split"
-            ),
-            row_subsampling_per_tree=resolve_sample_size(
-                self.row_subsampling_per_tree, n_samples, "row_subsampling_per_tree", fraction=True
-            ),
-            row_subsampling_per_tree_with_replacement=self.row_subsampling_per_tree_with_replacement,
-            col_subsample_per_node=self.col_subsample_per_node,
-            max_candidate_split_points=self.max_candidate_split_points,
-            x_split_backend=self.x_split_backend,
-            x_max_bins=self.x_max_bins,
-            loss=self.loss,
-            seed=self.random_state,
-        )
-
-        _call_with_pyo3_panic_translation(
-            backend.fit, features, targets, sample_weights
-        )
-        _warn_if_minority_class_below_min_samples_y(targets, sample_weights, min_samples_y)
-        self.label_encoder_ = label_encoder
-        self.classes_ = label_encoder.classes_
-        self._y_columns = y_columns
-        self._categorical_metadata = categorical_metadata
-        self._category_labels = category_labels
-        self.partition_forest_ = backend
-        self._leaf_class_probs = None
-
-        return self
-
-    def predict(self, X):
-        """Predict class labels for each sample in ``X``."""
-        check_is_fitted(self)
-        probas = self.predict_proba(X)
-        best_class_idx = np.argmax(probas, axis=1)
-        return self.classes_[best_class_idx]
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
