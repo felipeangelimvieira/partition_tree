@@ -609,4 +609,4 @@ def _validate_outcome_frames(estimator, y, *, y_val=None, role="target"):
     """Check native observation semantics before framework scalar conversion."""
     for frame, frame_role in ((y, role), (y_val, "validation target")):
         if isinstance(frame, PTFrame):
-            estimator._native_estimator._validate_outcomes(frame, role=frame_role)
+            estimator._core_type._validate_outcomes(frame, role=frame_role)

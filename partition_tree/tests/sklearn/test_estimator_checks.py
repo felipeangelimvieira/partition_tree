@@ -178,7 +178,7 @@ def test_forest_regressor_basic_sklearn_interface(forest_regressor):
     predictions = forest_regressor.predict(X)
 
     assert predictions.shape == (100,)
-    assert hasattr(forest_regressor, "partition_tree_")
+    assert forest_regressor.core_.is_fitted
 
 
 def test_estimator_tags():

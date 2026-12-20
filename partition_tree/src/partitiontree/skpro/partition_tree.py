@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 from pyo3_partition_tree import PTFrame, PyPartitionForest, PyPartitionTree
+from partitiontree import core
 from partitiontree.skpro._frame import FrameRegressor
 
 from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
@@ -65,7 +66,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
     (4, 1)
     """
 
-    _native_estimator = PyPartitionTree
+    _core_type = core.PartitionTree
 
     _artifact_adapter = "skpro.tree.regressor"
     _artifact_backend = "partition_tree_"
@@ -370,7 +371,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
     (4, 1)
     """
 
-    _native_estimator = PyPartitionForest
+    _core_type = core.PartitionForest
 
     _artifact_adapter = "skpro.forest.regressor"
     _artifact_backend = "partition_forest_"

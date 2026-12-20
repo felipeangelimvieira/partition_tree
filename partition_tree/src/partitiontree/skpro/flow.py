@@ -16,6 +16,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 from pyo3_partition_tree import PyFlowPartitionTree
+from partitiontree import core
 from partitiontree.skpro._frame import FrameRegressor
 
 from partitiontree._sample_sizes import resolve_sample_size
@@ -58,7 +59,7 @@ class FlowPartitionTreeRegressor(ReferenceMarginalMixin, FlowArtifactMixin, Fram
     (4, 1)
     """
 
-    _native_estimator = PyFlowPartitionTree
+    _core_type = core.FlowPartitionTree
 
     _artifact_adapter = "skpro.flow.regressor"
     _artifact_backend = "partition_tree_"

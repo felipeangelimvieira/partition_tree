@@ -1,3 +1,5 @@
+from operator import attrgetter
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -11,8 +13,8 @@ from partitiontree import TARGET_PREFIX, sklearn, skpro
     [
         (sklearn.PartitionTreeClassifier, "partition_tree_", False, True),
         (sklearn.PartitionForestClassifier, "partition_forest_", True, True),
-        (sklearn.PartitionTreeRegressor, "partition_tree_", False, False),
-        (sklearn.PartitionForestRegressor, "partition_tree_", True, False),
+        (sklearn.PartitionTreeRegressor, "core_._snapshot.backend", False, False),
+        (sklearn.PartitionForestRegressor, "core_._snapshot.backend", True, False),
         (skpro.PartitionTreeRegressor, "partition_tree_", False, False),
         (skpro.PartitionForestRegressor, "partition_forest_", True, False),
     ],
@@ -34,7 +36,7 @@ def test_feature_growth_reaches_leaf_budget(
     if is_forest:
         params["n_estimators"] = 3
     est = estimator_cls(**params).fit(x, y)
-    history = getattr(est, backend_attribute).get_split_history()
+    history = attrgetter(backend_attribute)(est).get_split_history()
     for splits in history if is_forest else [history]:
         assert len(splits) == 23
         assert all(not record["col_name"].startswith(TARGET_PREFIX) for record in splits)
@@ -43,8 +45,8 @@ def test_feature_growth_reaches_leaf_budget(
 @pytest.mark.parametrize(
     ("estimator_cls", "backend_attribute", "is_forest"),
     [
-        (sklearn.PartitionTreeRegressor, "partition_tree_", False),
-        (sklearn.PartitionForestRegressor, "partition_tree_", True),
+        (sklearn.PartitionTreeRegressor, "core_._snapshot.backend", False),
+        (sklearn.PartitionForestRegressor, "core_._snapshot.backend", True),
         (skpro.PartitionTreeRegressor, "partition_tree_", False),
         (skpro.PartitionForestRegressor, "partition_forest_", True),
     ],
@@ -59,7 +61,7 @@ def test_target_split_limit_per_tree(estimator_cls, backend_attribute, is_forest
     if is_forest:
         params.update(n_estimators=3, random_state=17)
     est = clone(estimator_cls(**params)).fit(x, y)
-    history = getattr(est, backend_attribute).get_split_history()
+    history = attrgetter(backend_attribute)(est).get_split_history()
     for splits in history if is_forest else [history]:
         assert len(splits) == (11 if max_y_splits is None else max_y_splits)
         assert all(record["col_name"].startswith(TARGET_PREFIX) for record in splits)
