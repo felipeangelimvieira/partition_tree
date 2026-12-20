@@ -7,6 +7,39 @@ import pytest
 from pyo3_partition_tree import PTFrame
 
 
+@pytest.mark.parametrize("rows", [0, 2, 12])
+def test_html_preview_is_a_bounded_table(rows):
+    frame = PTFrame({
+        "<label>": pa.array(["<script>", None] * (rows // 2), type=pa.string()),
+    })
+    html = frame._repr_html_()
+    assert '<table class="dataframe">' in html
+    assert html.count("<tr>") == min(rows, 10) + 1
+    assert "&lt;label&gt;" in html
+    assert f"{rows} rows × 1 columns" in html
+    if rows:
+        assert "<td>&lt;script&gt;</td>" in html
+        assert "<td>None</td>" in html
+
+
+def test_display_publishes_html_preview():
+    pytest.importorskip("IPython")
+    from IPython.core.interactiveshell import InteractiveShell
+    from IPython.utils.capture import capture_output
+
+    frame = PTFrame({"value": [1.0, None, 3.0]})
+    InteractiveShell.instance()
+    try:
+        with capture_output() as captured:
+            result = frame.display()
+    finally:
+        InteractiveShell.clear_instance()
+
+    assert result is None
+    assert len(captured.outputs) == 1
+    assert captured.outputs[0].data["text/html"] == frame._repr_html_()
+
+
 @pytest.mark.parametrize("indices", [[], [0, 1, 0]])
 @pytest.mark.parametrize("container", ["batch", "table", "pandas"])
 @pytest.mark.parametrize("ordered", [False, True])

@@ -1,0 +1,247 @@
+---
+title: "Predict distributions · native interface"
+subtitle: "Fit PTFrame inputs and query means, deadline risks, and joint outcomes."
+---
+
+How likely is a delivery to take more than three days? The native interface
+fits named feature and outcome frames, then returns a distribution for each
+query row. Use that same forecast for a mean, an interval, an event probability,
+or simulated outcomes. Install the base package to follow this walkthrough:
+
+```sh
+python -m pip install partition-tree matplotlib
+```
+
+The estimator classes live in `partitiontree.core` and are also exported from
+`partitiontree`. We use the shorter imports below.
+
+## Prepare training and test deliveries
+
+These simulated routes have the same average delivery time, but regional
+deliveries vary more. Generate independent training and test rows with a fixed
+seed so the example is reproducible.
+
+```{python}
+import matplotlib.pyplot as plt
+import numpy as np
+import partitiontree as pt
+
+rng = np.random.default_rng(42)
+
+
+def deliveries(n):
+    route = rng.choice(["local", "regional"], size=n)
+    radius = np.where(route == "regional", 1.2, 0.4)
+    days = 2.5 + rng.uniform(-1, 1, n) * radius
+    return pt.PTFrame({"route": route}), pt.PTFrame({"days": days})
+
+
+X_train, Y_train = deliveries(1200)
+X_test, Y_test = deliveries(400)
+```
+
+`PTFrame` infers a categorical domain for the route labels and a continuous
+domain for elapsed days. Features and outcomes are paired by row position;
+keep their row order aligned. See [Prepare data with PTFrame](../data.qmd)
+for explicit domains and recorded measurement resolutions.
+
+## Fit once and query two routes
+
+```{python}
+model = pt.PartitionTree(max_leaves=16, seed=42)
+model.fit(X_train, Y_train)
+
+orders = pt.PTFrame({
+    "query_id": ["local-order", "regional-order"],
+    "route": ["local", "regional"],
+})
+forecast = model.predict(orders)
+forecast.mean().display()
+```
+
+`predict` returns a lazy `Distribution`, with one conditional law per row.
+`mean()` returns a `PTFrame` containing `query_id` and `days`. Use `.display()`
+to show its HTML preview in a notebook (requires IPython). Export results with
+`to_arrow()` to pass them to another tool.
+
+The optional `query_id` column identifies forecasts and must contain unique,
+non-null values. Without it, results use zero-based row positions. Supply the
+same feature names, domains, and observation semantics used for fitting;
+`query_id` belongs only in prediction queries.
+
+## Ask about the deadline
+
+Both means should be near 2.5 days. To distinguish their risks, query the
+probability of arriving after day three. Materialize the forecast first to
+reuse its computed distributions across several operations.
+
+```{python}
+forecast = forecast.materialize()
+days = pt.field("days")
+forecast.probability(days > 3.0).display()
+```
+
+The result contains `query_id` and `probability`. In this simulator local
+deliveries cannot be late, while regional deliveries have a late probability
+of about 29%. Fitted probabilities need not match those values exactly.
+
+Combine parenthesized comparisons with `&` to describe a time window:
+
+```{python}
+forecast.probability((days >= 2.0) & (days < 3.0)).display()
+```
+
+These are probabilities over ranges. For a continuous outcome, the probability
+of one exact value is zero; `density(observed)` instead evaluates density at
+supplied observations.
+
+## Report intervals and simulate deliveries
+
+```{python}
+forecast.quantile(0.05).display()
+```
+
+```{python}
+forecast.quantile(0.95).display()
+```
+
+The two results give the endpoints of a central 90% predictive interval in
+days. Regional deliveries should have a wider interval. This describes
+variation in delivery outcomes, rather than uncertainty about their mean.
+
+The plot places the mean and central 90% interval on the same time axis.
+The deadline falls outside the local interval, but inside the regional one.
+
+```{python}
+#| label: fig-native-intervals
+#| fig-alt: "Mean delivery times and central 90 percent predictive intervals for local and regional routes, with a vertical deadline at three days."
+#| fig-cap: "Similar means can accompany very different delivery-time distributions."
+#| fig-width: 7
+#| fig-height: 3
+means = np.asarray(forecast.mean().to_arrow().column("days"))
+lower = np.asarray(forecast.quantile(0.05).to_arrow().column("days"))
+upper = np.asarray(forecast.quantile(0.95).to_arrow().column("days"))
+route_names = ["Local", "Regional"]
+colors = ["#0072B2", "#D55E00"]
+fig, ax = plt.subplots(layout="constrained")
+for i, (name, color) in enumerate(zip(route_names, colors)):
+    ax.hlines(i, lower[i], upper[i], color=color, linewidth=6)
+    ax.plot(means[i], i, "o", color=color, markeredgecolor="white", markersize=9)
+ax.axvline(3, color="#333333", linestyle="--", label="3-day deadline")
+ax.set(yticks=[0, 1], yticklabels=route_names, xlabel="Delivery time (days)", ylim=(-0.6, 1.6))
+ax.spines[["top", "right"]].set_visible(False)
+ax.legend(frameon=False)
+plt.show()
+```
+
+For a simulation, draw several outcomes per order:
+
+```{python}
+draws = forecast.sample(n=3, seed=42)
+draws.display()
+```
+
+Each row contains `query_id`, a zero-based `draw` number, and `days`.
+
+## Check forecasts on held-out deliveries
+
+Compare the predicted late probability with the observed late fraction for
+each route. All values below refer to deliveries excluded from fitting.
+
+```{python}
+predicted = np.asarray(
+    model.predict(X_test).probability(days > 3.0).to_arrow().column("probability")
+)
+actual = np.asarray(Y_test.to_arrow().column("days")) > 3.0
+routes = np.asarray(X_test.to_arrow().column("route"))
+
+for route in ["local", "regional"]:
+    rows = routes == route
+    print(
+        f"{route}: forecast={predicted[rows].mean():.1%}, "
+        f"observed={actual[rows].mean():.1%}, n={rows.sum()}"
+    )
+```
+
+Plot the same held-out comparison to see the size of the difference.
+Each observed fraction summarizes the test deliveries for that route; it is
+not an individual delivery outcome.
+
+```{python}
+#| label: fig-native-held-out
+#| fig-alt: "Grouped bars compare mean predicted late probability and observed late fraction for local and regional held-out deliveries."
+#| fig-cap: "Deadline risk on deliveries excluded from fitting."
+#| fig-width: 7
+#| fig-height: 3.5
+from matplotlib.ticker import PercentFormatter
+
+positions = np.arange(2)
+forecast_rates = [predicted[routes == route].mean() for route in ["local", "regional"]]
+observed_rates = [actual[routes == route].mean() for route in ["local", "regional"]]
+fig, ax = plt.subplots(layout="constrained")
+for offset, values, label, color in [
+    (-0.18, forecast_rates, "Mean predicted probability", "#0072B2"),
+    (0.18, observed_rates, "Observed fraction", "#D55E00"),
+]:
+    bars = ax.bar(positions + offset, values, width=0.36, label=label, color=color)
+    ax.bar_label(bars, labels=[f"{value:.1%}" for value in values], padding=3)
+ax.set(xticks=positions, xticklabels=route_names, ylabel="Probability of delivery after 3 days", ylim=(0, 0.45))
+ax.yaxis.set_major_formatter(PercentFormatter(1))
+ax.spines[["top", "right"]].set_visible(False)
+ax.legend(frameon=False, loc="upper left")
+plt.show()
+```
+
+The two rates will differ because training and test samples are finite.
+This checks one event in two groups; also evaluate interval coverage and
+other events relevant to your application. Reserve separate validation data
+for choosing model settings, then evaluate once on the untouched test set.
+
+## Extend the forecast to joint outcomes
+
+A target frame can contain several outcomes, including a mix of numeric
+values and categorical labels. Here damage is more likely on slow deliveries,
+so its association with delivery time matters.
+
+```{python}
+training_days = np.asarray(Y_train.to_arrow().column("days"))
+damage_rate = np.where(training_days > 3.0, 0.3, 0.05)
+Y_joint = pt.PTFrame({
+    "days": training_days,
+    "condition": np.where(rng.random(len(Y_train)) < damage_rate, "damaged", "intact"),
+})
+
+joint_model = pt.PartitionTree(max_leaves=24, seed=42).fit(X_train, Y_joint)
+joint = joint_model.predict(orders).materialize()
+joint.probability(
+    (days > 3.0) & (pt.field("condition") == "damaged")
+).display()
+```
+
+This asks for the chance of being **both late and damaged**, integrating the
+joint law. Multiplying separate marginal probabilities would assume
+independence. `joint.sample(n=3, seed=42)` likewise draws paired outcomes.
+
+Select numeric outputs before requesting means or quantiles, since an
+unordered category has neither:
+
+```{python}
+joint.marginal(["days"]).mean().display()
+```
+
+## Find an estimator for your targets
+
+Discover classes that support every field of your target schema before
+constructing a model:
+
+```{python}
+candidates = pt.all_estimators(Y=Y_joint, sample_weights=True, reference="product")
+[cls.__name__ for cls in candidates]
+```
+
+This selects `PartitionTree` and `PartitionForest`. Discovery checks schema
+capabilities; fitting validates the observations and settings. For example,
+Flow accepts a single continuous outcome, while balancing estimators use an
+empirical reference measure. See the [Estimator Guide](../estimators.qmd)
+for choosing a family and the [native API reference](../api.qmd#native-predictions)
+for prediction methods and result semantics.

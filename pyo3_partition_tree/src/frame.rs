@@ -524,9 +524,55 @@ impl PyPTFrame {
             .unbind())
     }
 
+    /// Display the frame's HTML preview in a notebook. Requires IPython.
+    fn display(slf: Bound<'_, Self>) -> PyResult<()> {
+        slf.py()
+            .import("IPython.display")?
+            .call_method1("display", (slf,))?;
+        Ok(())
+    }
+
     fn _repr_html_(&self, py: Python<'_>) -> PyResult<String> {
         let visible = self.inner.slice(0, 10);
         let batch = visible.batch().to_pyarrow(py)?;
+        let escape = |value: &str| -> PyResult<String> {
+            py.import("html")?
+                .call_method1("escape", (value,))?
+                .extract()
+        };
+        let mut html = String::from(
+            "<div style=\"overflow-x:auto\"><table class=\"dataframe\"><thead><tr><th></th>",
+        );
+        let mut columns = Vec::new();
+        for field in visible.batch().schema_ref().fields() {
+            html.push_str(&format!(
+                "<th>{}<br><small>{}</small></th>",
+                escape(field.name())?,
+                escape(&field.data_type().to_string())?,
+            ));
+            let values = batch
+                .bind(py)
+                .call_method1("column", (field.name(),))?
+                .call_method0("to_pylist")?;
+            columns.push(
+                values
+                    .try_iter()?
+                    .map(|value| escape(&value?.str()?.to_string()))
+                    .collect::<PyResult<Vec<_>>>()?,
+            );
+        }
+        html.push_str("</tr></thead><tbody>");
+        for row in 0..visible.height() {
+            html.push_str(&format!("<tr><th>{row}</th>"));
+            for column in &columns {
+                html.push_str(&format!("<td>{}</td>", column[row]));
+            }
+            html.push_str("</tr>");
+        }
+        let (rows, columns) = self.shape();
+        html.push_str(&format!(
+            "</tbody></table><p>{rows} rows × {columns} columns</p>",
+        ));
         let mut text = String::new();
         for field in visible.batch().schema_ref().fields() {
             if let Some(partition_tree::dataset_view::LogicalDType::QuantizedContinuous(spec)) =
@@ -577,19 +623,16 @@ impl PyPTFrame {
                     .call_method0("to_pylist")?;
                 text.push_str(&format!("\n{} grid resolution {}\nraw readings {}\nrepresentatives {}\ninterval bounds {}",
                     field.name(), spec.resolution(), raw, centers, bounds));
-            } else {
-                let raw = batch
-                    .bind(py)
-                    .call_method1("column", (field.name(),))?
-                    .call_method0("to_pylist")?;
-                text.push_str(&format!("\n{} raw readings {}", field.name(), raw));
             }
         }
-        let escaped = py
-            .import("html")?
-            .call_method1("escape", (text,))?
-            .extract::<String>()?;
-        Ok(format!("<pre>PTFrame {:?}\n{escaped}</pre>", self.shape()))
+        if !text.is_empty() {
+            html.push_str(&format!(
+                "<details><summary>Measurement details</summary><pre>{}</pre></details>",
+                escape(&text)?,
+            ));
+        }
+        html.push_str("</div>");
+        Ok(html)
     }
 
     /// Validate the schema before a framework extracts labels without Arrow metadata.
