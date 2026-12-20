@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Mapping, Self
 
+import pyarrow as pa
+
 from pyo3_partition_tree import PTFrame, TARGET_PREFIX
 from skbase.base import BaseEstimator
 
@@ -31,6 +33,15 @@ def _align(frame, expected, role, *, outcome=False):
     return frame.select(list(expected))
 
 
+def _restore_snapshot(backend, feature_schema: pa.Schema, target_schema: pa.Schema,
+                      direct_mean: bool) -> "_FittedSnapshot":
+    features = PTFrame(pa.RecordBatch.from_pylist([], schema=feature_schema)).schema
+    targets = PTFrame(pa.RecordBatch.from_pylist([], schema=target_schema)).schema
+    return _FittedSnapshot(backend, features, targets,
+                           _output_schema(targets, empirical=not direct_mean),
+                           direct_mean, feature_schema, target_schema)
+
+
 @dataclass(frozen=True)
 class _FittedSnapshot:
     backend: object
@@ -38,6 +49,12 @@ class _FittedSnapshot:
     targets: Mapping
     outputs: Mapping
     direct_mean: bool
+    feature_schema: pa.Schema
+    target_schema: pa.Schema
+
+    def __reduce__(self):
+        return (_restore_snapshot, (self.backend, self.feature_schema,
+                                    self.target_schema, self.direct_mean))
 
     def predict(self, query):
         _require_frame(query, "query")
@@ -117,6 +134,7 @@ class BasePartitionEstimator(BaseEstimator):
         self._snapshot = _FittedSnapshot(
             backend, X.schema, Y.schema, _output_schema(Y.schema, empirical),
             direct_mean=not empirical,
+            feature_schema=X.to_arrow().schema, target_schema=Y.to_arrow().schema,
         )
         self._is_fitted = True
         return self
