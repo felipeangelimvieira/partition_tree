@@ -135,3 +135,8 @@ def quantized_batch(core, X):
     return _call_with_pyo3_panic_translation(
         core._snapshot.backend.predict_quantized_proba_packed, X
     )
+
+
+def density_ratio(core, X, t):
+    core.check_is_fitted()
+    return _call_with_pyo3_panic_translation(core._snapshot.backend.predict_density_ratio, X, t)

@@ -1,5 +1,6 @@
 import pickle
 
+import numpy as np
 import polars as pl
 import pytest
 
@@ -270,3 +271,15 @@ def test_balancing_mass_floors_apply_to_weighted_data():
         assert history(
             estimator(max_leaves=2, min_samples_x=0.0, min_samples_y=0.0, seed=0, **kwargs)
         )
+
+
+def test_forest_xy_ignores_zero_weight_training_pairs():
+    X = pl.DataFrame({"x": [0., 1., 0., 1.]})
+    t = pl.DataFrame({"t": [0., 1., 1., 0.]})
+    model = PyBalancingPartitionForest(
+        n_estimators=2, max_leaves=4, min_samples_x=0, seed=7, normalization="xy"
+    )
+    model.fit(X, t, pl.DataFrame({"sample_weights": [1., 1., 0., 0.]}))
+    ratio = np.asarray(model.predict_density_ratio(X, t)).ravel()
+    assert np.mean(1 / ratio[:2]) == pytest.approx(1.0)
+    assert model.mutual_information() == pytest.approx(np.log(ratio[:2]).mean())

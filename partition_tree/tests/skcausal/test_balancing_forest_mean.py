@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
-from test_balancing_normalization import membership
+from test_balancing_normalization import fitted_reference, membership
 
 from partitiontree.skcausal import BalancingPartitionForestDensity
 
@@ -23,7 +23,8 @@ def test_forest_mean_matches_members_and_piecewise_predictions(mean, normalizati
         random_state=7, mean=mean, normalization=normalization,
     )).fit(X, t)
     xp, tp = model._prepare_prediction_frames(X, t)
-    a, b = np.asarray(model.estimator_.predict_trees_density_ratio(xp, tp))
+    reference = fitted_reference(model, xp, tp)
+    a, b = np.asarray(reference.predict_trees_density_ratio(xp, tp))
     if mean == "arithmetic":
         expected = (a + b) / 2
     elif mean == "geometric":
@@ -37,7 +38,7 @@ def test_forest_mean_matches_members_and_piecewise_predictions(mean, normalizati
         actual = sum(cell["normalized_ratio"] for cell, keep in zip(cells, matched) if keep)
         assert actual == pytest.approx(expected[i])
     with np.errstate(divide="ignore"):
-        assert model.estimator_.mutual_information() == pytest.approx(np.log(expected).mean())
+        assert reference.mutual_information() == pytest.approx(np.log(expected).mean())
     restored = pickle.loads(pickle.dumps(model))
     np.testing.assert_array_equal(restored.predict_density(X, t), model.predict_density(X, t))
 

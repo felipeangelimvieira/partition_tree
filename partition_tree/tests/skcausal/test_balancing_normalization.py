@@ -5,11 +5,22 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
+from pyo3_partition_tree import PyBalancingPartitionForest, PyBalancingPartitionTree
+
 from partitiontree import TARGET_PREFIX
 from partitiontree.skcausal import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
 )
+
+
+def fitted_reference(model, X, t, weights=None):
+    """Fit the binding independently with the same resolved settings."""
+    cls = (PyBalancingPartitionForest if isinstance(model, BalancingPartitionForestDensity)
+           else PyBalancingPartitionTree)
+    reference = cls(**model.core_.get_params(deep=False))
+    reference.fit(X, t, weights)
+    return reference
 
 
 def membership(leaves, frame, target=False):
@@ -49,9 +60,11 @@ def test_raw_ratios_match_leaf_counts_and_piecewise_predictions(forest, categori
     weights = rng.uniform(0.2, 3.0, len(X)) if weighted else np.ones(len(X))
     if weighted:
         for model in (raw, conditional, explicit):
-            model.estimator_.fit(xp, tp, weights)
+            model.core_.fit(xp, tp, sample_weights=weights)
     np.testing.assert_array_equal(conditional.predict_density(X, t), explicit.predict_density(X, t))
-    node_sets = [model.estimator_.get_nodes_info() for model in (raw, conditional)]
+    references = [fitted_reference(model, xp, tp, weights if weighted else None)
+                  for model in (raw, conditional)]
+    node_sets = [reference.get_nodes_info() for reference in references]
     for nodes in node_sets:
         for member in (nodes if forest else [nodes]):
             for node in member:
@@ -60,7 +73,7 @@ def test_raw_ratios_match_leaf_counts_and_piecewise_predictions(forest, categori
                         rule["categories"].sort()
     assert node_sets[0] == node_sets[1]
     xp, tp = raw._prepare_prediction_frames(X, t)
-    nodes = raw.estimator_.get_nodes_info()
+    nodes = node_sets[0]
     members = nodes if forest else [nodes]
     expected = []
     integrals = []
@@ -79,7 +92,7 @@ def test_raw_ratios_match_leaf_counts_and_piecewise_predictions(forest, categori
     expected = np.asarray(expected)
     np.testing.assert_allclose(raw.predict_density(X, t).ravel(), expected.mean(axis=0), atol=1e-12)
     if forest:
-        np.testing.assert_allclose(raw.estimator_.predict_trees_density_ratio(xp, tp), expected, atol=1e-12)
+        np.testing.assert_allclose(references[0].predict_trees_density_ratio(xp, tp), expected, atol=1e-12)
     distributions = raw.predict_proba(X)
     np.testing.assert_allclose([d.reference_integral() for d in distributions], np.mean(integrals, axis=0))
     assert any(abs(d.reference_integral() - 1) > 1e-3 for d in distributions)

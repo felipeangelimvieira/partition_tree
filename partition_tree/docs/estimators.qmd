@@ -34,6 +34,15 @@ continuous or declared quantized.
 | [Partition Tree](families/partition-tree.qmd) | Yes | Yes / Yes | Conditional law; numeric, categorical, or joint treatment |
 | [Partition Forest](families/partition-forest.qmd) | Yes | Yes / Yes | Conditional law; numeric, categorical, or joint treatment |
 
+### Use both interfaces after one fit
+
+Fit with the framework that matches your workflow. Each built-in adapter
+exposes its fitted native estimator as `core_`. For example, use
+`model.predict(X)` for sklearn's point predictions and
+`model.core_.predict(query)` for event probabilities on a prepared
+`PTFrame`. See the [delivery time example](api.qmd#fitted-core) for both
+queries and the schema requirements.
+
 ### Starting points and tradeoffs
 
 - **Start with Partition Tree** for classification or a numeric outcome when

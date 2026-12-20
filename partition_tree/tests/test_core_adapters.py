@@ -227,3 +227,137 @@ def test_flow_holdout_uses_public_frame_names(cls):
     with pytest.raises(ValueError, match="draw"):
         model.fit(X, Y, X_val=X, y_val=Y.rename("draw", "_draw"))
     assert model.core_ is fitted
+
+
+@pytest.mark.parametrize("cls,kwargs", [
+    (skcausal.BalancingPartitionTreeDensity, {}),
+    (skcausal.BalancingPartitionForestDensity, {"n_estimators": 2}),
+])
+@pytest.mark.parametrize("label", ["dose", "draw"])
+def test_balancing_stabilized_ratio(cls, kwargs, label):
+    X = pd.DataFrame({"x": np.zeros(40)})
+    t = pd.DataFrame({label: np.tile(np.arange(5) * .25, 8)})
+    model = cls(
+        **kwargs, max_leaves=1, random_state=7, row_subsampling_per_tree_with_replacement=False,
+        dtype_overrides={label: pt.Domain.quantized_continuous(.25)},
+    ).fit(X, t)
+    np.testing.assert_allclose(model.predict_density(X, t), 1.)
+    forecast = model.predict_marginal(
+        X.iloc[:5, :0], over=["x"], reference=X, reference_sample_weights=np.arange(1., 41.)
+    )
+    masses = forecast.probability_mass(values=t.iloc[:5])
+    np.testing.assert_allclose(masses, .2)
+    assert np.sum(masses) == pytest.approx(1.)
+    assert forecast.quantile([.5] * 5).column_names == [label]
+    assert list(model.predict_proba(X.iloc[:1])[0].mean()) == [label]
+
+
+def _builtin_cases():
+    for stem, core_type, options in [
+        ("PartitionTree", pt.PartitionTree, {}),
+        ("PartitionForest", pt.PartitionForest, {"n_estimators": 2}),
+        ("FlowPartitionTree", pt.FlowPartitionTree, {"n_rounds": 2, "n_members": 1}),
+    ]:
+        options = dict(max_leaves=3, random_state=5, **options)
+        regressor = getattr(skpro, stem + "Regressor")
+        density = getattr(skcausal, stem + "Density")
+        for module in (sklearn, skpro):
+            yield getattr(module, stem + "Regressor")(**options), core_type, "numeric"
+        yield density(estimator=regressor(**options)), core_type, "numeric"
+        if core_type is pt.FlowPartitionTree:
+            continue
+        classifier = getattr(sklearn, stem + "Classifier")
+        yield classifier(**options), core_type, "categorical"
+        yield density(estimator=classifier(**options)), core_type, "categorical"
+        yield density(estimator=regressor(**options)), core_type, "joint"
+        balancing = getattr(skcausal, "Balancing" + stem + "Density")
+        yield balancing(**options), getattr(pt, "Balancing" + stem), "numeric"
+
+
+@pytest.mark.parametrize("adapter,expected,kind", list(_builtin_cases()))
+def test_each_builtin_uses_one_fitted_core(monkeypatch, adapter, expected, kind):
+    from partitiontree.core import BasePartitionEstimator
+
+    calls = []
+    fit_frames = BasePartitionEstimator._fit_frames
+
+    def record_fit(model, *args, **kwargs):
+        result = fit_frames(model, *args, **kwargs)
+        calls.append(model)
+        return result
+
+    monkeypatch.setattr(BasePartitionEstimator, "_fit_frames", record_fit)
+    X = pd.DataFrame({"x": np.linspace(0., 1., 48)})
+    value = pd.DataFrame({"amount": np.sin(4 * X.x)})
+    label = pd.Series(pd.Categorical(np.where(X.x < .5, "a", "b")), name="group")
+    treatment = {"numeric": value, "categorical": label.to_frame(), "joint": value.assign(group=label)}[kind]
+    parameter = "estimator__max_leaves" if hasattr(adapter, "estimator") else "max_leaves"
+    configured = clone(adapter).set_params(**{parameter: 5})
+    fitted = configured.fit(X, treatment)
+    assert fitted.core_.max_leaves == 5
+    assert len(calls) == 1
+    assert calls[0] is fitted.core_
+    assert isinstance(fitted.core_, expected)
+    assert fitted.core_.is_fitted
+
+    query = pt.PTFrame(X.iloc[[3, 7, 2]])
+    forecast = fitted.core_.predict(query)
+    before = forecast.sample(3, seed=7).to_arrow()
+    with pytest.raises(ValueError):
+        fitted.fit(X.iloc[:-1], treatment)
+    assert fitted.core_ is calls[0]
+    assert fitted.core_.predict(query).sample(3, seed=7).to_arrow().equals(before)
+    restored = pickle.loads(pickle.dumps(fitted))
+    assert restored.core_.predict(query).sample(3, seed=7).to_arrow().equals(before)
+    fitted.fit(X, treatment.iloc[::-1].reset_index(drop=True))
+    assert len(calls) == 2
+    assert calls[1] is fitted.core_
+    assert calls[0] is not fitted.core_
+    assert forecast.sample(3, seed=7).to_arrow().equals(before)
+
+def test_same_named_native_target_keeps_its_own_domain():
+    X = pd.DataFrame({"value": np.arange(40)})
+    y = pt.PTFrame({"value": np.tile(np.arange(5) * .25, 8)}).quantize({"value": .25})
+    model = sklearn.PartitionTreeRegressor(dtype_overrides=None).fit(X, y)
+    assert model.core_.feature_schema_["value"].resolution is None
+    assert model.core_.target_schema_["value"].resolution == .25
+
+
+@pytest.mark.parametrize("cls", [sklearn.PartitionTreeRegressor, sklearn.PartitionForestRegressor])
+@pytest.mark.parametrize("target", ["draw", "query_id"])
+@pytest.mark.parametrize("reference", [False, True])
+def test_marginal_public_output_labels(cls, target, reference):
+    X = pd.DataFrame({"x": np.arange(40.)})
+    y = pd.DataFrame({target: np.arange(40.)})
+    kwargs = {"n_estimators": 2} if cls is sklearn.PartitionForestRegressor else {}
+    model = cls(max_leaves=2, **kwargs).fit(X, y)
+    forecast = model.predict_marginal(X[:2], over=[], **({"reference": X} if reference else {}))
+    assert forecast.quantile([.5, .5]).columns == [target]
+    assert forecast.quantiles(.5).columns == [target]
+    assert forecast.sample(1, seed=3).columns == [target]
+    observed = pt.PTFrame(y[:2])
+    assert len(forecast.density(y=observed)) == 2
+    assert len(forecast.point_density(y=observed)) == 2
+    assert len(forecast.cdf(y=observed)) == 2
+    assert len(forecast.probability_mass(y=observed)) == 2
+    assert len(forecast.probability([(target, ">=", 0.)])) == 2
+    assert forecast.take([0]).select_outputs([target]).quantile([.5]).columns == [target]
+
+
+@pytest.mark.parametrize("cls", [skpro.PartitionTreeRegressor, sklearn.PartitionTreeClassifier])
+def test_leaf_public_partition_labels(cls):
+    X = pd.DataFrame({"query_id": np.arange(40.)})
+    y = pd.Series(np.arange(40) % 2, name="draw")
+    model = cls(max_leaves=2).fit(X, y)
+    for leaf in model.get_leaves_info():
+        assert set(leaf["partitions"]) == {"query_id", pt.TARGET_PREFIX + "draw"}
+
+
+@pytest.mark.parametrize("target", ["draw", "query_id"])
+def test_flow_reference_public_output_labels(target):
+    X = pd.DataFrame({"x": np.arange(40.)})
+    y = pd.DataFrame({target: np.arange(40.)})
+    model = sklearn.FlowPartitionTreeRegressor(n_rounds=2, n_members=1).fit(X, y)
+    forecast = model.predict_marginal(X[:2], over=[], reference=X)
+    assert forecast.quantile([.5, .5]).columns == [target]
+    assert len(forecast.density(pt.PTFrame(y[:2]))) == 2

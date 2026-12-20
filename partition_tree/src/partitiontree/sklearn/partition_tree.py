@@ -14,10 +14,11 @@ from sklearn.utils.validation import check_is_fitted, column_or_1d, validate_dat
 
 from partitiontree import core
 from partitiontree._adapter import (
-    fit_transaction, make_core, marginal_features, mean_frame, query_frame, training_frames,
+    fit_transaction, make_core, marginal_features, mean_frame, public_distributions,
+    public_leaf_info, query_frame, training_frames,
 )
 from partitiontree.core._operations import (
-    _call_with_pyo3_panic_translation, apply_x, apply_xy, leaf_info,
+    _call_with_pyo3_panic_translation, apply_x, apply_xy,
     marginal_batch, row_distributions,
 )
 from partitiontree._marginal import ReferenceClassifierMixin, ReferenceRegressorMixin
@@ -394,9 +395,10 @@ class _OrdinaryRegressor(ReferenceRegressorMixin, RegressorMixin, BaseEstimator)
             X, over, getattr(self, "_categorical_metadata", None), _prepare_regression_features
         )
         features = query_frame(self, features)
-        return marginal_batch(
+        batch = marginal_batch(
             self.core_, features, over=[self._feature_aliases.get(name, name) for name in over]
         )
+        return public_distributions(self, batch)
 
 
 class PartitionTreeClassifier(_OrdinaryClassifier):
@@ -546,7 +548,7 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
     def get_leaves_info(self):
         """Return detailed per-leaf metadata from the fitted tree."""
         check_is_fitted(self)
-        return leaf_info(self.core_)
+        return public_leaf_info(self)
 
     def __sklearn_tags__(self):
         tags = super().__sklearn_tags__()
