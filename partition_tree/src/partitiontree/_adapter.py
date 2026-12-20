@@ -1,9 +1,10 @@
 """Shared parameter resolution and fitted feature preparation for adapters."""
 from contextlib import contextmanager
+import sys
 
 import numpy as np
 
-from partitiontree import Domain, PTFrame
+from partitiontree import Domain, PTFrame, core
 from partitiontree.core import BasePartitionEstimator, _operations as operations
 from partitiontree.core._operations import _call_with_pyo3_panic_translation
 from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
@@ -24,6 +25,7 @@ def fit_transaction(adapter):
 def make_core(
     adapter, n_rows: int, *, weight_sum: float | None = None, external_validation: bool = False
 ) -> BasePartitionEstimator:
+    balancing = adapter._core_type in (core.BalancingPartitionTree, core.BalancingPartitionForest)
     params = adapter.get_params(deep=False).copy()
     params.pop("dtype_overrides", None)
     params["seed"] = params.pop("random_state")
@@ -34,7 +36,7 @@ def make_core(
         params["row_subsampling_per_tree"] = resolve_sample_size(
             params["row_subsampling_per_tree"], n_rows, "row_subsampling_per_tree", fraction=True
         )
-    if "validation_fraction" in params:
+    if adapter._core_type is core.FlowPartitionTree:
         params["validation_fraction"] = 0.0 if external_validation else resolve_sample_size(
             params["validation_fraction"], n_rows, "validation_fraction", fraction=True
         )
@@ -43,10 +45,10 @@ def make_core(
             params[name] = resolve_split_limit(
                 params[name], n_rows if weight_sum is None else weight_sum, name
             )
-        if params["max_leaves"] is None:
+        if params["max_leaves"] is None and not balancing:
             params["max_leaves"] = np.iinfo(np.uintp).max
     if params["max_depth"] is None:
-        params["max_depth"] = int(1e6)
+        params["max_depth"] = sys.maxsize if balancing else int(1e6)
     return adapter._core_type(**params)
 
 
@@ -219,3 +221,26 @@ class FlowAdapterMixin:
     def predict_pmf(self, X, y):
         """Return the paired conditional probability mass."""
         return self._predict_paired(X, y, operations.flow_pmf)
+
+
+def public_distributions(adapter, native):
+    if not adapter._target_aliases:
+        return native
+    from partitiontree._distribution import AliasedDistributions
+
+    return AliasedDistributions(native, aliases=adapter._target_aliases)
+
+
+def public_leaf_info(adapter):
+    from pyo3_partition_tree import TARGET_PREFIX
+
+    leaves = operations.leaf_info(adapter.core_)
+    if not adapter._feature_aliases and not adapter._target_aliases:
+        return leaves
+    names = {alias: name for name, alias in adapter._feature_aliases.items()}
+    names.update({TARGET_PREFIX + alias: TARGET_PREFIX + name
+                  for name, alias in adapter._target_aliases.items()})
+    for leaf in leaves:
+        leaf["partitions"] = {names.get(name, name): value
+                              for name, value in leaf["partitions"].items()}
+    return leaves

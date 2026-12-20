@@ -154,6 +154,51 @@ This produces 100 joint draws for each query row. Columns are `query_id`,
 Each draw keeps the dependence between its outputs. A fixed seed gives
 reproducible draws across worker counts.
 
+## Use a fitted adapter from the native interface {#fitted-core}
+
+After fitting a built-in sklearn, skpro or skcausal estimator, use
+`model.core_` to inspect its fitted schemas or ask for a native distribution.
+Both interfaces use the same fit. For example, a delivery model can predict
+the mean duration and the chance of arriving within four hours.
+
+```python
+import pandas as pd
+import partitiontree as pt
+from partitiontree import sklearn
+
+X = pd.DataFrame({"distance": [3., 7., 12., 18.] * 12})
+y = pd.DataFrame({"hours": [1., 2., 3.5, 5.] * 12})
+model = sklearn.PartitionTreeRegressor(
+    max_leaves=4, random_state=7, dtype_overrides=None
+).fit(X, y)
+
+query = X.iloc[[0, 3]]
+hours = model.predict(query)
+distribution = model.core_.predict(pt.PTFrame(query))
+by_four_hours = distribution.probability(pt.field("hours") <= 4.)
+```
+
+Use the adapter for raw framework inputs. A direct native query must match
+`model.core_.feature_schema_`, including fitted names, category encodings
+and measurement grids. Check `model.core_.target_schema_` for the output
+names to use in events. The native interface reserves `query_id` for row
+keys and `draw` for sample numbers. If a target has one of those names,
+the adapter keeps its public label and the core schema shows the name to
+use in native queries.
+
+Use `model.core_.clone()` to fit a separate native model. Refitting the
+adapter leaves previously returned distributions intact.
+
+For classifiers, `predict_proba` returns probabilities in `classes_` order
+and applies the classifier's tie handling. For treatments, the appropriate
+score depends on the measure. Native `density` at a grid point gives its
+probability mass. A joint treatment density accounts for the width of the
+recording interval. A balancing adapter's `predict_density` returns the
+stabilized ratio relative to the fitted treatment distribution.
+
+A third-party estimator supplied to skcausal follows its own interface.
+Access to `core_` requires a built-in partition estimator.
+
 ## Input conventions
 
 The native Rust estimators accept reusable `PTFrame` inputs and return a `PTFrame` for tabular predictions. Call `to_arrow()` to access the result as a PyArrow record batch. See [native frame construction and field metadata](data.qmd#reuse-a-native-frame).

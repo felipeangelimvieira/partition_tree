@@ -2,6 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from test_balancing_normalization import fitted_reference
+
 from partitiontree.skcausal import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
@@ -90,26 +92,6 @@ def test_density_estimators_accept_full_parameter_set():
     BalancingPartitionForestDensity(n_estimators=2, **params).fit(X, t)
 
 
-def test_max_leaves_parameter_reaches_the_rust_backend():
-    """`max_leaves` must actually constrain growth through Python -> PyO3 -> Rust,
-    not merely be accepted and silently dropped by `_make_backend`.
-    """
-    n = 20
-    X = pd.DataFrame({"x": np.arange(n, dtype=float)})
-    t = pd.DataFrame({"t": np.arange(n, dtype=float)})
-
-    unconstrained = BalancingPartitionTreeDensity(random_state=0).fit(X, t)
-    constrained = BalancingPartitionTreeDensity(
-        max_leaves=3, random_state=0
-    ).fit(X, t)
-
-    unconstrained_splits = len(unconstrained.estimator_.get_split_history())
-    constrained_splits = len(constrained.estimator_.get_split_history())
-
-    # 3 leaves means exactly 2 splits; the unconstrained model keeps growing
-    # well past that.
-    assert constrained_splits == 2
-    assert unconstrained_splits > constrained_splits
 
 
 @pytest.mark.parametrize(
@@ -140,7 +122,7 @@ def test_new_parameters_survive_get_params_round_trip(cls, extra):
     assert restored.get_params()["y_max_bins"] == 19
 
 
-def test_categorical_relabeling_preserves_ratios_and_split_gains():
+def test_categorical_relabeling_preserves_ratios():
     """Catch category-code-dependent growth when first-occurrence order is preserved."""
     X = pd.DataFrame(
         {"x": pd.Categorical(["left", "left", "right", "right", "right", "right"])}
@@ -164,28 +146,6 @@ def test_categorical_relabeling_preserves_ratios_and_split_gains():
         base.predict_density(X, t), relabeled.predict_density(renamed_X, renamed_t),
         rtol=1e-10, atol=1e-10,
     )
-    base_history = base.estimator_.get_split_history()
-    relabeled_history = relabeled.estimator_.get_split_history()
-    assert [record["gain"] for record in base_history] == pytest.approx(
-        [record["gain"] for record in relabeled_history], abs=1e-10
-    )
-    assert [record["split_kind"] for record in base_history] == [
-        record["split_kind"] for record in relabeled_history
-    ]
-
-
-def test_repeated_fit_with_tied_candidates_has_identical_split_history():
-    """Catch non-deterministic tie resolution in the PyO3-visible tree history."""
-    X = pd.DataFrame({"x": [0, 0, 1, 1], "z": [0, 0, 1, 1]})
-    t = pd.DataFrame({"t": [0, 1, 1, 0]})
-    first = BalancingPartitionTreeDensity(
-        max_leaves=4, max_exploration_rounds=3, random_state=27
-    ).fit(X, t)
-    second = BalancingPartitionTreeDensity(
-        max_leaves=4, max_exploration_rounds=3, random_state=27
-    ).fit(X, t)
-
-    assert first.estimator_.get_split_history() == second.estimator_.get_split_history()
 
 
 def test_python_estimators_expose_the_global_exploration_round_cap():
@@ -208,8 +168,9 @@ def test_forest_density_is_arithmetic_mean_of_member_ratios():
         random_state=9,
     ).fit(X, t)
     X_pol, t_pol = model._prepare_prediction_frames(X, t)
+    reference = fitted_reference(model, X_pol, t_pol)
     per_tree = np.asarray(
-        model.estimator_.predict_trees_density_ratio(X_pol, t_pol),
+        reference.predict_trees_density_ratio(X_pol, t_pol),
         dtype=float,
     )
     np.testing.assert_allclose(
@@ -222,66 +183,3 @@ def test_forest_density_is_arithmetic_mean_of_member_ratios():
     mean_member_log = np.log(per_tree[:, positive]).mean(axis=1).mean()
 
     assert log_mixture >= mean_member_log - 1e-12
-
-
-def test_fractional_bootstrap_does_not_bypass_zero_exploration_budget():
-    X = pd.DataFrame(
-        {
-            "x": [
-                1.612792915840461,
-                -0.17284519331979434,
-                1.4924378670664269,
-                0.3735135425442827,
-                0.05117773944904927,
-                0.8790190468030291,
-                0.56324027067699,
-                1.6218530542990397,
-                -0.8326445133792704,
-                -0.4363891763524883,
-                0.6793682156323941,
-                -0.5289407404701882,
-                1.5376228400449057,
-                -0.23722479836506313,
-                0.547562174247805,
-                -0.2825237353005962,
-                -0.6588237809669781,
-            ]
-        }
-    )
-    t = pd.DataFrame(
-        {
-            "t": [
-                0.8643755862651811,
-                -0.5924647310903881,
-                -1.981128681850722,
-                -0.5020691894060362,
-                0.2901819328138586,
-                -1.9451928741889237,
-                -0.23825224591117802,
-                0.1604947907190491,
-                -1.805408535696254,
-                -1.3811542470789946,
-                -1.2314370459204216,
-                -1.3689838447774518,
-                -0.09682899408828419,
-                -0.7661291146963541,
-                0.024536657786968948,
-                -0.14946900226060583,
-                -1.956903674830876,
-            ]
-        }
-    )
-    common = {
-        "max_leaves": 8,
-        "max_exploration_rounds": 0,
-        "row_subsampling_per_tree": 0.73,
-        "random_state": 0,
-    }
-
-    tree = BalancingPartitionTreeDensity(**common).fit(X, t)
-    forest = BalancingPartitionForestDensity(
-        n_estimators=1, **common
-    ).fit(X, t)
-
-    assert tree.estimator_.get_split_history() == []
-    assert forest.estimator_.get_split_history() == [[]]

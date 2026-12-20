@@ -174,6 +174,18 @@ def test_boolean_treatments_match_string_categories(estimators, dtype, backend):
     pd.testing.assert_frame_equal(treatment, original)
 
 
+def test_treatment_probabilities_match_public_category_labels(estimators):
+    model, _ = estimators
+    X = pd.DataFrame({"x": np.zeros(40)})
+    t = pd.DataFrame({"dose": pd.Categorical([2, 2, 2, 10] * 10, categories=[2, 10, 15])})
+    model.set_params(max_leaves=1).fit(X, t)
+
+    distribution = model.predict_proba(X.iloc[:1])[0]
+    labels = distribution.categorical_domain_names("dose")
+    probabilities = distribution.category_probabilities()["dose"]
+    assert dict(zip(labels, probabilities, strict=True)) == pytest.approx({2: 0.75, 10: 0.25, 15: 0.0})
+
+
 @pytest.mark.parametrize("dtype", ["bool", "boolean", "category"])
 def test_public_treatment_laws_preserve_boolean_names_and_values(estimators, dtype):
     model, _ = estimators
@@ -183,6 +195,7 @@ def test_public_treatment_laws_preserve_boolean_names_and_values(estimators, dty
 
     for law in model.predict_proba(X):
         assert set(law.category_probabilities()) == {"treated"}
+        assert law.categorical_domain_names("treated") == [False, True]
         categories = []
         for cell in law.cells():
             assert set(cell["partitions"]) == {"treated"}

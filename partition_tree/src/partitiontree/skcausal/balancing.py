@@ -1,13 +1,15 @@
 """Stabilized treatment-density estimators backed by balancing trees and forests."""
 
-import sys
-from partitiontree import core
-from partitiontree import PTFrame, TARGET_PREFIX
+from partitiontree import PTFrame, TARGET_PREFIX, core
 from partitiontree.skcausal._native_input import NativeDensityInputs
 from partitiontree._distribution import PiecewiseDistribution, TreatmentDistributions
 from partitiontree._marginal import prepare_reference
-from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
-from partitiontree._partition_pickle import PartitionArtifactMixin
+from partitiontree._adapter import (
+    make_core, training_frames, query_frame, marginal_features, public_distributions, _rename,
+)
+from partitiontree.core._operations import (
+    _call_with_pyo3_panic_translation, conditional_batch, density_ratio, row_distributions,
+)
 from partitiontree._balancing import _canonicalize_dtype_overrides
 
 import numpy as np
@@ -15,10 +17,6 @@ import pandas as pd
 import polars as pl
 import pyarrow as pa
 from sklearn.exceptions import NotFittedError
-from pyo3_partition_tree import (
-    PyBalancingPartitionForest,
-    PyBalancingPartitionTree,
-)
 from skcausal.density.base import BaseDensityEstimator
 
 from partitiontree.utils import (
@@ -51,45 +49,45 @@ def _pandas_density_input(frame):
 class _BalancingDensityMixin(NativeDensityInputs):
     """Shared input preparation and prediction for the balancing estimators."""
 
-    def _check_backend_fitted(self):
-        if not hasattr(self, "estimator_"):
+    def _check_core_fitted(self):
+        if not hasattr(self, "core_"):
             raise NotFittedError(f"{type(self).__name__} must be fitted before prediction")
 
     def _check_and_transform(self, X, t, is_fit=False):
         if not is_fit:
-            self._check_backend_fitted()
+            self._check_core_fitted()
         return super()._check_and_transform(X, _pandas_density_input(t), is_fit=is_fit)
 
     def _check_and_transform_X(self, X, is_fit=False):
         return super()._check_and_transform_X(_pandas_density_input(X), is_fit=is_fit)
 
-    @property
-    def _resolved_max_depth(self):
-        return sys.maxsize if self.max_depth is None else self.max_depth
-
     def _fit(self, X: pd.DataFrame, t: pd.DataFrame):
-        self.min_samples_x_ = resolve_sample_size(self.min_samples_x, len(X), "min_samples_x")
         (
             features,
             treatments,
             x_categories,
             t_categories,
         ) = _prepare_density_training_data(X, t, self.dtype_overrides)
-        estimator = self._make_backend(len(X))
-        estimator.fit(features, treatments, None)
+        features, treatments = training_frames(self, features, treatments, treatments.columns)
+        estimator = make_core(self, len(X))
+        _call_with_pyo3_panic_translation(estimator.fit, features, treatments)
+        self.min_samples_x_ = estimator.min_samples_x
         self._X_category_metadata = x_categories
         self._t_category_metadata = t_categories
-        self._t_public_names = {TARGET_PREFIX + str(name): name for name in t.columns}
+        self._t_public_names = {
+            TARGET_PREFIX + native: public
+            for native, public in zip(treatments.columns, t.columns, strict=True)
+        }
         self._t_public_categories = {}
         for name in t.columns:
             if str(name) in t_categories:
                 native = isinstance(t, PTFrame)
                 labels = t_categories[name] if native else pd.Categorical(t[name]).categories
-                self._t_public_categories[TARGET_PREFIX + str(name)] = {
+                self._t_public_categories[TARGET_PREFIX + self._target_aliases.get(str(name), str(name))] = {
                     (str(value).lower() if isinstance(value, (bool, np.bool_)) else str(value)): value
                     for value in labels
                 }
-        self.estimator_ = estimator
+        self.core_ = estimator
         self._is_fitted = True
         return self
 
@@ -100,32 +98,33 @@ class _BalancingDensityMixin(NativeDensityInputs):
 
     def _predict_density(self, X: pd.DataFrame, t: pd.DataFrame) -> np.ndarray:
         features, treatments = self._prepare_prediction_frames(X, t)
-        values = self.estimator_.predict_density_ratio(features, treatments)
+        values = density_ratio(self.core_, query_frame(self, features), _rename(treatments, self._target_aliases))
         return np.asarray(values, dtype=float).reshape(-1, 1)
 
     def predict_marginal(self, X, *, over, reference, reference_sample_weights=None):
         """Return normalized treatment laws for the supplied covariate reference."""
-        self._check_backend_fitted()
+        self._check_core_fitted()
+        over = marginal_features(self, X, over)
         full, groups, query_groups, _ = prepare_reference(X, over, reference, reference_sample_weights)
         features = _prepare_density_feature_prediction_data(full, self._X_category_metadata)
-        batch = self.estimator_.predict_distribution(features).weighted_mixture(groups, query_groups)
-        return TreatmentDistributions(batch, self._t_category_metadata)
+        batch = conditional_batch(self.core_, query_frame(self, features)).weighted_mixture(groups, query_groups)
+        return TreatmentDistributions(public_distributions(self, batch), self._t_category_metadata)
 
     def predict_proba(self, X: pd.DataFrame):
         """Return one piecewise density-ratio distribution per feature row."""
-        self._check_backend_fitted()
+        self._check_core_fitted()
         X = self._check_and_transform_X(X, is_fit=False)
         features = _prepare_density_feature_prediction_data(
             X, self._X_category_metadata
         )
         return [
             PiecewiseDistribution(law, self._t_public_names, self._t_public_categories)
-            for law in self.estimator_.predict_proba(features)
+            for law in row_distributions(self.core_, query_frame(self, features))
         ]
 
 
 class BalancingPartitionTreeDensity(
-    PartitionArtifactMixin, _BalancingDensityMixin, BaseDensityEstimator
+    _BalancingDensityMixin, BaseDensityEstimator
 ):
     """Stabilized density ratio estimated with one balancing partition tree.
 
@@ -161,9 +160,6 @@ class BalancingPartitionTreeDensity(
     """
 
     _core_type = core.BalancingPartitionTree
-
-    _artifact_adapter = "skcausal.balancing.tree.density"
-    _artifact_backend = "estimator_"
 
     _tags = _DENSITY_TAGS
 
@@ -216,42 +212,13 @@ class BalancingPartitionTreeDensity(
         self.y_max_bins = y_max_bins
         super().__init__()
 
-    def _make_backend(self, n_samples):
-        return PyBalancingPartitionTree(
-            max_exploration_rounds=self.max_exploration_rounds,
-            min_samples_xy=resolve_sample_size(self.min_samples_xy, n_samples, "min_samples_xy"),
-            min_gain=self.min_gain,
-            max_depth=self._resolved_max_depth,
-            max_leaves=self.max_leaves,
-            split_selection=self.split_selection,
-            max_x_splits=resolve_split_limit(self.max_x_splits, n_samples, "max_x_splits"),
-            max_y_splits=resolve_split_limit(self.max_y_splits, n_samples, "max_y_splits"),
-            n_jobs=self.n_jobs,
-            min_samples_x=self.min_samples_x_,
-            min_samples_y=resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y"),
-            min_samples_split=resolve_sample_size(
-                self.min_samples_split, n_samples, "min_samples_split"
-            ),
-            loss=self.loss,
-            row_subsampling_per_tree=resolve_sample_size(
-                self.row_subsampling_per_tree, n_samples, "row_subsampling_per_tree", fraction=True
-            ),
-            row_subsampling_per_tree_with_replacement=self.row_subsampling_per_tree_with_replacement,
-            col_subsample_per_node=self.col_subsample_per_node,
-            max_candidate_split_points=self.max_candidate_split_points,
-            seed=self.random_state,
-            x_max_bins=self.x_max_bins,
-            y_max_bins=self.y_max_bins,
-            normalization=self.normalization,
-        )
-
     @classmethod
     def get_test_params(cls, parameter_set="default"):
         return [{"max_leaves": 4, "random_state": 0}]
 
 
 class BalancingPartitionForestDensity(
-    PartitionArtifactMixin, _BalancingDensityMixin, BaseDensityEstimator
+    _BalancingDensityMixin, BaseDensityEstimator
 ):
     """Stabilized density ratio estimated by a balancing partition forest.
 
@@ -301,9 +268,6 @@ class BalancingPartitionForestDensity(
     """
 
     _core_type = core.BalancingPartitionForest
-
-    _artifact_adapter = "skcausal.balancing.forest.density"
-    _artifact_backend = "estimator_"
 
     _tags = _DENSITY_TAGS
 
@@ -359,37 +323,6 @@ class BalancingPartitionForestDensity(
         self.mean = mean
         self.y_max_bins = y_max_bins
         super().__init__()
-
-    def _make_backend(self, n_samples):
-        return PyBalancingPartitionForest(
-            n_estimators=self.n_estimators,
-            max_exploration_rounds=self.max_exploration_rounds,
-            min_samples_xy=resolve_sample_size(self.min_samples_xy, n_samples, "min_samples_xy"),
-            min_gain=self.min_gain,
-            max_depth=self._resolved_max_depth,
-            max_leaves=self.max_leaves,
-            split_selection=self.split_selection,
-            max_x_splits=resolve_split_limit(self.max_x_splits, n_samples, "max_x_splits"),
-            max_y_splits=resolve_split_limit(self.max_y_splits, n_samples, "max_y_splits"),
-            n_jobs=self.n_jobs,
-            min_samples_x=self.min_samples_x_,
-            min_samples_y=resolve_sample_size(self.min_samples_y, n_samples, "min_samples_y"),
-            min_samples_split=resolve_sample_size(
-                self.min_samples_split, n_samples, "min_samples_split"
-            ),
-            loss=self.loss,
-            row_subsampling_per_tree=resolve_sample_size(
-                self.row_subsampling_per_tree, n_samples, "row_subsampling_per_tree", fraction=True
-            ),
-            row_subsampling_per_tree_with_replacement=self.row_subsampling_per_tree_with_replacement,
-            col_subsample_per_node=self.col_subsample_per_node,
-            max_candidate_split_points=self.max_candidate_split_points,
-            seed=self.random_state,
-            x_max_bins=self.x_max_bins,
-            y_max_bins=self.y_max_bins,
-            normalization=self.normalization,
-            mean=self.mean,
-        )
 
     @classmethod
     def get_test_params(cls, parameter_set="default"):

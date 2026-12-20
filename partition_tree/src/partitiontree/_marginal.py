@@ -156,9 +156,10 @@ class ReferenceClassifierMixin:
 
 class ReferenceRegressorMixin:
     def _reference_law(self, full):
+        from partitiontree._adapter import public_distributions
         from partitiontree.core._operations import conditional_batch
 
-        return conditional_batch(self.core_, self._features(full))
+        return public_distributions(self, conditional_batch(self.core_, self._features(full)))
 
     def predict_marginal(self, X, *, over, reference, reference_sample_weights=None):
         """Return conditional laws averaged within matching reference groups."""

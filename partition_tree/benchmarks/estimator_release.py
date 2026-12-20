@@ -129,10 +129,7 @@ def run(family, mode, rows, queries):
     }
     result["fit_ms"], _ = timed(lambda: model.fit(X, training_target), 1)
     result["fit_peak_mib"] = peak_mib()
-    if family.startswith("balancing"):
-        result["rust_bytes"] = len(model.estimator_.__getstate__())
-    else:
-        result["rust_bytes"] = artifact_size(model.core_)
+    result["rust_bytes"] = artifact_size(model.core_)
     result["pickle_bytes"] = len(pickle.dumps(model, protocol=5))
     if family == "flow":
         result["validation_scores"] = sum(map(len, model.validation_losses_))

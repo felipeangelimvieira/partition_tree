@@ -5,7 +5,8 @@ from partitiontree import core
 from partitiontree.skpro._frame import FrameRegressor
 
 from partitiontree._adapter import (
-    fit_transaction, make_core, marginal_features, mean_frame, prepare_query, query_frame, training_frames,
+    fit_transaction, make_core, marginal_features, mean_frame, prepare_query,
+    public_leaf_info, query_frame, training_frames,
 )
 from partitiontree.core import _operations as operations
 from partitiontree.core._operations import _call_with_pyo3_panic_translation
@@ -237,7 +238,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
     def get_leaves_info(self):
         """Return the fitted tree's leaf descriptions."""
         self.check_is_fitted()
-        return operations.leaf_info(self.core_)
+        return public_leaf_info(self)
 
     def get_feature_importances(self, normalize: bool = True) -> dict:
         """Return feature scores ordered by cumulative split gain."""

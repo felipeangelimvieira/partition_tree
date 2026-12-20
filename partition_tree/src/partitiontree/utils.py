@@ -397,9 +397,8 @@ def _prepare_regression_training_data(X, y, dtype_overrides=None):
         features = PTFrame(prepared)
 
     resolved = _resolve_dtype_overrides(dtype_overrides, prepared, y_df, target_input_names)
-    if not isinstance(X, PTFrame):
-        resolved = _feature_domains(features, resolved)
-    features = _apply_frame_domains(features, resolved)
+    feature_domains = resolved if isinstance(X, PTFrame) else _feature_domains(features, resolved)
+    features = _apply_frame_domains(features, feature_domains)
     targets = _apply_frame_domains(targets, resolved)
     return features, targets, y_columns, categories
 
