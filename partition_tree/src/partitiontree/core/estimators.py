@@ -8,10 +8,26 @@ from pyo3_partition_tree import PTFrame
 from .base import BasePartitionEstimator, _WeightedEstimator
 
 
+def _outcome_tags(backend):
+    """Expose Rust capabilities as copyable, deterministic skbase tags."""
+    capabilities = backend.capabilities
+    return {
+        "capability:target_domains": sorted(capabilities.target_domains),
+        "capability:outcome_forms": sorted(form.value for form in capabilities.outcomes),
+    }
+
+
+_BALANCING_TAGS = {
+    "capability:unconditional": False,
+    "distribution:reference": "empirical",
+}
+
+
 class PartitionTree(_WeightedEstimator):
     """Estimate a joint outcome distribution with a partition tree."""
 
     _native_estimator = native.PyPartitionTree
+    _tags = _outcome_tags(_native_estimator)
 
     def __init__(
         self,
@@ -70,6 +86,7 @@ class PartitionForest(_WeightedEstimator):
     """Average the conditional distributions from a forest of partition trees."""
 
     _native_estimator = native.PyPartitionForest
+    _tags = _outcome_tags(_native_estimator)
 
     def __init__(
         self,
@@ -130,7 +147,7 @@ class BalancingPartitionTree(_WeightedEstimator):
     """Estimate conditional probabilities relative to the empirical target marginal."""
 
     _native_estimator = native.PyBalancingPartitionTree
-    _empirical = True
+    _tags = {**_outcome_tags(_native_estimator), **_BALANCING_TAGS}
 
     def __init__(
         self,
@@ -189,7 +206,7 @@ class BalancingPartitionForest(_WeightedEstimator):
     """Average normalized balancing tree predictions over a shared outcome reference."""
 
     _native_estimator = native.PyBalancingPartitionForest
-    _empirical = True
+    _tags = {**_outcome_tags(_native_estimator), **_BALANCING_TAGS}
 
     def __init__(
         self,
@@ -252,7 +269,7 @@ class FlowPartitionTree(BasePartitionEstimator):
     """Fit a flow to one continuous outcome, optionally recorded on a grid."""
 
     _native_estimator = native.PyFlowPartitionTree
-    _tags = {"capability:multioutput": False}
+    _tags = {**_outcome_tags(_native_estimator), "capability:external_validation": True}
 
     def __init__(
         self,

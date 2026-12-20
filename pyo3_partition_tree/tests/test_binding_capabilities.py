@@ -16,6 +16,12 @@ def test_binding_capabilities_match_fit(cls):
     model = cls(**({'n_rounds': 2, 'n_members': 1, 'seed': 7}
                    if cls is pt.PyFlowPartitionTree else {}))
     forms = frozenset({pt.OutcomeForm.POINT, pt.OutcomeForm.QUANTIZED_INTERVAL})
+    domains = frozenset({'continuous'} if cls is pt.PyFlowPartitionTree
+                        else {'continuous', 'integer', 'categorical'})
+    assert isinstance(cls.capabilities.target_domains, frozenset)
+    assert cls.capabilities.target_domains == model.capabilities.target_domains == domains
+    with pytest.raises(AttributeError):
+        model.capabilities.target_domains = frozenset()
     assert isinstance(model.capabilities.outcomes, frozenset)
     assert cls.capabilities.outcomes == model.capabilities.outcomes == forms
     for form in (pt.OutcomeForm.POINT, pt.OutcomeForm.QUANTIZED_INTERVAL,
@@ -30,7 +36,10 @@ def test_binding_capabilities_match_fit(cls):
             cls._validate_outcomes(frame, role=role)
     x = pt.PTFrame({'x': [float(i) for i in range(24)]})
     y = pt.PTFrame({'temperature': [0., 1., 2.] * 8})
+    assert y.schema['temperature'].outcome_form == pt.OutcomeForm.POINT
     grid = y.quantize({'temperature': 1.})
+    assert grid.schema['temperature'].outcome_form == pt.OutcomeForm.QUANTIZED_INTERVAL
+    assert frame.schema['temperature'].outcome_form == pt.OutcomeForm.EXPLICIT_INTERVAL
     model.fit(x, grid)
     assert model.capabilities.outcomes == forms
     before = model.predict_proba(x)[0].mean()
@@ -58,3 +67,9 @@ def test_stored_distribution_is_rejected_through_fit(quantized):
     for cls in BINDINGS:
         with pytest.raises(ValueError, match='law.*distribution'):
             cls().fit(x, stored)
+
+
+@pytest.mark.parametrize('name', ['point', 'quantized_interval', 'explicit_interval',
+                                  'class_set', 'distribution'])
+def test_outcome_form_value(name):
+    assert getattr(pt.OutcomeForm, name.upper()).value == name

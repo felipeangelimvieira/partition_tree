@@ -1,4 +1,4 @@
-use crate::{PTFrame, frame::FieldSemantics};
+use crate::{PTFrame, dataset_view::LogicalDType, frame::FieldSemantics};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutcomeForm {
@@ -23,7 +23,16 @@ impl std::fmt::Display for OutcomeForm {
 
 pub trait EstimatorCapabilities {
     const NAME: &'static str;
+    const TARGET_DOMAINS: &'static [LogicalDType] = &[
+        LogicalDType::Continuous,
+        LogicalDType::Integer,
+        LogicalDType::Categorical,
+    ];
     const SUPPORTED_OUTCOMES: &'static [OutcomeForm];
+
+    fn supports_target_domain(dtype: LogicalDType) -> bool {
+        Self::TARGET_DOMAINS.contains(&dtype.domain())
+    }
 
     fn supports(form: OutcomeForm) -> bool {
         Self::SUPPORTED_OUTCOMES.contains(&form)

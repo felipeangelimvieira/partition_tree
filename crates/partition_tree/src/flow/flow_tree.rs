@@ -312,6 +312,7 @@ impl crate::PredictDistribution for FlowPartitionTree {
 
 impl EstimatorCapabilities for FlowPartitionTree {
     const NAME: &'static str = "FlowPartitionTree";
+    const TARGET_DOMAINS: &'static [LogicalDType] = &[LogicalDType::Continuous];
     const SUPPORTED_OUTCOMES: &'static [OutcomeForm] =
         &[OutcomeForm::Point, OutcomeForm::QuantizedInterval];
 }
@@ -971,10 +972,7 @@ fn numeric_flow_outcomes(
         .map_err(|error| FitError::InvalidInput(format!("Flow target: {error}")))?;
     let column = view.columns()[0];
     let dtype = column.logical_dtype();
-    if !matches!(
-        dtype,
-        LogicalDType::Continuous | LogicalDType::QuantizedContinuous(_)
-    ) {
+    if !FlowPartitionTree::supports_target_domain(dtype) {
         return Err(FitError::InvalidInput(format!(
             "flow target logical dtype must be Continuous or QuantizedContinuous; got {dtype:?}"
         )));
