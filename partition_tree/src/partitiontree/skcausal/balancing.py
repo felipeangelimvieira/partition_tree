@@ -1,6 +1,7 @@
 """Stabilized treatment-density estimators backed by balancing trees and forests."""
 
 import sys
+from partitiontree import core
 from partitiontree import PTFrame, TARGET_PREFIX
 from partitiontree.skcausal._native_input import NativeDensityInputs
 from partitiontree._distribution import PiecewiseDistribution, TreatmentDistributions
@@ -159,7 +160,7 @@ class BalancingPartitionTreeDensity(
     fraction, with a minimum of one row.
     """
 
-    _native_estimator = PyBalancingPartitionTree
+    _core_type = core.BalancingPartitionTree
 
     _artifact_adapter = "skcausal.balancing.tree.density"
     _artifact_backend = "estimator_"
@@ -299,7 +300,7 @@ class BalancingPartitionForestDensity(
     fraction, with a minimum of one row.
     """
 
-    _native_estimator = PyBalancingPartitionForest
+    _core_type = core.BalancingPartitionForest
 
     _artifact_adapter = "skcausal.balancing.forest.density"
     _artifact_backend = "estimator_"

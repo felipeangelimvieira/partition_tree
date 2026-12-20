@@ -1,0 +1,84 @@
+"""Shared behavior of framework adapters and their fitted native estimators."""
+
+import pickle
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.base import clone
+
+import partitiontree as pt
+from partitiontree import sklearn
+
+
+@pytest.mark.parametrize("cls,core_type", [
+    (sklearn.PartitionTreeRegressor, pt.PartitionTree),
+    (sklearn.PartitionForestRegressor, pt.PartitionForest),
+])
+@pytest.mark.parametrize("outputs", [1, 2])
+def test_sklearn_regression_matches_core(cls, core_type, outputs):
+    X = pd.DataFrame({"distance": np.arange(32, dtype=float)})
+    y = pd.DataFrame({"hours": np.tile([2., 3., 5., 7.], 8)})
+    if outputs == 2:
+        y["cost"] = 10. - y.hours
+    model = cls(max_leaves=4, random_state=7, dtype_overrides=None).fit(X, y)
+    assert isinstance(model.core_, core_type)
+    assert model.core_.seed == 7
+    expected_keys = set(model.get_params(deep=False)) - {"dtype_overrides", "random_state"}
+    assert set(model.core_.get_params(deep=False)) == expected_keys | {"seed"}
+    query = X.iloc[[4, 1, 4]]
+    forecast = model.core_.predict(pt.PTFrame(query))
+    expected = forecast.mean().select(list(y)).to_arrow().to_pandas().to_numpy()
+    np.testing.assert_allclose(model.predict(query), expected.ravel() if outputs == 1 else expected)
+    assert clone(model).get_params() == model.get_params()
+
+
+def test_regression_refit_is_atomic():
+    X = pd.DataFrame({"x": np.arange(32.)})
+    model = sklearn.PartitionTreeRegressor().fit(X, X.x)
+    fitted = model.core_
+    expected = model.predict(X)
+    with pytest.raises(ValueError, match="constant"):
+        model.fit(X.rename(columns={"x": "other"}), np.ones(len(X)))
+    assert model.core_ is fitted
+    np.testing.assert_allclose(model.predict(X), expected)
+
+
+def test_prediction_uses_fitted_feature_domains():
+    X = pd.DataFrame({"count": np.arange(32.), "grid": np.arange(32.) / 2, "id": np.arange(32)})
+    model = sklearn.PartitionTreeRegressor(dtype_overrides={
+        "count": pt.Domain.integer(), "grid": pt.Domain.quantized_continuous(.5),
+    }).fit(X, (X["count"] ** 2).rename("cost"))
+    fields = model.core_.feature_schema_
+    assert fields["count"].domain.kind == "integer"
+    assert fields["grid"].resolution == .5
+    assert fields["id"].domain.kind == "continuous"
+    np.testing.assert_allclose(model.predict(X), model.predict(X.iloc[:, ::-1]))
+    np.testing.assert_allclose(model.predict(X), model.predict(pt.PTFrame(X)))
+    with pytest.raises(ValueError, match="incompatible"):
+        model.predict(pt.PTFrame(X, schema={"grid": pt.Domain.continuous()}))
+
+
+def test_prediction_result_keys_as_training_names():
+    X = pd.DataFrame({"query_id": np.arange(24.), "_query_id": np.arange(24.) ** 2})
+    y = pd.DataFrame({"draw": X.query_id + 1., "query_id": X.query_id - 1.})
+    model = sklearn.PartitionTreeRegressor(random_state=7).fit(X, y)
+    plain = sklearn.PartitionTreeRegressor(random_state=7).fit(
+        X.set_axis(["a", "b"], axis=1), y.set_axis(["c", "d"], axis=1)
+    )
+    np.testing.assert_allclose(pickle.loads(pickle.dumps(model)).predict(X),
+                               plain.predict(X.set_axis(["a", "b"], axis=1)))
+
+def test_named_series_and_reserved_feature_in_marginals():
+    X = pd.DataFrame({"query_id": np.arange(32.), "b": np.tile([0., 1.], 16)})
+    model = sklearn.PartitionTreeRegressor(dtype_overrides={"b": pt.Domain.integer()})
+    model.fit(X, X.query_id.rename("hours"))
+    assert list(model.core_.target_schema_) == ["hours"]
+    explicit = pt.PTFrame(X[["b"]], schema={"b": pt.Domain.continuous()})
+    with pytest.raises(ValueError, match="incompatible"):
+        model.predict_marginal(explicit, over=["query_id"], reference=X)
+    with pytest.raises(ValueError, match="fitted feature"):
+        model.predict_marginal(X[["b"]], over=["_query_id"])
+    with pytest.raises(ValueError, match="fitted feature"):
+        model.predict_marginal(X[["query_id"]].rename(columns={"query_id": "_query_id"}), over=["b"])
+    assert len(model.predict_marginal(X[["b"]], over=["query_id"]).means()[0]) == len(X)

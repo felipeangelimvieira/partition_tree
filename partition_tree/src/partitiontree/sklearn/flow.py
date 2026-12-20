@@ -30,6 +30,7 @@ from ..utils import (
 )
 
 
+from partitiontree import core
 from partitiontree._marginal import ReferenceRegressorMixin
 from partitiontree._sample_sizes import resolve_sample_size
 
@@ -44,7 +45,7 @@ class FlowPartitionTreeRegressor(ReferenceRegressorMixin, FlowArtifactMixin, Reg
     a quantized outcome lattice. Fitted layer diagnostics are member-major.
     """
 
-    _native_estimator = PyFlowPartitionTree
+    _core_type = core.FlowPartitionTree
 
     _artifact_adapter = "sklearn.flow.regressor"
     _artifact_backend = "partition_tree_"

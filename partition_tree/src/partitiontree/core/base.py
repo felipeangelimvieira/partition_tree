@@ -99,10 +99,14 @@ class BasePartitionEstimator(BaseEstimator):
         self.check_is_fitted()
         return self._snapshot.targets
 
+    @classmethod
+    def _validate_outcomes(cls, frame, *, role="target"):
+        cls._native_estimator._validate_outcomes(frame, role=role)
+
     def _fit_frames(self, X, Y, *, X_val=None, Y_val=None, **fit_args):
         _require_frame(X, "X")
         _require_frame(Y, "Y")
-        self._native_estimator._validate_outcomes(Y)
+        self._validate_outcomes(Y)
         if len(X) != len(Y):
             raise ValueError("X and Y must have the same row count")
         for name in X.column_names + Y.column_names:
@@ -122,7 +126,7 @@ class BasePartitionEstimator(BaseEstimator):
         if X_val is not None:
             _require_frame(X_val, "X_val")
             _require_frame(Y_val, "Y_val")
-            self._native_estimator._validate_outcomes(Y_val, role="validation target")
+            self._validate_outcomes(Y_val, role="validation target")
             if len(X_val) != len(Y_val):
                 raise ValueError("X_val and Y_val must have the same row count")
             fit_args["X_val"] = _align(X_val, X.schema, "X_val")

@@ -157,9 +157,7 @@ def test_partition_tree_regressor_auto_dtype_override_detects_quantized_resoluti
     )
 
     model.fit(X, y)
-    root_partitions = model.partition_tree_.get_nodes_info()[0]["partitions"]
-    assert root_partitions["x1"]["type"] == "quantized_continuous"
-    assert root_partitions["x1"]["resolution"] == pytest.approx(0.25)
+    assert model.core_.feature_schema_["x1"].resolution == pytest.approx(0.25)
 
 
 def test_partition_tree_regressor_auto_dtype_override_falls_back_to_continuous():
@@ -178,8 +176,9 @@ def test_partition_tree_regressor_auto_dtype_override_falls_back_to_continuous()
     )
 
     model.fit(X, y)
-    root_partitions = model.partition_tree_.get_nodes_info()[0]["partitions"]
-    assert root_partitions["x1"]["type"] == "continuous"
+    field = model.core_.feature_schema_["x1"]
+    assert field.domain.kind == "continuous"
+    assert field.resolution is None
 
 
 def test_partition_forest_regressor_auto_dtype_override_detects_quantized_resolution():
@@ -200,9 +199,7 @@ def test_partition_forest_regressor_auto_dtype_override_detects_quantized_resolu
     )
 
     model.fit(X, y)
-    nodes = model.partition_tree_.get_nodes_info()
-    assert nodes[0][0]["partitions"]["x1"]["type"] == "quantized_continuous"
-    assert nodes[0][0]["partitions"]["x1"]["resolution"] == pytest.approx(0.5)
+    assert model.core_.feature_schema_["x1"].resolution == pytest.approx(0.5)
 
 
 def test_max_candidate_split_points_zero_prevents_sklearn_tree_and_forest_splits():
@@ -228,5 +225,6 @@ def test_max_candidate_split_points_zero_prevents_sklearn_tree_and_forest_splits
 
     assert tree.get_params()["max_candidate_split_points"] == 0
     assert forest.get_params()["max_candidate_split_points"] == 0
-    assert tree.partition_tree_.get_split_history() == []
-    assert all(history == [] for history in forest.partition_tree_.get_split_history())
+    for model in (tree, forest):
+        assert model.core_.max_candidate_split_points == 0
+        assert np.ptp(model.predict(X)) == 0.

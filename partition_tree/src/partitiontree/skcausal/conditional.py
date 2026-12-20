@@ -1,11 +1,11 @@
 """Conditional treatment densities backed by partition estimators."""
 
-from pyo3_partition_tree import PyFlowPartitionTree, PyPartitionForest, PyPartitionTree
 import numpy as np
 from sklearn.base import clone
 from skcausal.density.base import BaseDensityEstimator
 from skcausal.density.sklearn import SklearnCategoricalDensity
 
+from partitiontree import core
 from partitiontree import PTFrame, sklearn, skpro
 from partitiontree.skcausal._native_input import NativeDensityInputs, treatment_dataframe
 from partitiontree.utils import (
@@ -104,7 +104,7 @@ class _JointTreatmentDensity(_ConditionalTreatmentDensity):
 class PartitionTreeDensity(_JointTreatmentDensity):
     """Conditional treatment density estimated by a partition tree."""
 
-    _native_estimator = PyPartitionTree
+    _core_type = core.PartitionTree
 
     _regressor = skpro.PartitionTreeRegressor
     _classifier = sklearn.PartitionTreeClassifier
@@ -113,7 +113,7 @@ class PartitionTreeDensity(_JointTreatmentDensity):
 class PartitionForestDensity(_JointTreatmentDensity):
     """Conditional treatment density estimated by a partition forest."""
 
-    _native_estimator = PyPartitionForest
+    _core_type = core.PartitionForest
 
     _regressor = skpro.PartitionForestRegressor
     _classifier = sklearn.PartitionForestClassifier
@@ -122,7 +122,7 @@ class PartitionForestDensity(_JointTreatmentDensity):
 class FlowPartitionTreeDensity(_ConditionalTreatmentDensity):
     """Conditional density of a numeric treatment estimated by Flow."""
 
-    _native_estimator = PyFlowPartitionTree
+    _core_type = core.FlowPartitionTree
 
     _tags = {"capability:t_type": ["continuous"]}
     _regressor = skpro.FlowPartitionTreeRegressor

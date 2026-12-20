@@ -253,9 +253,8 @@ def test_sklearn_regressor_pickle_round_trip_preserves_predictions() -> None:
     restored = pickle.loads(pickle.dumps(model, protocol=5))
 
     np.testing.assert_array_equal(restored.predict(query), model.predict(query))
-    state = restored.partition_tree_.__getstate__()
-    assert state[:8] == MAGIC
-    assert restored.partition_tree_.artifact_metadata()["model_kind"] == "partition_forest"
+    assert restored.core_.is_fitted
+    assert restored.core_.get_params() == model.core_.get_params()
 
 
 @pytest.mark.parametrize("factory", [_fitted_raw_partition_tree, _fitted_raw_partition_forest])
@@ -387,4 +386,7 @@ def test_adapter_split_selection_clone(framework, name):
     else:
         y = pd.DataFrame({"target": np.sin(values / 9)})
     copied.fit(x, y)
-    assert getattr(copied, copied._artifact_backend).split_selection == "uniform"
+    if framework == "sklearn" and name in ("PartitionTreeRegressor", "PartitionForestRegressor"):
+        assert copied.core_.split_selection == "uniform"
+    else:
+        assert getattr(copied, copied._artifact_backend).split_selection == "uniform"
