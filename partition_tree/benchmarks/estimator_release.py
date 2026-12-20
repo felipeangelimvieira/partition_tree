@@ -15,6 +15,7 @@ from time import perf_counter
 
 import numpy as np
 import pandas as pd
+from partitiontree.core._operations import artifact_size
 from partitiontree.skcausal import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
@@ -128,15 +129,12 @@ def run(family, mode, rows, queries):
     }
     result["fit_ms"], _ = timed(lambda: model.fit(X, training_target), 1)
     result["fit_peak_mib"] = peak_mib()
-    backend = getattr(
-        model,
-        {
-            "forest": "partition_forest_",
-            "balancing": "estimator_",
-            "balancing-forest": "estimator_",
-        }.get(family, "partition_tree_"),
-    )
-    result["rust_bytes"] = len(backend.__getstate__())
+    if family.startswith("balancing"):
+        result["rust_bytes"] = len(model.estimator_.__getstate__())
+    elif family == "flow":
+        result["rust_bytes"] = len(model.partition_tree_.__getstate__())
+    else:
+        result["rust_bytes"] = artifact_size(model.core_)
     result["pickle_bytes"] = len(pickle.dumps(model, protocol=5))
     if family == "flow":
         result["validation_scores"] = sum(map(len, model.validation_losses_))

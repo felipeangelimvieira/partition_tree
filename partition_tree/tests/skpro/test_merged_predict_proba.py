@@ -254,7 +254,7 @@ def test_merged_density_equals_average_of_covering_trees(fitted_forest_and_data)
     model, X_test_df = fitted_forest_and_data
     dist = model.predict_proba(X_test_df)
 
-    forest = model.partition_forest_
+    forest = model.core_._snapshot.backend
     import polars as pl
 
     X_pol = pl.DataFrame(X_test_df.astype(np.float64))

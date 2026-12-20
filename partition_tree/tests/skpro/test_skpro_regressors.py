@@ -218,9 +218,7 @@ def test_tree_auto_dtype_override_detects_quantized_resolution():
     )
 
     model.fit(X, y)
-    root_partitions = model.partition_tree_.get_nodes_info()[0]["partitions"]
-    assert root_partitions["x1"]["type"] == "quantized_continuous"
-    assert root_partitions["x1"]["resolution"] == pytest.approx(0.25)
+    assert model.core_.feature_schema_["x1"].resolution == pytest.approx(0.25)
 
 
 def test_forest_auto_dtype_override_detects_quantized_resolution():
@@ -241,6 +239,4 @@ def test_forest_auto_dtype_override_detects_quantized_resolution():
     )
 
     model.fit(X, y)
-    nodes = model.partition_forest_.get_nodes_info()
-    assert nodes[0][0]["partitions"]["x1"]["type"] == "quantized_continuous"
-    assert nodes[0][0]["partitions"]["x1"]["resolution"] == pytest.approx(0.5)
+    assert model.core_.feature_schema_["x1"].resolution == pytest.approx(0.5)

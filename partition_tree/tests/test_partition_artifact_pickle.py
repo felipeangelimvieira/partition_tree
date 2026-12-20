@@ -385,7 +385,7 @@ def test_adapter_split_selection_clone(framework, name):
     else:
         y = pd.DataFrame({"target": np.sin(values / 9)})
     copied.fit(x, y)
-    if framework == "sklearn" and name != "FlowPartitionTreeRegressor":
+    if framework in {"sklearn", "skpro"} and name != "FlowPartitionTreeRegressor":
         assert copied.core_.split_selection == "uniform"
     else:
         assert getattr(copied, copied._artifact_backend).split_selection == "uniform"
