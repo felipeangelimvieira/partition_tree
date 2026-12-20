@@ -260,7 +260,7 @@ def test_sklearn_flow_forwards_malformed_learning_rate_schedule_to_pyo3():
     )
 
     with pytest.raises(ValueError, match=r"learning_rate.*initial"):
-        model._build_backend()
+        model.fit(*_data(n=32))
 
 
 def test_predict_quantiles_monotone():
@@ -363,7 +363,7 @@ def test_pyo3_flow_accepts_member_configuration_and_exposes_members():
 def test_sklearn_flow_accepts_small_validation_fold():
     x, y = _data(n=70, seed=4)
     model = FlowPartitionTreeRegressor(n_rounds=2, validation_fraction=0.1, random_state=2)
-    assert any(model.fit(x, y).partition_tree_.validation_losses)
+    assert any(model.fit(x, y).validation_losses_)
 
 
 def test_sklearn_fits_fixed_width_member_ensemble():
@@ -524,8 +524,8 @@ def test_sklearn_clone_preserves_flow_validation_parameters():
     assert cloned.early_stopping_rounds == 3
     assert cloned.random_state == 13
     assert (
-        restored.partition_tree_.validation_criterion
-        == model.partition_tree_.validation_criterion
+        restored.core_.validation_criterion
+        == model.core_.validation_criterion
         == "mae"
     )
     assert restored.validation_losses_ == model.validation_losses_
@@ -576,7 +576,7 @@ def test_flow_split_gain_mode_rejects_unsupported_objective(split_gain_mode):
     )
 
     with pytest.raises(ValueError, match=r"split_gain_mode.*nll.*mise"):
-        model._build_backend()
+        model.fit(*_data(n=32))
 
 
 def test_smoothing_aware_split_gain_changes_fitted_growth():
@@ -650,7 +650,7 @@ def test_sklearn_continuous_marginal_validation_is_finite(criterion):
         random_state=73,
     ).fit(x, y)
 
-    assert model.partition_tree_.validation_criterion == criterion
+    assert model.core_.validation_criterion == criterion
     assert len(model.validation_losses_) == len(model.member_layer_counts_) == 1
     assert len(model.validation_losses_[0]) > 0
     assert model.member_layer_counts_[0] > 0

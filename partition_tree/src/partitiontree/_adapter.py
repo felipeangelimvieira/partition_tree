@@ -4,7 +4,7 @@ from contextlib import contextmanager
 import numpy as np
 
 from partitiontree import Domain, PTFrame
-from partitiontree.core import BasePartitionEstimator
+from partitiontree.core import BasePartitionEstimator, _operations as operations
 from partitiontree.core._operations import _call_with_pyo3_panic_translation
 from partitiontree._sample_sizes import resolve_sample_size, resolve_split_limit
 
@@ -21,7 +21,9 @@ def fit_transaction(adapter):
         raise
 
 
-def make_core(adapter, n_rows: int, *, weight_sum: float | None = None) -> BasePartitionEstimator:
+def make_core(
+    adapter, n_rows: int, *, weight_sum: float | None = None, external_validation: bool = False
+) -> BasePartitionEstimator:
     params = adapter.get_params(deep=False).copy()
     params.pop("dtype_overrides", None)
     params["seed"] = params.pop("random_state")
@@ -32,12 +34,19 @@ def make_core(adapter, n_rows: int, *, weight_sum: float | None = None) -> BaseP
         params["row_subsampling_per_tree"] = resolve_sample_size(
             params["row_subsampling_per_tree"], n_rows, "row_subsampling_per_tree", fraction=True
         )
-    for name in ("max_x_splits", "max_y_splits"):
-        if name in params:
-            params[name] = resolve_split_limit(params[name], n_rows if weight_sum is None else weight_sum, name)
-    for name, unlimited in (("max_depth", int(1e6)), ("max_leaves", np.iinfo(np.uintp).max)):
-        if name in params and params[name] is None:
-            params[name] = unlimited
+    if "validation_fraction" in params:
+        params["validation_fraction"] = 0.0 if external_validation else resolve_sample_size(
+            params["validation_fraction"], n_rows, "validation_fraction", fraction=True
+        )
+    else:
+        for name in ("max_x_splits", "max_y_splits"):
+            params[name] = resolve_split_limit(
+                params[name], n_rows if weight_sum is None else weight_sum, name
+            )
+        if params["max_leaves"] is None:
+            params["max_leaves"] = np.iinfo(np.uintp).max
+    if params["max_depth"] is None:
+        params["max_depth"] = int(1e6)
     return adapter._core_type(**params)
 
 
@@ -82,6 +91,8 @@ def _aliases(names, reserved):
 
 def _rename(frame, aliases):
     for name, alias in aliases.items():
+        if alias in frame.columns:
+            raise ValueError(f"Expected fitted field {name!r}, received {alias!r}")
         if name in frame.columns:
             frame = frame.rename(name, alias)
     return frame
@@ -107,9 +118,6 @@ def feature_fields(adapter):
 
 
 def query_frame(adapter, features):
-    for alias in adapter._feature_aliases.values():
-        if alias in features.columns:
-            raise ValueError(f"Unknown fitted feature {alias!r}")
     features = prepare_query(features, feature_fields(adapter))
     return _rename(features, adapter._feature_aliases)
 
@@ -133,3 +141,81 @@ def mean_frame(core, features):
     prediction = core.predict(features)
     means = _call_with_pyo3_panic_translation(prediction.mean)
     return means.select(list(core.target_schema_))
+
+
+def fit_flow(adapter, X, y, X_val, y_val, dtype_overrides):
+    from pyo3_partition_tree import TARGET_PREFIX
+    from partitiontree.utils import (
+        _prepare_regression_training_data, _prepare_regression_validation_data,
+        _target_override_names,
+    )
+
+    features, targets, columns, categories = _prepare_regression_training_data(
+        X, y, dtype_overrides
+    )
+    names = _target_override_names(y, columns)
+    features, targets = training_frames(adapter, features, targets, names)
+    validation = {}
+    if X_val is not None or y_val is not None:
+        if isinstance(y_val, PTFrame):
+            y_val = _rename(y_val, adapter._target_aliases)
+        vx, vy = _prepare_regression_validation_data(X_val, y_val, targets, categories)
+        vx = prepare_query(_rename(vx, adapter._feature_aliases), features.schema)
+        validation = {"X_val": vx, "Y_val": vy}
+    candidate = make_core(adapter, features.height, external_validation=bool(validation))
+    _call_with_pyo3_panic_translation(candidate.fit, features, targets, **validation)
+    adapter.core_ = candidate
+    adapter._y_columns = columns
+    adapter._categorical_metadata = categories
+    adapter._public_target_names = {
+        key: public for native, public in zip(targets.columns, names, strict=True)
+        for key in (native, TARGET_PREFIX + native)
+    }
+    adapter._refresh_diagnostics()
+    return adapter
+
+
+class FlowAdapterMixin:
+    """Shared fitted diagnostics and paired scores for Flow regressors."""
+
+    def _refresh_diagnostics(self):
+        for name in ("quantized_resolution_", "quantized_domain_indices_", "domain_"):
+            self.__dict__.pop(name, None)
+        self.__dict__.update(operations.flow_diagnostics(self.core_))
+
+    def __getstate__(self):
+        state = super().__getstate__().copy()
+        # Per-round histories are already in the production model artifact.
+        for key in ("learning_rates_", "split_counts_", "validation_losses_"):
+            state.pop(key, None)
+        return state
+
+    def __setstate__(self, state):
+        restore = getattr(super(), "__setstate__", None)
+        if restore is None:
+            self.__dict__.update(state)
+        else:
+            restore(state)
+        if hasattr(self, "core_"):
+            self._refresh_diagnostics()
+
+    def _predict_paired(self, X, values, operation):
+        features = self._features(X)
+        values = np.asarray(values, dtype=np.float64)
+        if values.ndim != 1 or values.shape[0] != len(features):
+            raise ValueError(
+                f"Flow requires one value per query row, got {len(features)} rows and shape {values.shape}"
+            )
+        return operation(self.core_, features, values.tolist())
+
+    def predict_log_prob(self, X, y):
+        """Return the paired log probability mass or density."""
+        return self._predict_paired(X, y, operations.flow_log_prob)
+
+    def predict_pdf(self, X, y):
+        """Return the paired conditional density."""
+        return self._predict_paired(X, y, operations.flow_pdf)
+
+    def predict_pmf(self, X, y):
+        """Return the paired conditional probability mass."""
+        return self._predict_paired(X, y, operations.flow_pmf)

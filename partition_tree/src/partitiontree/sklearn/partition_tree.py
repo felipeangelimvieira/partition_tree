@@ -17,7 +17,7 @@ from partitiontree._adapter import (
     fit_transaction, make_core, marginal_features, mean_frame, query_frame, training_frames,
 )
 from partitiontree.core._operations import (
-    _call_with_pyo3_panic_translation, apply_x, apply_xy, conditional_batch, leaf_info,
+    _call_with_pyo3_panic_translation, apply_x, apply_xy, leaf_info,
     marginal_batch, row_distributions,
 )
 from partitiontree._marginal import ReferenceClassifierMixin, ReferenceRegressorMixin
@@ -374,9 +374,6 @@ class _OrdinaryRegressor(ReferenceRegressorMixin, RegressorMixin, BaseEstimator)
         )
         values = mean_frame(self.core_, self._features(X)).to_arrow().to_pandas().values
         return values[:, 0] if len(self._y_columns) == 1 else values
-
-    def _reference_law(self, full):
-        return conditional_batch(self.core_, self._features(full))
 
     def predict_marginal(self, X, *, over, reference=None, reference_sample_weights=None):
         """Return a row-aligned native batch of conditional target distributions.

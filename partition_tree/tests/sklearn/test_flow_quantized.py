@@ -142,7 +142,7 @@ def test_quantized_validation_histories_are_finite_and_member_major(criterion):
         dtype_overrides={"target": Domain.quantized_continuous(0.5)},
     ).fit(x, y)
 
-    assert model.partition_tree_.validation_criterion == criterion
+    assert model.core_.validation_criterion == criterion
     assert len(model.validation_losses_) == len(model.member_layer_counts_) == 5
     assert len(set(model.member_layer_counts_)) > 1
     assert all(
@@ -212,7 +212,7 @@ def test_failed_refit_preserves_fitted_wrapper_state():
     ).fit(x, y)
     query = x.iloc[:3]
     paired = y["outcome"].iloc[:3].to_numpy()
-    backend = model.partition_tree_
+    fitted_core = model.core_
     before_predictions = model.predict(query)
     before_pmf = model.predict_pmf(query, paired)
     before_distributions = model.predict_proba(query)
@@ -240,7 +240,7 @@ def test_failed_refit_preserves_fitted_wrapper_state():
     with pytest.raises(ValueError, match="outside the quantized i64 range"):
         model.fit(refit_x, refit_y)
 
-    assert model.partition_tree_ is backend
+    assert model.core_ is fitted_core
     assert (model.n_features_in_, model.feature_names_in_.tolist()) == (
         before_schema[0],
         before_schema[1].tolist(),
@@ -274,7 +274,7 @@ def test_failed_first_fit_leaves_no_sklearn_fitted_attributes():
         model.fit(x, y)
 
     for attribute in (
-        "partition_tree_",
+        "core_",
         "target_kind_",
         "quantized_resolution_",
         "quantized_domain_indices_",
