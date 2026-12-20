@@ -17,14 +17,14 @@ pub struct PyField {
 #[pymethods]
 impl PyField {
     #[getter]
+    fn outcome_form(&self) -> crate::PyOutcomeForm {
+        self.semantics.outcome_form().into()
+    }
+
+    #[getter]
     fn domain(&self) -> Option<crate::Domain> {
         self.semantics.domain.map(|inner| crate::Domain {
-            inner: match inner {
-                partition_tree::dataset_view::LogicalDType::QuantizedContinuous(_) => {
-                    partition_tree::dataset_view::LogicalDType::Continuous
-                }
-                other => other,
-            },
+            inner: inner.domain(),
         })
     }
     #[getter]

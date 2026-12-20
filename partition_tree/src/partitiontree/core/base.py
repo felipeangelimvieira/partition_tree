@@ -48,12 +48,18 @@ class _FittedSnapshot:
 class BasePartitionEstimator(BaseEstimator):
     """Base class for native estimators of conditional outcome distributions."""
 
-    _tags = {"capability:multioutput": True}
-    _empirical = False
+    _tags = {
+        "capability:multioutput": False,
+        "capability:sample_weights": False,
+        "capability:external_validation": False,
+        "capability:unconditional": True,
+        "capability:missing_features": True,
+        "distribution:reference": "product",
+    }
 
     @property
     def capabilities(self):
-        """Rust-declared outcome forms, available before fitting."""
+        """Rust-declared target domains and observation forms, available before fitting."""
         return self._native_estimator.capabilities
 
     def supports(self, form):
@@ -103,9 +109,10 @@ class BasePartitionEstimator(BaseEstimator):
             params["validation_fraction"] = 0.
         backend = self._native_estimator(**params)
         backend.fit(X, Y, **fit_args)
+        empirical = self.get_class_tag("distribution:reference") == "empirical"
         self._snapshot = _FittedSnapshot(
-            backend, X.schema, Y.schema, _output_schema(Y.schema, self._empirical),
-            direct_mean=not self._empirical,
+            backend, X.schema, Y.schema, _output_schema(Y.schema, empirical),
+            direct_mean=not empirical,
         )
         self._is_fitted = True
         return self
@@ -117,6 +124,8 @@ class BasePartitionEstimator(BaseEstimator):
 
 
 class _WeightedEstimator(BasePartitionEstimator):
+    _tags = {"capability:multioutput": True, "capability:sample_weights": True}
+
     def fit(self, X: PTFrame, Y: PTFrame, *, sample_weights=None) -> Self:
         """Fit paired feature and outcome frames with optional row weights."""
         return self._fit_frames(X, Y, sample_weights=sample_weights)

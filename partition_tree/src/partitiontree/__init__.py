@@ -6,6 +6,7 @@ from partitiontree.core import (
     FlowPartitionTree,
     PartitionForest,
     PartitionTree,
+    all_estimators,
 )
 from partitiontree.distribution import Distribution
 from partitiontree.events import field
@@ -15,7 +16,7 @@ TARGET_COLUMN = "target"
 __all__ = [
     "OutcomeForm", "Domain", "Interval", "PTFrame", "TARGET_COLUMN", "TARGET_PREFIX",
     "PartitionTree", "PartitionForest", "BalancingPartitionTree",
-    "BalancingPartitionForest", "FlowPartitionTree", "Distribution", "field",
+    "BalancingPartitionForest", "FlowPartitionTree", "Distribution", "field", "all_estimators",
 ]
 
 

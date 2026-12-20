@@ -197,6 +197,14 @@ pub enum LogicalDType {
 }
 
 impl LogicalDType {
+    /// The variable's domain, independent of the measurement grid.
+    pub fn domain(self) -> Self {
+        match self {
+            Self::QuantizedContinuous(_) => Self::Continuous,
+            other => other,
+        }
+    }
+
     pub fn kind(self) -> LogicalDTypeKind {
         match self {
             Self::Continuous => LogicalDTypeKind::Continuous,

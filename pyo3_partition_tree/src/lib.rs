@@ -49,6 +49,20 @@ pub enum PyOutcomeForm {
     Distribution,
 }
 
+#[pymethods]
+impl PyOutcomeForm {
+    #[getter]
+    fn value(&self) -> &'static str {
+        match self {
+            Self::Point => "point",
+            Self::QuantizedInterval => "quantized_interval",
+            Self::ExplicitInterval => "explicit_interval",
+            Self::ClassSet => "class_set",
+            Self::Distribution => "distribution",
+        }
+    }
+}
+
 impl From<OutcomeForm> for PyOutcomeForm {
     fn from(form: OutcomeForm) -> Self {
         match form {
@@ -65,6 +79,8 @@ impl From<OutcomeForm> for PyOutcomeForm {
 pub struct PyEstimatorCapabilities {
     #[pyo3(get)]
     outcomes: Py<PyFrozenSet>,
+    #[pyo3(get)]
+    target_domains: Py<PyFrozenSet>,
 }
 
 fn capabilities<T: EstimatorCapabilities>(py: Python<'_>) -> PyResult<PyEstimatorCapabilities> {
@@ -74,6 +90,13 @@ fn capabilities<T: EstimatorCapabilities>(py: Python<'_>) -> PyResult<PyEstimato
         .collect::<PyResult<Vec<_>>>()?;
     Ok(PyEstimatorCapabilities {
         outcomes: PyFrozenSet::new(py, forms)?.unbind(),
+        target_domains: PyFrozenSet::new(
+            py,
+            T::TARGET_DOMAINS
+                .iter()
+                .map(|&inner| Domain { inner }.kind()),
+        )?
+        .unbind(),
     })
 }
 

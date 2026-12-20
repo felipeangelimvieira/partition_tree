@@ -7,6 +7,57 @@ The signatures below show the Python adapter defaults. The sklearn and skpro
 regressors with the same name are separate classes. For causal weighting, see
 [Stabilized treatment weighting](tutorials/treatment.qmd).
 
+## Discover native estimators
+
+Use `pt.all_estimators()` to list the native estimator classes before fitting.
+Pass a target frame to find classes that support every column together.
+
+```python
+import partitiontree as pt
+
+Y = pt.PTFrame({
+    "temperature": [19.8, 20.3, 21.2],
+    "weather": ["sun", "rain", "sun"],
+}).quantize("temperature", resolution=1.0)
+
+candidates = pt.all_estimators(Y=Y, sample_weights=True, reference="product")
+assert set(candidates) == {pt.PartitionTree, pt.PartitionForest}
+```
+
+The temperature field has a continuous domain and a quantized interval
+observation. The weather field adds a categorical domain. The estimator
+must support both domains, both observation forms and multiple outputs.
+An explicit interval requires its own capability.
+
+You can also filter by tag values without a frame. Inspect the full set
+of tags with `get_class_tags()`.
+
+```python
+weighted = pt.all_estimators(
+    target_domains=["continuous", "categorical"],
+    sample_weights=True,
+)
+tags = pt.FlowPartitionTree.get_class_tags()
+assert tags["capability:target_domains"] == ["continuous"]
+```
+
+| Filter | Class tag | Meaning |
+|---|---|---|
+| `target_domains` | `capability:target_domains` | Required domains such as `continuous`, `integer` and `categorical` |
+| `outcome_forms` | `capability:outcome_forms` | Required observation forms such as `point` and `quantized_interval` |
+| `multioutput` | `capability:multioutput` | Fit one joint distribution for multiple outcomes |
+| `sample_weights` | `capability:sample_weights` | Accept row weights in `fit` |
+| `external_validation` | `capability:external_validation` | Accept a validation pair `X_val` and `Y_val` |
+| `unconditional` | `capability:unconditional` | Fit and predict with a zero-column feature frame |
+| `missing_features` | `capability:missing_features` | Handle missing values within feature columns |
+| `reference` | `distribution:reference` | Use a product of coordinate measures (`product`) or the fitted joint empirical measure (`empirical`) |
+
+Pass a single string or a list for domains and forms. Every listed value
+is required. Boolean filters match exactly, so use `False` to select
+classes without a capability and omit a filter to allow either value.
+Discovery returns an empty list when no class matches. It checks the
+schema only. Fitting validates the actual values and model settings.
+
 ## Native predictions
 
 The five native estimators are `PartitionTree`, `PartitionForest`,
