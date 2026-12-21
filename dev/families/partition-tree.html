@@ -2,7 +2,7 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.11.9">
+<meta name="generator" content="quarto-1.11.10">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
@@ -43,7 +43,7 @@ ul.task-list li input[type="checkbox"] {
 <script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="../site_libs/quarto-html/anchor.min.js"></script>
 <link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-c93025ad43199b37c97217bfed81a3d5.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="../site_libs/bootstrap/bootstrap-a3e212a3e88ec142cac90d7a5c41b7af.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
@@ -261,6 +261,7 @@ window.Quarto = {
 <section id="tuning" class="level3">
 <h3 class="anchored" data-anchor-id="tuning">Tuning</h3>
 <ul>
+<li>Increase <a href="../api.html#leaf-smoothing"><code>leaf_smoothing_lambda</code></a> from zero to shrink sparse leaf estimates toward the target reference.</li>
 <li>Choose the highest admitted gain at each leaf with <code>split_selection="max_gain"</code> (default), or sample uniformly among admitted splits with <code>"uniform"</code>.</li>
 <li>Set <code>max_leaves</code> and <code>max_depth</code> to control overall complexity. Set <code>max_x_splits</code> to limit where the law can vary across features and <code>max_y_splits</code> to limit its outcome resolution.</li>
 <li><code>min_samples_xy</code>, <code>min_samples_x</code>, and <code>min_samples_y</code> impose distinct joint and marginal support floors. <code>min_samples_split</code> governs whether a parent can be split.</li>

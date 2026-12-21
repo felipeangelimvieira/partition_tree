@@ -2,7 +2,7 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.11.9">
+<meta name="generator" content="quarto-1.11.10">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
@@ -78,7 +78,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <script src="site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="site_libs/quarto-html/anchor.min.js"></script>
 <link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-c93025ad43199b37c97217bfed81a3d5.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
 <link href="site_libs/bootstrap/bootstrap-a3e212a3e88ec142cac90d7a5c41b7af.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
@@ -113,6 +113,35 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 <script type="application/javascript">define('jquery', [],function() {return window.jQuery;})</script>
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -251,6 +280,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <ul class="collapse">
   <li><a href="#outcome-types-and-support" id="toc-outcome-types-and-support" class="nav-link" data-scroll-target="#outcome-types-and-support">Outcome types and support</a></li>
   <li><a href="#outcome-capabilities" id="toc-outcome-capabilities" class="nav-link" data-scroll-target="#outcome-capabilities">Outcome capabilities</a></li>
+  <li><a href="#leaf-smoothing" id="toc-leaf-smoothing" class="nav-link" data-scroll-target="#leaf-smoothing">Leaf smoothing</a></li>
   <li><a href="#growth-and-sampling" id="toc-growth-and-sampling" class="nav-link" data-scroll-target="#growth-and-sampling">Growth and sampling</a></li>
   </ul></li>
   <li><a href="#partitiontree.sklearn" id="toc-partitiontree.sklearn" class="nav-link" data-scroll-target="#partitiontree.sklearn"><code>partitiontree.sklearn</code></a>
@@ -541,6 +571,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a><span class="pt-p">})</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Every outcome column in training and supplied validation data is checked before fitting. Unsupported forms raise a public <code>ValueError</code> identifying the estimator, the public field name, the received form and the supported forms. A failed refit preserves the previously fitted model.</p>
 </section>
+<section id="leaf-smoothing" class="level3">
+<h3 class="anchored" data-anchor-id="leaf-smoothing">Leaf smoothing</h3>
+<p>For Partition Tree and Partition Forest, <code>leaf_smoothing_lambda</code> is a finite, nonnegative pseudo-count <span class="math inline">\(\lambda\)</span> in sample-weight units. The default <span class="math inline">\(\lambda=0\)</span> gives the empirical conditional mass <span class="math inline">\(w_{xy}/w_x\)</span>. For <span class="math inline">\(\lambda&gt;0\)</span>, each reachable leaf receives weight</p>
+<p><span class="math display">\[
+p_Y \frac{w_{xy}+\lambda}{w_x p_Y+\lambda}.
+\]</span></p>
+<p>Here <span class="math inline">\(p_Y\)</span> is the leaf’s fraction of the root outcome volume, or its fraction of total outcome weight for an empirical reference such as <code>loss="balanced_log_loss"</code>. Larger values pull the distribution toward that reference. Each tree normalizes its reachable weights before the forest averages predictions. Split scores and training counts stay unchanged. With positive smoothing, the sklearn tree classifier keeps tied class probabilities equal instead of redistributing them by training frequency.</p>
+</section>
 <section id="growth-and-sampling" class="level3">
 <h3 class="anchored" data-anchor-id="growth-and-sampling">Growth and sampling</h3>
 <ul>
@@ -586,7 +624,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
 <span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
-<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_smoothing_lambda</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
 <p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
 <ul>
@@ -624,7 +663,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb11-24"><a href="#cb11-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
 <span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
-<span id="cb11-26"><a href="#cb11-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb11-26"><a href="#cb11-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_smoothing_lambda</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
+<span id="cb11-27"><a href="#cb11-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
 <p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
 <p>Use the skpro adapter for a labeled full-law prediction alongside the point estimate.</p>
@@ -661,7 +701,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">dtype_overrides</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
-<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_smoothing_lambda</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
+<span id="cb12-28"><a href="#cb12-28" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
 <p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
 <ul>
@@ -697,7 +738,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
-<span id="cb13-27"><a href="#cb13-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb13-27"><a href="#cb13-27" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_smoothing_lambda</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
+<span id="cb13-28"><a href="#cb13-28" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, sample_weight=None, *, sample_weights=None)</code>.</p>
 <p><code>sample_weight</code> supplies one weight per training row and works with sklearn metaestimators. The <code>sample_weights</code> keyword is also accepted; supply only one of the two arguments.</p>
 <p>Use the skpro adapter for a labeled full-law prediction alongside the point estimate.</p>
@@ -775,7 +817,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">row_subsampling_per_tree_with_replacement</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span></span>
 <span id="cb14-25"><a href="#cb14-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
-<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_smoothing_lambda</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
+<span id="cb14-27"><a href="#cb14-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, C=None)</code>.</p>
 <p><code>predict_proba(X)</code> returns <code>IntervalDistribution</code>. See <a href="#distribution-objects">distribution objects</a> for probability queries.</p>
 <ul>
@@ -814,7 +857,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb15-24"><a href="#cb15-24" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">max_y_splits</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb15-25"><a href="#cb15-25" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">n_jobs</span><span class="pt-o">=</span><span class="pt-kc">None</span><span class="pt-p">,</span></span>
 <span id="cb15-26"><a href="#cb15-26" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">split_selection</span><span class="pt-o">=</span><span class="pt-s2">"max_gain"</span><span class="pt-p">,</span></span>
-<span id="cb15-27"><a href="#cb15-27" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb15-27"><a href="#cb15-27" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">leaf_smoothing_lambda</span><span class="pt-o">=</span><span class="pt-mf">0.0</span><span class="pt-p">,</span></span>
+<span id="cb15-28"><a href="#cb15-28" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Fit with <code>fit(X, y, C=None)</code>.</p>
 <p><code>predict_proba(X)</code> returns <code>IntervalDistribution</code>. See <a href="#distribution-objects">distribution objects</a> for probability queries.</p>
 </section>
@@ -883,7 +927,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </table>
 <p>For a self-contained example, this interval law assigns density <code>0.5</code> throughout the interval from 0 to 2.</p>
 <p>The constructor is <code>IntervalDistribution(intervals, pdf_values, scalar=False, index=None, columns=None)</code>. Use <code>scalar=True</code> for one unlabeled distribution, or <code>index</code> and <code>columns</code> to label a batch.</p>
-<div id="8ba17451" class="cell" data-execution_count="1">
+<div id="c8e714cf" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
 <span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree.skpro</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">IntervalDistribution</span></span>
 <span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a></span>
