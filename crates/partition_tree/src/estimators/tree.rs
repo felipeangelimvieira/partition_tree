@@ -62,6 +62,8 @@ pub struct PartitionTreeParams {
     pub boundaries_expansion_factor: f64,
     /// Minimum w_xy in each child.
     pub min_samples_xy: f64,
+    /// Pseudo-count for shrinking leaf density ratios toward one.
+    pub leaf_smoothing_lambda: f64,
     /// Minimum w_x in each child.
     pub min_samples_x: f64,
     /// Minimum w_y in each child.
@@ -113,6 +115,7 @@ impl Clone for PartitionTreeParams {
             n_jobs: self.n_jobs.clone(),
             boundaries_expansion_factor: self.boundaries_expansion_factor,
             min_samples_xy: self.min_samples_xy,
+            leaf_smoothing_lambda: self.leaf_smoothing_lambda,
             min_samples_x: self.min_samples_x,
             min_samples_y: self.min_samples_y,
             min_gain: self.min_gain,
@@ -147,6 +150,7 @@ impl fmt::Debug for PartitionTreeParams {
                 "boundaries_expansion_factor",
                 &self.boundaries_expansion_factor,
             )
+            .field("leaf_smoothing_lambda", &self.leaf_smoothing_lambda)
             .field("min_samples_xy", &self.min_samples_xy)
             .field("min_samples_x", &self.min_samples_x)
             .field("min_samples_y", &self.min_samples_y)
@@ -182,6 +186,7 @@ impl PartialEq for PartitionTreeParams {
             && self.max_y_splits == other.max_y_splits
             && self.n_jobs == other.n_jobs
             && self.boundaries_expansion_factor == other.boundaries_expansion_factor
+            && self.leaf_smoothing_lambda == other.leaf_smoothing_lambda
             && self.min_samples_xy == other.min_samples_xy
             && self.min_samples_x == other.min_samples_x
             && self.min_samples_y == other.min_samples_y
@@ -281,6 +286,7 @@ impl PartitionTree {
             x_split_backend: XSplitBackend::default(),
             x_max_bins: default_max_bins(),
             split_selection: Default::default(),
+            leaf_smoothing_lambda: 0.0,
             reference_measure,
             loss,
             seed,
@@ -297,6 +303,7 @@ impl PartitionTree {
             n_jobs: Default::default(),
             boundaries_expansion_factor: 0.1,
             min_samples_xy: 0.0,
+            leaf_smoothing_lambda: 0.0,
             min_samples_x: 1.0,
             min_samples_y: 1.0,
             min_gain: 0.0,
@@ -331,6 +338,12 @@ impl PartitionTree {
         fitted: Option<PartitionTreeFittedState>,
         options: &LoadOptions,
     ) -> Result<Self, LoadError> {
+        crate::loss::validate_leaf_smoothing(params.leaf_smoothing_lambda).map_err(|reason| {
+            LoadError::InvalidArtifact {
+                path: "params.leaf_smoothing_lambda".into(),
+                reason,
+            }
+        })?;
         if let Some(state) = &fitted {
             validate_dtype_overrides_against_schema(
                 &params.dtype_overrides,
@@ -338,8 +351,9 @@ impl PartitionTree {
             )?;
         }
         let fitted = fitted
-            .map(|state| {
+            .map(|mut state| {
                 state.validate(options)?;
+                state.smooth_leaves(params.leaf_smoothing_lambda, params.reference_measure);
                 Ok::<_, LoadError>(state)
             })
             .transpose()?;
@@ -559,6 +573,8 @@ impl PartitionTree {
     }
 
     fn fit_dataset(&self, dataset: &dyn DatasetView) -> Result<Self, FitError> {
+        crate::loss::validate_leaf_smoothing(self.params.leaf_smoothing_lambda)
+            .map_err(FitError::InvalidInput)?;
         crate::tree_builder::validate_sampling_fraction(
             "col_subsample_per_node",
             self.params.col_subsample_per_node,
@@ -583,13 +599,17 @@ impl PartitionTree {
         let tree = builder.build(dataset);
 
         // ── 4. Convert and drop the fit-oriented builder tree ─────────
-        let fitted = PartitionTreeFittedState::try_from_tree_with_shared_schema(
+        let mut fitted = PartitionTreeFittedState::try_from_tree_with_shared_schema(
             &tree,
             Arc::new(prediction_schema),
         )
         .map_err(save_as_fit)?;
         drop(tree);
 
+        fitted.smooth_leaves(
+            self.params.leaf_smoothing_lambda,
+            self.params.reference_measure,
+        );
         Ok(PartitionTree {
             params: self.params.clone(),
             fitted: Some(fitted),

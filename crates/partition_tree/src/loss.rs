@@ -402,6 +402,15 @@ impl SplitObjective {
     }
 }
 
+pub fn validate_leaf_smoothing(leaf_smoothing_lambda: f64) -> Result<(), String> {
+    if !leaf_smoothing_lambda.is_finite() || leaf_smoothing_lambda < 0.0 {
+        return Err(format!(
+            "leaf_smoothing_lambda must be nonnegative finite; got {leaf_smoothing_lambda}"
+        ));
+    }
+    Ok(())
+}
+
 /// Bayesian-smoothed ratio `(m + λ)/(q + λ)` (paper: leaf smoothing with
 /// bounded log-corrections). `λ` pseudo-counts pull the correction toward 1
 /// and guarantee `λ/(N+λ) ≤ c ≤ (N+λ)/λ` for count masses in `[0, N]`.

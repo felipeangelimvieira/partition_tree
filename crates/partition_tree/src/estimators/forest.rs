@@ -145,6 +145,8 @@ pub struct PartitionForestParams {
     pub boundaries_expansion_factor: f64,
     /// Minimum w_xy in each child.
     pub min_samples_xy: f64,
+    /// Pseudo-count for shrinking leaf density ratios toward one.
+    pub leaf_smoothing_lambda: f64,
     /// Minimum w_x in each child.
     pub min_samples_x: f64,
     /// Minimum w_y in each child.
@@ -201,6 +203,7 @@ impl Clone for PartitionForestParams {
             n_jobs: self.n_jobs.clone(),
             boundaries_expansion_factor: self.boundaries_expansion_factor,
             min_samples_xy: self.min_samples_xy,
+            leaf_smoothing_lambda: self.leaf_smoothing_lambda,
             min_samples_x: self.min_samples_x,
             min_samples_y: self.min_samples_y,
             min_gain: self.min_gain,
@@ -236,6 +239,7 @@ impl fmt::Debug for PartitionForestParams {
                 "boundaries_expansion_factor",
                 &self.boundaries_expansion_factor,
             )
+            .field("leaf_smoothing_lambda", &self.leaf_smoothing_lambda)
             .field("min_samples_xy", &self.min_samples_xy)
             .field("min_samples_x", &self.min_samples_x)
             .field("min_samples_y", &self.min_samples_y)
@@ -272,6 +276,7 @@ impl PartialEq for PartitionForestParams {
             && self.n_jobs == other.n_jobs
             && self.max_leaves == other.max_leaves
             && self.boundaries_expansion_factor == other.boundaries_expansion_factor
+            && self.leaf_smoothing_lambda == other.leaf_smoothing_lambda
             && self.min_samples_xy == other.min_samples_xy
             && self.min_samples_x == other.min_samples_x
             && self.min_samples_y == other.min_samples_y
@@ -365,6 +370,7 @@ impl PartitionForest {
             x_max_bins: default_max_bins(),
             dtype_overrides,
             split_selection: Default::default(),
+            leaf_smoothing_lambda: 0.0,
             reference_measure,
             loss,
             seed: seed,
@@ -382,6 +388,7 @@ impl PartitionForest {
             n_jobs: Default::default(),
             boundaries_expansion_factor: 0.1,
             min_samples_xy: 0.0,
+            leaf_smoothing_lambda: 0.0,
             min_samples_x: 1.0,
             min_samples_y: 1.0,
             min_gain: 0.0,
@@ -415,6 +422,12 @@ impl PartitionForest {
         fitted: Option<PartitionForestFittedState>,
         options: &LoadOptions,
     ) -> Result<Self, LoadError> {
+        crate::loss::validate_leaf_smoothing(params.leaf_smoothing_lambda).map_err(|reason| {
+            LoadError::InvalidArtifact {
+                path: "params.leaf_smoothing_lambda".into(),
+                reason,
+            }
+        })?;
         if let Some(state) = &fitted {
             validate_dtype_overrides_against_schema(&params.dtype_overrides, state.schema())?;
         }
@@ -431,6 +444,7 @@ impl PartitionForest {
                     });
                 }
                 state.validate(options)?;
+                state.smooth_leaves(params.leaf_smoothing_lambda, params.reference_measure);
                 Ok::<_, LoadError>(state)
             })
             .transpose()?;
@@ -761,6 +775,8 @@ impl PartitionForest {
                 "n_estimators must be at least 1".to_string(),
             ));
         }
+        crate::loss::validate_leaf_smoothing(self.params.leaf_smoothing_lambda)
+            .map_err(FitError::InvalidInput)?;
         crate::tree_builder::validate_sampling_fraction(
             "col_subsample_per_node",
             self.params.col_subsample_per_node,
@@ -834,10 +850,14 @@ impl PartitionForest {
             .collect::<Result<Vec<_>, FitError>>()?;
 
         // ── 5. Join already-compact members in indexed order ─────────
-        let fitted =
+        let mut fitted =
             PartitionForestFittedState::try_from_compact_members(prediction_schema, fitted_members)
                 .map_err(save_as_fit)?;
 
+        fitted.smooth_leaves(
+            self.params.leaf_smoothing_lambda,
+            self.params.reference_measure,
+        );
         Ok(PartitionForest {
             params: self.params.clone(),
             fitted: Some(fitted),
