@@ -15,7 +15,6 @@ from time import perf_counter
 
 import numpy as np
 import pandas as pd
-from partitiontree.core._operations import artifact_size
 from partitiontree.skcausal import (
     BalancingPartitionForestDensity,
     BalancingPartitionTreeDensity,
@@ -112,6 +111,9 @@ def quantile_metrics(bounds, group, y, training_y):
 
 
 def run(family, mode, rows, queries):
+    # The scaling benchmark also imports these helpers against the base revision.
+    from partitiontree.core._operations import artifact_size
+
     X, y = data(rows, SEED)
     query, target = data(queries, SEED + 1)
     if mode == "quantized":
