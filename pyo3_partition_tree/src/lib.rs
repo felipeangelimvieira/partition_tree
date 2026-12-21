@@ -897,6 +897,7 @@ impl PyPartitionTree {
         max_y_splits = None,
         n_jobs = None,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ))]
     pub fn new(
         py: Python<'_>,
@@ -922,6 +923,7 @@ impl PyPartitionTree {
         max_y_splits: Option<usize>,
         n_jobs: Option<i64>,
         split_selection: &str,
+        leaf_smoothing_lambda: f64,
     ) -> PyResult<Self> {
         let x_split_backend = parse_x_split_backend(&x_split_backend)?;
         let x_max_bins = parse_max_bins("x_max_bins", x_max_bins)?;
@@ -948,6 +950,9 @@ impl PyPartitionTree {
         inner.params_mut().max_candidate_split_points = max_candidate_split_points;
         inner.params_mut().x_split_backend = x_split_backend;
         inner.params_mut().x_max_bins = x_max_bins;
+        partition_tree::loss::validate_leaf_smoothing(leaf_smoothing_lambda)
+            .map_err(PyValueError::new_err)?;
+        inner.params_mut().leaf_smoothing_lambda = leaf_smoothing_lambda;
         inner.set_split_selection(parse_split_selection(split_selection)?);
         inner.params_mut().max_x_splits = max_x_splits;
         inner.params_mut().max_y_splits = max_y_splits;
@@ -1347,6 +1352,7 @@ impl PyPartitionForest {
         max_y_splits = None,
         n_jobs = None,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ))]
     pub fn new(
         py: Python<'_>,
@@ -1373,6 +1379,7 @@ impl PyPartitionForest {
         max_y_splits: Option<usize>,
         n_jobs: Option<i64>,
         split_selection: &str,
+        leaf_smoothing_lambda: f64,
     ) -> PyResult<Self> {
         let x_split_backend = parse_x_split_backend(&x_split_backend)?;
         let x_max_bins = parse_max_bins("x_max_bins", x_max_bins)?;
@@ -1400,6 +1407,9 @@ impl PyPartitionForest {
         inner.params_mut().max_candidate_split_points = max_candidate_split_points;
         inner.params_mut().x_split_backend = x_split_backend;
         inner.params_mut().x_max_bins = x_max_bins;
+        partition_tree::loss::validate_leaf_smoothing(leaf_smoothing_lambda)
+            .map_err(PyValueError::new_err)?;
+        inner.params_mut().leaf_smoothing_lambda = leaf_smoothing_lambda;
         inner.set_split_selection(parse_split_selection(split_selection)?);
         inner.params_mut().max_x_splits = max_x_splits;
         inner.params_mut().max_y_splits = max_y_splits;

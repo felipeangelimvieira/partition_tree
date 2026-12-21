@@ -137,6 +137,7 @@ impl PartitionForestParamsV0 {
             max_leaves: checked_usize(self.max_leaves, "params.max_leaves")?,
             boundaries_expansion_factor: self.boundaries_expansion_factor,
             min_samples_xy: self.min_samples_xy,
+            leaf_smoothing_lambda: 0.0,
             min_samples_x: self.min_samples_x,
             min_samples_y: self.min_samples_y,
             min_gain: self.min_gain,
@@ -319,6 +320,7 @@ impl ArtifactV0 {
             }
         }
         let mut params = self.params.into_runtime(options, budget)?;
+        params.leaf_smoothing_lambda = fit.leaf_smoothing_lambda;
         fit.restore(
             &mut params.split_selection,
             &mut params.reference_measure,
@@ -347,7 +349,7 @@ impl ModelPersistence for PartitionForest {
     fn to_bytes(&self, options: ArtifactOptions) -> Result<Vec<u8>, SaveError> {
         let artifact = ArtifactV0::try_from_runtime(self, options)?;
         let params = self.params();
-        let fit = FitOptions::from_runtime(
+        let mut fit = FitOptions::from_runtime(
             params.split_selection,
             params.reference_measure,
             params.max_x_splits,
@@ -355,6 +357,7 @@ impl ModelPersistence for PartitionForest {
             &params.n_jobs,
             params.loss.as_deref(),
         )?;
+        fit.leaf_smoothing_lambda = params.leaf_smoothing_lambda;
         partition_options::encode(Self::MODEL_KIND, artifact, fit, options)
     }
 

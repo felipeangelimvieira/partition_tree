@@ -187,11 +187,7 @@ impl LearningRateSchedule {
         min_samples_xy: f64,
     ) -> Result<(), String> {
         self.validate()?;
-        if !leaf_smoothing_lambda.is_finite() || leaf_smoothing_lambda < 0.0 {
-            return Err(format!(
-                "leaf_smoothing_lambda must be nonnegative finite; got {leaf_smoothing_lambda}"
-            ));
-        }
+        crate::loss::validate_leaf_smoothing(leaf_smoothing_lambda)?;
         if !leaf_density_floor.is_finite() || leaf_density_floor < 0.0 {
             return Err(format!(
                 "leaf_density_floor must be nonnegative finite; got {leaf_density_floor}"

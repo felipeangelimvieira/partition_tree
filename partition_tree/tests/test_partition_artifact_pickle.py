@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 
 from partitiontree.sklearn import (
+    PartitionForestClassifier,
     PartitionForestRegressor,
     PartitionTreeClassifier,
 )
@@ -386,3 +387,20 @@ def test_adapter_split_selection_clone(framework, name):
         y = pd.DataFrame({"target": np.sin(values / 9)})
     copied.fit(x, y)
     assert copied.core_.split_selection == "uniform"
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        PartitionTreeClassifier(leaf_smoothing_lambda=1.0),
+        PartitionForestClassifier(
+            leaf_smoothing_lambda=1.0, n_estimators=2, row_subsampling_per_tree=None
+        ),
+    ],
+)
+def test_smoothed_class_probabilities_round_trip(model):
+    x = np.zeros((4, 1))
+    model.fit(x, np.array([0, 0, 0, 1]))
+    # Each class spans half the outcome domain and gets one pseudo-count.
+    for fitted in (model, pickle.loads(pickle.dumps(model))):
+        np.testing.assert_allclose(fitted.predict_proba(x[:1]), [[4 / 6, 2 / 6]])

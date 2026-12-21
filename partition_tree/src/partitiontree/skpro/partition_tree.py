@@ -135,6 +135,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         row_subsampling_per_tree=None,
         row_subsampling_per_tree_with_replacement=True,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ):
         """Create a skpro regression partition-tree model.
 
@@ -170,6 +171,8 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             Minimum parent mass required to attempt a split.
         max_candidate_split_points : int or None, default=None
             Optional cap on candidate feature thresholds.
+        leaf_smoothing_lambda : float, default=0.0
+            Nonnegative pseudo-count shrinking leaf masses toward the target reference.
         split_selection : {"max_gain", "uniform"}, default="max_gain"
             Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
@@ -198,6 +201,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         """
         self.max_leaves = max_leaves
         self.split_selection = split_selection
+        self.leaf_smoothing_lambda = leaf_smoothing_lambda
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -307,6 +311,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         max_y_splits=None,
         n_jobs=None,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ):
         """Create a skpro probabilistic partition-tree forest.
 
@@ -344,6 +349,8 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             Fraction of features sampled per split.
         max_candidate_split_points : int or None, default=None
             Candidate threshold cap per feature.
+        leaf_smoothing_lambda : float, default=0.0
+            Nonnegative pseudo-count shrinking leaf masses toward the target reference.
         split_selection : {"max_gain", "uniform"}, default="max_gain"
             Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
@@ -374,6 +381,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         self.n_estimators = n_estimators
         self.max_leaves = max_leaves
         self.split_selection = split_selection
+        self.leaf_smoothing_lambda = leaf_smoothing_lambda
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs

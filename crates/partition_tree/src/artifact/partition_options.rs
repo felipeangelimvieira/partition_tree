@@ -56,6 +56,8 @@ pub(super) struct FitOptions {
     max_y_splits: Option<u64>,
     n_jobs: Option<i64>,
     loss: Option<LossSpec>,
+    #[serde(skip)]
+    pub(super) leaf_smoothing_lambda: f64,
 }
 
 impl FitOptions {
@@ -77,6 +79,7 @@ impl FitOptions {
                 .map_err(SaveError::not_representable)
         };
         Ok(Self {
+            leaf_smoothing_lambda: 0.0,
             split_selection,
             reference,
             max_x_splits: fixed(x)?,
@@ -126,7 +129,13 @@ pub(super) fn encode<T: Serialize>(
     fit: FitOptions,
     options: ArtifactOptions,
 ) -> Result<Vec<u8>, SaveError> {
-    encode_enveloped(kind, SCHEMA_VERSION, &(base, fit), options)
+    let lambda = fit.leaf_smoothing_lambda;
+    crate::loss::validate_leaf_smoothing(lambda).map_err(SaveError::not_representable)?;
+    if lambda == 0.0 {
+        encode_enveloped(kind, SCHEMA_VERSION, &(base, fit), options)
+    } else {
+        encode_enveloped(kind, 5, &(base, fit, lambda), options)
+    }
 }
 
 pub(super) fn decode<T: DeserializeOwned>(
@@ -134,6 +143,12 @@ pub(super) fn decode<T: DeserializeOwned>(
     bytes: &[u8],
     options: &LoadOptions,
 ) -> Result<(T, FitOptions, ArtifactProfile, LoadBudget), LoadError> {
+    if super::EnvelopeHeader::parse(bytes)?.model_schema_version == 5 {
+        let ((base, mut fit, lambda), header, budget) =
+            decode_model::<(T, FitOptions, f64)>(bytes, kind, 5, options)?;
+        fit.leaf_smoothing_lambda = lambda;
+        return Ok((base, fit, header.profile, budget));
+    }
     let ((base, fit), header, budget) = decode_model(bytes, kind, SCHEMA_VERSION, options)?;
     Ok((base, fit, header.profile, budget))
 }

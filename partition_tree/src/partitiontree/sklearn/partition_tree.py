@@ -273,8 +273,12 @@ class _OrdinaryClassifier(ReferenceClassifierMixin, ClassifierMixin, BaseEstimat
             candidate = make_core(self, len(features), weight_sum=None if weights is None else weights.sum(dtype=float))
             _call_with_pyo3_panic_translation(candidate.fit, features, targets, sample_weights=weights)
             _warn_if_minority_class_below_min_samples_y(targets, weights, candidate.min_samples_y)
-            frequencies = (_build_leaf_class_probs(candidate, features, y, weights)
-                           if self._core_type is core.PartitionTree else None)
+            # Empirical tie-breaking would undo shrinkage toward the reference.
+            frequencies = (
+                _build_leaf_class_probs(candidate, features, y, weights)
+                if self._core_type is core.PartitionTree and self.leaf_smoothing_lambda == 0
+                else None
+            )
             self.label_encoder_ = encoder
             self.classes_ = encoder.classes_
             self._y_columns = list(targets.columns)
@@ -430,6 +434,7 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         row_subsampling_per_tree=None,
         row_subsampling_per_tree_with_replacement=True,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ):
         """Create a single partition tree classifier.
 
@@ -471,6 +476,8 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         max_candidate_split_points : int or None, default=None
             If set, cap the number of candidate feature thresholds evaluated
             per split.
+        leaf_smoothing_lambda : float, default=0.0
+            Nonnegative pseudo-count shrinking leaf masses toward the target reference.
         split_selection : {"max_gain", "uniform"}, default="max_gain"
             Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
@@ -500,6 +507,7 @@ class PartitionTreeClassifier(_OrdinaryClassifier):
         """
         self.max_leaves = max_leaves
         self.split_selection = split_selection
+        self.leaf_smoothing_lambda = leaf_smoothing_lambda
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -586,6 +594,7 @@ class PartitionForestClassifier(_OrdinaryClassifier):
         n_jobs=None,
         dtype_overrides=None,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ):
         """Create a partition-tree classifier forest.
 
@@ -624,6 +633,8 @@ class PartitionForestClassifier(_OrdinaryClassifier):
             Fraction of feature columns sampled per split search.
         max_candidate_split_points : int or None, default=None
             Optional limit on candidate feature thresholds per split.
+        leaf_smoothing_lambda : float, default=0.0
+            Nonnegative pseudo-count shrinking leaf masses toward the target reference.
         split_selection : {"max_gain", "uniform"}, default="max_gain"
             Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
@@ -651,6 +662,7 @@ class PartitionForestClassifier(_OrdinaryClassifier):
         self.n_estimators = n_estimators
         self.max_leaves = max_leaves
         self.split_selection = split_selection
+        self.leaf_smoothing_lambda = leaf_smoothing_lambda
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -708,6 +720,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         row_subsampling_per_tree=None,
         row_subsampling_per_tree_with_replacement=True,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ):
         """Create a single partition-tree probabilistic regressor.
 
@@ -744,6 +757,8 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
             Minimum parent mass required to attempt a split.
         max_candidate_split_points : int or None, default=None
             Optional cap on candidate thresholds per feature.
+        leaf_smoothing_lambda : float, default=0.0
+            Nonnegative pseudo-count shrinking leaf masses toward the target reference.
         split_selection : {"max_gain", "uniform"}, default="max_gain"
             Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
@@ -772,6 +787,7 @@ class PartitionTreeRegressor(_OrdinaryRegressor):
         """
         self.max_leaves = max_leaves
         self.split_selection = split_selection
+        self.leaf_smoothing_lambda = leaf_smoothing_lambda
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
@@ -825,6 +841,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         max_y_splits=None,
         n_jobs=None,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ):
         """Create a partition-tree probabilistic regressor forest.
 
@@ -863,6 +880,8 @@ class PartitionForestRegressor(_OrdinaryRegressor):
             Fraction of candidate features tested at each split.
         max_candidate_split_points : int or None, default=None
             Optional cap on candidate thresholds per feature.
+        leaf_smoothing_lambda : float, default=0.0
+            Nonnegative pseudo-count shrinking leaf masses toward the target reference.
         split_selection : {"max_gain", "uniform"}, default="max_gain"
             Choose the largest gain or sample uniformly among admitted splits.
         x_split_backend : {"exact", "histogram"}, default="histogram"
@@ -893,6 +912,7 @@ class PartitionForestRegressor(_OrdinaryRegressor):
         self.n_estimators = n_estimators
         self.max_leaves = max_leaves
         self.split_selection = split_selection
+        self.leaf_smoothing_lambda = leaf_smoothing_lambda
         self.max_x_splits = max_x_splits
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs

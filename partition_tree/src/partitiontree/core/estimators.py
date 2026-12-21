@@ -53,6 +53,7 @@ class PartitionTree(_WeightedEstimator):
         max_y_splits=None,
         n_jobs=None,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ):
         self.max_leaves = max_leaves
         self.boundaries_expansion_factor = boundaries_expansion_factor
@@ -75,6 +76,7 @@ class PartitionTree(_WeightedEstimator):
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
         self.split_selection = split_selection
+        self.leaf_smoothing_lambda = leaf_smoothing_lambda
         super().__init__()
 
     @classmethod
@@ -113,6 +115,7 @@ class PartitionForest(_WeightedEstimator):
         max_y_splits=None,
         n_jobs=None,
         split_selection="max_gain",
+        leaf_smoothing_lambda=0.0,
     ):
         self.n_estimators = n_estimators
         self.max_leaves = max_leaves
@@ -136,6 +139,7 @@ class PartitionForest(_WeightedEstimator):
         self.max_y_splits = max_y_splits
         self.n_jobs = n_jobs
         self.split_selection = split_selection
+        self.leaf_smoothing_lambda = leaf_smoothing_lambda
         super().__init__()
 
     @classmethod

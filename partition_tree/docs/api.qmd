@@ -318,6 +318,25 @@ fitting. Unsupported forms raise a public `ValueError` identifying the estimator
 the public field name, the received form and the supported forms. A failed refit
 preserves the previously fitted model.
 
+### Leaf smoothing
+
+For Partition Tree and Partition Forest, `leaf_smoothing_lambda` is a finite,
+nonnegative pseudo-count $\lambda$ in sample-weight units. The default
+$\lambda=0$ gives the empirical conditional mass $w_{xy}/w_x$.
+For $\lambda>0$, each reachable leaf receives weight
+
+$$
+p_Y \frac{w_{xy}+\lambda}{w_x p_Y+\lambda}.
+$$
+
+Here $p_Y$ is the leaf's fraction of the root outcome volume, or its fraction
+of total outcome weight for an empirical reference such as
+`loss="balanced_log_loss"`. Larger values pull the distribution toward that
+reference. Each tree normalizes its reachable weights before the forest
+averages predictions. Split scores and training counts stay unchanged.
+With positive smoothing, the sklearn tree classifier keeps tied class
+probabilities equal instead of redistributing them by training frequency.
+
 ### Growth and sampling
 
 - `split_selection="max_gain"` chooses the highest admitted gain at each leaf.
@@ -412,6 +431,7 @@ PartitionTreeClassifier(
     row_subsampling_per_tree=None,
     row_subsampling_per_tree_with_replacement=True,
     split_selection="max_gain",
+    leaf_smoothing_lambda=0.0,
 )
 ```
 
@@ -456,6 +476,7 @@ PartitionTreeRegressor(
     row_subsampling_per_tree=None,
     row_subsampling_per_tree_with_replacement=True,
     split_selection="max_gain",
+    leaf_smoothing_lambda=0.0,
 )
 ```
 
@@ -500,6 +521,7 @@ PartitionForestClassifier(
     n_jobs=None,
     dtype_overrides=None,
     split_selection="max_gain",
+    leaf_smoothing_lambda=0.0,
 )
 ```
 
@@ -542,6 +564,7 @@ PartitionForestRegressor(
     max_y_splits=None,
     n_jobs=None,
     split_selection="max_gain",
+    leaf_smoothing_lambda=0.0,
 )
 ```
 
@@ -600,6 +623,7 @@ PartitionTreeRegressor(
     row_subsampling_per_tree=None,
     row_subsampling_per_tree_with_replacement=True,
     split_selection="max_gain",
+    leaf_smoothing_lambda=0.0,
 )
 ```
 
@@ -643,6 +667,7 @@ PartitionForestRegressor(
     max_y_splits=None,
     n_jobs=None,
     split_selection="max_gain",
+    leaf_smoothing_lambda=0.0,
 )
 ```
 

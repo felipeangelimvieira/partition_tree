@@ -1099,6 +1099,10 @@ impl<L> CompactTree<L> {
         &self.leaf_payloads
     }
 
+    pub(crate) fn leaf_payloads_mut(&mut self) -> &mut [L] {
+        &mut self.leaf_payloads
+    }
+
     /// Resolves a leaf arena node to its dense payload without exposing an
     /// unchecked `LeafId` conversion to prediction consumers.
     pub fn leaf_payload(&self, node_id: NodeId) -> Option<&L> {

@@ -374,3 +374,11 @@ def test_grid_refit_preserves_observed_classes(classifier):
     np.testing.assert_allclose(model.predict_proba(X), before)
     with pytest.raises(ValueError, match="label.*categorical"):
         classifier(dtype_overrides={"label": Domain.quantized_continuous(1.)}).fit(X, labels)
+
+
+@pytest.mark.parametrize("loss, expected", [(None, [0.5, 0.5]), ("balanced_log_loss", [0.75, 0.25])])
+def test_strong_leaf_smoothing_recovers_target_reference(loss, expected):
+    y = np.array([0] * 6 + [1] * 2)
+    x = y[:, None].astype(float)
+    model = PartitionTreeClassifier(loss=loss, leaf_smoothing_lambda=1e10).fit(x, y)
+    np.testing.assert_allclose(model.predict_proba(x[[0, -1]]), [expected, expected], atol=1e-8)

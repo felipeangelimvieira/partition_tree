@@ -36,6 +36,7 @@ pub struct PartitionLeaf {
     pub w_xy: f64,
     pub w_x: f64,
     pub w_y: f64,
+    smoothed_mass: Option<f64>,
 }
 
 impl PartitionLeaf {
@@ -51,6 +52,7 @@ impl PartitionLeaf {
             w_xy,
             w_x,
             w_y,
+            smoothed_mass: None,
         };
         leaf.validate_numeric("partition_leaf")?;
         Ok(leaf)
@@ -78,8 +80,11 @@ impl PartitionLeaf {
         Ok(())
     }
 
-    /// Conditional mass `w_xy / w_x`, matching [`ConditionedCell`].
+    /// Conditional mass before normalization over reachable leaves.
     pub fn conditional_mass(&self) -> f64 {
+        if let Some(mass) = self.smoothed_mass {
+            return mass;
+        }
         if self.w_x > 0.0 {
             self.w_xy / self.w_x
         } else {
@@ -87,10 +92,12 @@ impl PartitionLeaf {
         }
     }
 
-    /// Conditional density `w_xy / (w_x * target_volume)`, matching
-    /// [`FittedNode::conditional_density`].
+    /// Conditional density before normalization over reachable leaves.
     pub fn conditional_density(&self) -> f64 {
         let volume = self.outcome.target_volume();
+        if let Some(mass) = self.smoothed_mass {
+            return if volume > 0.0 { mass / volume } else { 0.0 };
+        }
         if self.w_x > 0.0 && volume > 0.0 {
             self.w_xy / (self.w_x * volume)
         } else {
@@ -1232,6 +1239,35 @@ pub struct PartitionTreeFittedState {
 }
 
 impl PartitionTreeFittedState {
+    pub(super) fn smooth_leaves(&mut self, lambda: f64, reference: crate::ReferenceMeasure) {
+        use crate::ReferenceMeasure::*;
+        let predictor = &mut self.predictor;
+        let total: f64 = match reference {
+            Geometric => predictor
+                .root_rules
+                .iter()
+                .filter(|(id, _)| predictor.schema.axes()[*id as usize].role == AxisRole::Target)
+                .map(|(_, rule)| rule.volume())
+                .product(),
+            Empirical => predictor
+                .tree
+                .leaf_payloads()
+                .iter()
+                .map(|leaf| leaf.w_xy)
+                .sum(),
+        };
+        for leaf in predictor.tree.leaf_payloads_mut() {
+            leaf.smoothed_mass = (lambda > 0.0 && total > 0.0).then(|| {
+                let probability = match reference {
+                    Geometric => leaf.outcome.target_volume(),
+                    Empirical => leaf.w_y,
+                } / total;
+                probability
+                    * crate::loss::regularized_ratio(leaf.w_xy, leaf.w_x * probability, lambda)
+            });
+        }
+    }
+
     pub(crate) fn validation_scratch_bytes_for_parts(
         predictor: &PartitionTreePredictor,
         include_research: bool,
@@ -1321,6 +1357,12 @@ pub struct PartitionForestFittedState {
 }
 
 impl PartitionForestFittedState {
+    pub(super) fn smooth_leaves(&mut self, lambda: f64, reference: crate::ReferenceMeasure) {
+        for member in &mut self.members {
+            member.smooth_leaves(lambda, reference);
+        }
+    }
+
     pub(crate) fn validation_scratch_bytes_for_members(
         members: &[PartitionTreeFittedState],
     ) -> Result<u64, LoadError> {
