@@ -40,7 +40,7 @@ def _assert_production_metadata(
     assert metadata == {
         "container_version": 0,
         "model_kind": kind,
-        "model_schema_version": 4,
+        "model_schema_version": 5,
         "encoding": "bincode1_fixint_little_endian",
         "compression": "zstd3",
         "profile": "production",
@@ -50,7 +50,7 @@ def _assert_production_metadata(
     }
     assert int.from_bytes(state[8:10], "little") == 0
     assert int.from_bytes(state[10:12], "little") == kind_id
-    assert int.from_bytes(state[12:16], "little") == 4
+    assert int.from_bytes(state[12:16], "little") == 5
     assert state[16:20] == bytes((0, 1, 0, 0))
     assert len(state) == HEADER_LEN + encoded_len
     assert encoded_len < decoded_len

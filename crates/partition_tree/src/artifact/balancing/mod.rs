@@ -86,6 +86,7 @@ macro_rules! params {
                 m.max_y_splits,
                 &m.n_jobs,
                 m.loss.as_deref(),
+                0.0,
             )?,
         }
     }};
@@ -117,6 +118,7 @@ macro_rules! restore_params {
             &mut m.max_y_splits,
             &mut m.n_jobs,
             &mut m.loss,
+            &mut 0.0,
             $b,
         )?;
         m.build_config_for_validation()
@@ -681,7 +683,7 @@ struct ForestRecord {
     fitted: Option<Fitted>,
 }
 
-const SCHEMA_VERSION: u32 = 4;
+const SCHEMA_VERSION: u32 = 5;
 
 impl ModelPersistence for BalancingPartitionTree {
     const MODEL_KIND: ModelKind = ModelKind::BalancingPartitionTree;

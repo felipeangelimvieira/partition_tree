@@ -126,8 +126,44 @@ fn partition_tree_production_round_trip_preserves_predictions_and_params() {
     ));
     let metadata = ArtifactMetadata::inspect(&bytes).unwrap();
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
-    assert_eq!(metadata.model_schema_version, 4);
+    assert_eq!(metadata.model_schema_version, 5);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
+}
+
+#[test]
+fn partition_models_round_trip_preserves_leaf_smoothing() {
+    let (x, y) = continuous_fixture();
+    macro_rules! check {
+        ($model:expr, $kind:ty) => {
+            for lambda in [0.0, 0.5] {
+                let mut model = $model;
+                let params = model.params_mut();
+                params.leaf_smoothing_lambda = lambda;
+                params.max_leaves = 3;
+                params.min_samples_split = 0.0;
+                params.min_samples_x = 0.0;
+                params.min_samples_y = 0.0;
+                params.min_samples_xy = 0.0;
+                params.seed = Some(7);
+                let fitted = model.fit(&x, &y, None).unwrap();
+                let expected = fitted.predict_density(&x, &y).unwrap();
+                for profile in [ArtifactProfile::Production, ArtifactProfile::Research] {
+                    for compress in [false, true] {
+                        let options = ArtifactOptions { profile, compress };
+                        let bytes = fitted.to_bytes(options).unwrap();
+                        let restored = <$kind>::from_bytes(&bytes, LoadOptions::default()).unwrap();
+                        assert_eq!(restored.params(), fitted.params());
+                        assert_eq!(restored.predict_density(&x, &y).unwrap(), expected);
+                        assert_eq!(restored.to_bytes(options).unwrap(), bytes);
+                    }
+                }
+            }
+        };
+    }
+    check!(PartitionTree::with_defaults(), PartitionTree);
+    let mut forest = PartitionForest::with_defaults();
+    forest.n_estimators = 3;
+    check!(forest.clone(), PartitionForest);
 }
 
 #[test]
@@ -1006,15 +1042,15 @@ fn partition_tree_fixture_preserves_predictions_and_metadata() {
     )])
     .unwrap();
 
-    assert_eq!(PARTITION_TREE_FIXTURE.len(), 289);
+    assert_eq!(PARTITION_TREE_FIXTURE.len(), 290);
     assert_eq!(metadata.model_kind, ModelKind::PartitionTree);
-    assert_eq!(metadata.model_schema_version, 4);
+    assert_eq!(metadata.model_schema_version, 5);
     assert_eq!(metadata.encoding, Encoding::Bincode1FixintLittleEndian);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
     assert_eq!(metadata.compression, Compression::Zstd3);
-    assert_eq!(metadata.encoded_len, 249);
-    assert_eq!(metadata.decoded_len, 750);
-    assert_eq!(metadata.checksum, 0x77538c85);
+    assert_eq!(metadata.encoded_len, 250);
+    assert_eq!(metadata.decoded_len, 758);
+    assert_eq!(metadata.checksum, 0xfc18cef0);
     assert_released_tree_params(&restored);
     assert_eq!(
         restored
@@ -1124,15 +1160,15 @@ fn partition_forest_fixture_preserves_predictions_and_metadata() {
         Arc::new(StringArray::from(vec!["red", "red", "blue", "blue"])) as ArrayRef,
     )])
     .unwrap();
-    assert_eq!(PARTITION_FOREST_FIXTURE.len(), 505);
+    assert_eq!(PARTITION_FOREST_FIXTURE.len(), 506);
     assert_eq!(metadata.model_kind, ModelKind::PartitionForest);
-    assert_eq!(metadata.model_schema_version, 4);
+    assert_eq!(metadata.model_schema_version, 5);
     assert_eq!(metadata.encoding, Encoding::Bincode1FixintLittleEndian);
     assert_eq!(metadata.profile, ArtifactProfile::Production);
     assert_eq!(metadata.compression, Compression::Zstd3);
-    assert_eq!(metadata.encoded_len, 465);
-    assert_eq!(metadata.decoded_len, 2531);
-    assert_eq!(metadata.checksum, 0x22e86ed9);
+    assert_eq!(metadata.encoded_len, 466);
+    assert_eq!(metadata.decoded_len, 2539);
+    assert_eq!(metadata.checksum, 0x875b26b0);
     assert_released_forest_params(&restored);
     assert_eq!(
         restored
