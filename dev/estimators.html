@@ -46,7 +46,7 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-43e1ce371d496c985b2730b983ed3538.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-a3e212a3e88ec142cac90d7a5c41b7af.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -140,6 +140,10 @@ ul.task-list li input[type="checkbox"] {
  <span class="dropdown-text">Specify the target domain</span></a>
   </li>  
         <li>
+    <a class="dropdown-item" href="./tutorials/censored.html">
+ <span class="dropdown-text">Fit right-censored durations</span></a>
+  </li>  
+        <li>
     <a class="dropdown-item" href="./marginal.qmd">
  <span class="dropdown-text">Predict with a subset of features</span></a>
   </li>  
@@ -199,7 +203,9 @@ ul.task-list li input[type="checkbox"] {
   <li><a href="#choose-an-interface-and-output" id="toc-choose-an-interface-and-output" class="nav-link active" data-scroll-target="#choose-an-interface-and-output">1. Choose an interface and output</a></li>
   <li><a href="#choose-an-estimator-family" id="toc-choose-an-estimator-family" class="nav-link" data-scroll-target="#choose-an-estimator-family">2. Choose an estimator family</a>
   <ul class="collapse">
+  <li><a href="#use-both-interfaces-after-one-fit" id="toc-use-both-interfaces-after-one-fit" class="nav-link" data-scroll-target="#use-both-interfaces-after-one-fit">Use both interfaces after one fit</a></li>
   <li><a href="#starting-points-and-tradeoffs" id="toc-starting-points-and-tradeoffs" class="nav-link" data-scroll-target="#starting-points-and-tradeoffs">Starting points and tradeoffs</a></li>
+  <li><a href="#treatment-inputs" id="toc-treatment-inputs" class="nav-link" data-scroll-target="#treatment-inputs">Treatment inputs</a></li>
   </ul></li>
   <li><a href="#public-python-adapters" id="toc-public-python-adapters" class="nav-link" data-scroll-target="#public-python-adapters">Public Python adapters</a>
   <ul class="collapse">
@@ -245,24 +251,30 @@ ul.task-list li input[type="checkbox"] {
 </thead>
 <tbody>
 <tr class="odd">
+<td>Query a fitted distribution directly</td>
+<td><code>partitiontree</code> native estimators</td>
+<td>A lazy joint distribution for each query row</td>
+<td><a href="./api.html#native-predictions">Native predictions</a></td>
+</tr>
+<tr class="even">
 <td>Class labels</td>
 <td><code>partitiontree.sklearn</code> classifiers</td>
 <td>Predicted labels and probabilities for each class</td>
 <td><a href="./tutorials/classification.html">Classification</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Numeric point predictions</td>
 <td><code>partitiontree.sklearn</code> regressors</td>
 <td>Conditional mean for each row</td>
 <td><a href="./tutorials/regression.html">Regression</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Uncertainty and event probabilities</td>
 <td><code>partitiontree.skpro</code> regressors</td>
 <td>Predictive distributions, quantiles, and intervals</td>
 <td><a href="./tutorials/probabilistic_regression.html">Probabilistic regression</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Treatment density and sample weighting</td>
 <td><code>partitiontree.skcausal</code> density estimators</td>
 <td>Conditional density or mass at supplied treatments</td>
@@ -299,6 +311,10 @@ ul.task-list li input[type="checkbox"] {
 </tr>
 </tbody>
 </table>
+<section id="use-both-interfaces-after-one-fit" class="level3">
+<h3 class="anchored" data-anchor-id="use-both-interfaces-after-one-fit">Use both interfaces after one fit</h3>
+<p>Fit with the framework that matches your workflow. Each built-in adapter exposes its fitted native estimator as <code>core_</code>. For example, use <code>model.predict(X)</code> for sklearn’s point predictions and <code>model.core_.predict(query)</code> for event probabilities on a prepared <code>PTFrame</code>. See the <a href="./api.html#fitted-core">delivery time example</a> for both queries and the schema requirements.</p>
+</section>
 <section id="starting-points-and-tradeoffs" class="level3">
 <h3 class="anchored" data-anchor-id="starting-points-and-tradeoffs">Starting points and tradeoffs</h3>
 <ul>
@@ -306,6 +322,11 @@ ul.task-list li input[type="checkbox"] {
 <li><strong>Try Partition Forest</strong> when predictions depend too much on one fitted partition. It averages member laws, with more trees to fit and evaluate. Compare it with the single tree on held-out data; averaging is no guarantee of a better result on your task.</li>
 </ul>
 <p>Follow the <a href="./tutorials/treatment.html">sample weighting guide</a> to construct weights and assess overlap and balance. Select models with held-out predictions and the metric relevant to your use case, rather than assuming one family is best.</p>
+</section>
+<section id="treatment-inputs" class="level3">
+<h3 class="anchored" data-anchor-id="treatment-inputs">Treatment inputs</h3>
+<p>Pair each feature row with one treatment row. A joint treatment can combine a numeric dose on a fixed grid with a categorical group. Declare the grid on the dose column of the <code>PTFrame</code> or supply a matching <code>dtype_overrides</code> entry to the estimator. Explicit lower and upper bounds are unsupported for treatment inputs.</p>
+<p>The balancing adapters expose a density ratio relative to the fitted treatment distribution through <code>predict_density</code>. For the conditional mass of a treatment tuple, use the native balancing estimator and call <code>predict(query).density(observed)</code>.</p>
 </section>
 </section>
 <section id="public-python-adapters" class="level2">
