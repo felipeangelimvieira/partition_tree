@@ -23,4 +23,4 @@ def test_flow_interval_validation_and_continuous_prediction(bounded_training):
     before = laws[0].mean()
     with pytest.raises(ValueError):
         model.fit(x, invalid)
-    assert model.predict_proba(x)[0].mean() == pytest.approx(before)
+    assert model.predict_proba(x)[0].mean() == before

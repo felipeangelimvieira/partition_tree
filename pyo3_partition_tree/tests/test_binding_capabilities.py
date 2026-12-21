@@ -54,7 +54,7 @@ def test_binding_capabilities_match_fit(cls):
                else 'temperature_extra.*explicit interval')
     with pytest.raises(ValueError, match=message):
         model.fit(x, bad)
-    assert model.predict_proba(x)[0].mean() == pytest.approx(before)
+    assert model.predict_proba(x)[0].mean() == before
     class_set = pt.PTFrame.from_observations('classes', 'class_set', [{'labels': ['a'], 'weights': None}] * 24)
     with pytest.raises(ValueError, match='classes.*class set'):
         model.fit(x, class_set)
