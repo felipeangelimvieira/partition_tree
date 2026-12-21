@@ -196,7 +196,6 @@ impl ArtifactV0 {
             state.preflight(include_research, options)?;
         }
         let mut params = self.params.into_runtime(options, budget)?;
-        params.leaf_smoothing_lambda = fit.leaf_smoothing_lambda;
         fit.restore(
             &mut params.split_selection,
             &mut params.reference_measure,
@@ -204,6 +203,7 @@ impl ArtifactV0 {
             &mut params.max_y_splits,
             &mut params.n_jobs,
             &mut params.loss,
+            &mut params.leaf_smoothing_lambda,
             budget,
         )?;
         let fitted = self
@@ -243,15 +243,15 @@ impl ModelPersistence for PartitionTree {
     fn to_bytes(&self, options: ArtifactOptions) -> Result<Vec<u8>, SaveError> {
         let artifact = ArtifactV0::try_from_runtime(self, options)?;
         let params = self.params();
-        let mut fit = FitOptions::from_runtime(
+        let fit = FitOptions::from_runtime(
             params.split_selection,
             params.reference_measure,
             params.max_x_splits,
             params.max_y_splits,
             &params.n_jobs,
             params.loss.as_deref(),
+            params.leaf_smoothing_lambda,
         )?;
-        fit.leaf_smoothing_lambda = params.leaf_smoothing_lambda;
         partition_options::encode(Self::MODEL_KIND, artifact, fit, options)
     }
 

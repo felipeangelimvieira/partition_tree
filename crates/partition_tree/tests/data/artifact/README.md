@@ -1,6 +1,8 @@
 # Model artifact fixtures
 
-All five schema 4 fixtures store the maximum-gain split selection policy.
+The Partition Tree, Partition Forest, Balancing Tree, and Balancing Forest fixtures
+use schema 5; Flow uses schema 4. All fixtures store the maximum-gain split
+selection policy. Tree and forest fit options store `leaf_smoothing_lambda=0.0`.
 
 ## `partition_tree.bin`
 
@@ -12,14 +14,14 @@ All five schema 4 fixtures store the maximum-gain split selection policy.
   `col_subsample_per_node=None`, `max_candidate_split_points=None`, exact X backend,
   `x_max_bins=256`, `loss=SplitObjective::Nll`, `seed=7`, and no dtype
   overrides.
-- Header: container version 0, model schema version 4, Partition Tree kind, fixed-int
+- Header: container version 0, model schema version 5, Partition Tree kind, fixed-int
   little-endian bincode 1, Zstd level 3, Production profile.
-- Total artifact length: 289 bytes.
-- Stored compressed payload length: 249 bytes.
-- Decoded uncompressed payload length: 750 bytes.
-- Stored-payload CRC32C: `77538c85`; full-artifact CRC32C: `c90d96cc`.
+- Total artifact length: 290 bytes.
+- Stored compressed payload length: 250 bytes.
+- Decoded uncompressed payload length: 758 bytes.
+- Stored-payload CRC32C: `fc18cef0`; full-artifact CRC32C: `2fb46f43`.
 - SHA-256:
-  `d9c57f123cc2a28cd88f99141aac618709715a619561fb5331214ff8f1a8c3ee`.
+  `18c014a9bda73d29cbc9db60cf6aa1a7797b1ac9d78bb64ed24c044abd51cfd6`.
 - Query `x=[0.5,2.5]` retains prediction bits
   `[4603174215131657667,4603174215131657667]`, total-mass bits
   `[4605681218924227242;2]`, both exact ordered density-segment bit triples,
@@ -41,14 +43,14 @@ All five schema 4 fixtures store the maximum-gain split selection policy.
   `row_subsampling_per_tree_with_replacement=true`, `col_subsample_per_node=None`,
   `max_candidate_split_points=None`, exact X backend, `x_max_bins=256`,
   `loss=SplitObjective::Nll`, `seed=19`, and no dtype overrides.
-- Header: container version 0, model schema version 4, Partition Forest kind, fixed-int
+- Header: container version 0, model schema version 5, Partition Forest kind, fixed-int
   little-endian bincode 1, Zstd level 3, Production profile.
-- Total artifact length: 505 bytes.
-- Stored compressed payload length: 465 bytes.
-- Decoded uncompressed payload length: 2531 bytes.
-- Stored-payload CRC32C: `22e86ed9`; full-artifact CRC32C: `f1e4ee3f`.
+- Total artifact length: 506 bytes.
+- Stored compressed payload length: 466 bytes.
+- Decoded uncompressed payload length: 2539 bytes.
+- Stored-payload CRC32C: `875b26b0`; full-artifact CRC32C: `4dcfc638`.
 - SHA-256:
-  `37714242eaecd2d87a6b520ad2f60441ab032fcdfbf8b05d7fe9e127045584f3`.
+  `2d68be5d6525ac32394dc340c41306fb3f6178ded89dd85c0c11a92a16a805d8`.
 - Query `x=[-0.1,0.25,2.25,3.0]` retains predictions
   `[red,red,blue,blue]`, the `[blue,red]` category order, exact one-hot
   probability bits, and each ordered member's arena-node apply result
