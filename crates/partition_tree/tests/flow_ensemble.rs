@@ -92,7 +92,7 @@ fn categorical_flow_data(n: usize) -> (PTFrame, PTFrame) {
     )
 }
 
-fn canonical_bytes(value: &impl Serialize) -> Vec<u8> {
+fn canonical_bytes(value: &(impl Serialize + ?Sized)) -> Vec<u8> {
     serde_json::to_vec(&serde_json::to_value(value).unwrap()).unwrap()
 }
 
@@ -722,7 +722,10 @@ fn members_keep_local_early_stopping_histories() {
     let mut estimator = FlowPartitionTree {
         n_rounds: 25,
         n_members: 9,
-        learning_rate: 0.8.into(),
+        learning_rate: partition_tree::learning_rate::LearningRateSchedule::Cosine {
+            initial: 0.8,
+            final_rate: 0.2,
+        },
         max_depth: 2,
         max_leaves: 4,
         min_samples_xy: 4.0,
@@ -746,6 +749,23 @@ fn members_keep_local_early_stopping_histories() {
             .zip(estimator.validation_losses())
             .all(|(&count, losses)| losses.len() == (count + 2).min(estimator.n_rounds))
     );
+
+    let mut refitted = estimator.clone();
+    refitted.refit = true;
+    refitted.fit_frames(&x, &y).unwrap();
+    assert_eq!(refitted.validation_losses(), estimator.validation_losses());
+    assert_eq!(refitted.member_layer_counts(), counts);
+
+    let mut full = estimator.clone();
+    full.validation_fraction = Some(0.0);
+    full.early_stopping_rounds = None;
+    full.fit_frames(&x, &y).unwrap();
+    for (member, path) in refitted.members.iter().zip(&full.members) {
+        assert_eq!(
+            canonical_bytes(&member.layers),
+            canonical_bytes(&path.layers[..member.n_layers()])
+        );
+    }
 
     let paths = member_layer_bytes(&estimator);
     assert!(

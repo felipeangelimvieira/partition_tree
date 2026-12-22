@@ -151,6 +151,8 @@ pub struct FlowPartitionTree {
     pub validation_fraction: Option<f64>,
     pub validation_criterion: ValidationCriterion,
     pub early_stopping_rounds: Option<usize>,
+    /// Rebuild each selected path on all rows after early stopping.
+    pub refit: bool,
     // Fitted state
     pub base_cdf: Option<FlowOutcomeBase>,
     pub target_kind: Option<FlowTargetKind>,
@@ -200,6 +202,7 @@ impl Default for FlowPartitionTree {
             validation_fraction: Some(0.15),
             validation_criterion: ValidationCriterion::Nll,
             early_stopping_rounds: Some(200),
+            refit: false,
             base_cdf: None,
             target_kind: None,
             feature_category_labels: None,
@@ -573,25 +576,7 @@ impl FlowPartitionTree {
             (rows.take(training), Some(rows.take(validation)))
         } else {
             let holdout = external
-                .map(|v| {
-                    let semantics = FieldSemantics::decode(v.batch().schema_ref().field(0))
-                        .map_err(FitError::InvalidInput)?;
-                    if semantics.support.is_some() && semantics.support != support {
-                        return Err(FitError::InvalidInput(format!(
-                            "validation target {:?}: conflicting support",
-                            v.batch().schema_ref().field(0).name()
-                        )));
-                    }
-                    Observations::read(
-                        v,
-                        Some(base.logical_dtype()),
-                        "validation target",
-                        &FieldSemantics {
-                            support,
-                            ..semantics
-                        },
-                    )
-                })
+                .map(|v| Observations::read_validation(v, base.logical_dtype(), support))
                 .transpose()?;
             (rows, holdout)
         };
@@ -674,6 +659,21 @@ impl FlowPartitionTree {
         let rows = Observations::read(y, target_override, "target", &semantics)?;
         let n_validation = self.validation_size(y.height(), external.map(|(vx, _)| vx.height()))?;
         let split = n_validation.map(|size| holdout_indices(y.height(), size, resolved_seed));
+        Ok((
+            y_name,
+            self.prepare_rows(x, rows, semantics.support, resolved_seed, split, external)?,
+        ))
+    }
+
+    fn prepare_rows(
+        &self,
+        x: &PTFrame,
+        rows: Observations,
+        support: Option<ContinuousSupport>,
+        resolved_seed: Option<u64>,
+        split: Option<(Vec<usize>, Vec<usize>)>,
+        external: Option<(&PTFrame, &PTFrame)>,
+    ) -> Result<PreparedFlowFit, FitError> {
         let x_train_storage = split
             .as_ref()
             .map(|(training, _)| take_rows(x, training))
@@ -682,7 +682,7 @@ impl FlowPartitionTree {
 
         let target = self.prepare_target(
             rows,
-            semantics.support,
+            support,
             split.as_ref(),
             external.map(|(_, frame)| frame),
         )?;
@@ -742,18 +742,15 @@ impl FlowPartitionTree {
             })
             .transpose()?;
 
-        Ok((
-            y_name,
-            PreparedFlowFit {
-                split: split.filter(|_| matches!(target.train, TrainingData::Projected(_))),
-                training_features,
-                validation_view,
-                target,
-                feature_category_labels: training_category_labels,
-                histogram_strategy,
-                resolved_seed,
-            },
-        ))
+        Ok(PreparedFlowFit {
+            split: split.filter(|_| matches!(target.train, TrainingData::Projected(_))),
+            training_features,
+            validation_view,
+            target,
+            feature_category_labels: training_category_labels,
+            histogram_strategy,
+            resolved_seed,
+        })
     }
 
     pub fn fit_frames(&mut self, x: &PTFrame, y: &PTFrame) -> Result<(), FitError> {
@@ -787,6 +784,11 @@ impl FlowPartitionTree {
     }
 
     pub(super) fn validate_params(&self) -> Result<(), FitError> {
+        if self.refit && self.early_stopping_rounds.is_none() {
+            return Err(FitError::InvalidInput(
+                "refit requires early_stopping_rounds".into(),
+            ));
+        }
         self.objective.validate().map_err(FitError::InvalidInput)?;
         if !self.min_gain.is_finite() || self.min_gain < 0.0 {
             return Err(FitError::InvalidInput(format!(
@@ -841,16 +843,13 @@ impl FlowPartitionTree {
         Ok(())
     }
 
-    fn fit_in_pool(
-        &mut self,
-        x: &PTFrame,
-        y: &PTFrame,
-        external: Option<(&PTFrame, &PTFrame)>,
-    ) -> Result<(), FitError> {
-        self.validate_params()?;
-        let resolved_seed = self.resolved_fit_seed();
-        let (y_name, prepared) = self.prepare_fit(x, y, resolved_seed, external)?;
-        let members = fit_all_members(self.n_members, |member_index| {
+    fn fit_members(
+        &self,
+        prepared: &PreparedFlowFit,
+        counts: Option<&[usize]>,
+    ) -> Result<Vec<FlowMember>, FitError> {
+        fit_all_members(self.n_members, |member_index| {
+            let rounds = counts.map_or(self.n_rounds, |counts| counts[member_index]);
             let seed = member_seed(prepared.resolved_seed, member_index);
             let budget = self.pair_budget_for(member_index);
             match &prepared.target.train {
@@ -866,14 +865,59 @@ impl FlowPartitionTree {
                         registry: Arc::new(DTypeRegistry::default()),
                         resolved_seed: seed,
                     },
+                    rounds,
                 ),
                 TrainingData::Points(_) => {
                     let mut inputs = prepared.member_inputs(registry_for_member(budget, seed));
                     inputs.resolved_seed = seed;
-                    fit_member(self, inputs)
+                    fit_member(self, inputs, rounds)
                 }
             }
-        })?;
+        })
+    }
+
+    fn fit_in_pool(
+        &mut self,
+        x: &PTFrame,
+        y: &PTFrame,
+        external: Option<(&PTFrame, &PTFrame)>,
+    ) -> Result<(), FitError> {
+        self.validate_params()?;
+        let resolved_seed = self.resolved_fit_seed();
+        let (y_name, mut prepared) = self.prepare_fit(x, y, resolved_seed, external)?;
+        let mut members = self.fit_members(&prepared, None)?;
+        if self.refit {
+            let (counts, histories): (Vec<_>, Vec<_>) = members
+                .into_iter()
+                .map(|member| (member.n_layers(), member.validation_losses))
+                .unzip();
+            let dtype = prepared.target.base.logical_dtype();
+            drop(prepared);
+            let semantics = FieldSemantics::decode(y.batch().schema_ref().field(0))
+                .map_err(FitError::InvalidInput)?;
+            let mut rows = Observations::read(y, Some(dtype), "target", &semantics)?;
+            let combined;
+            let features = if let Some((vx, vy)) = external {
+                rows = rows.append(Observations::read_validation(vy, dtype, semantics.support)?)?;
+                let batch = arrow_select::concat::concat_batches(
+                    x.batch().schema_ref(),
+                    [x.batch(), vx.batch()],
+                )
+                .map_err(|e| {
+                    FitError::InvalidInput(format!("cannot combine refit features: {e}"))
+                })?;
+                combined = PTFrame::from_batch(batch).map_err(FitError::InvalidInput)?;
+                &combined
+            } else {
+                x
+            };
+            prepared =
+                self.prepare_rows(features, rows, semantics.support, resolved_seed, None, None)?;
+            members = self.fit_members(&prepared, Some(&counts))?;
+            for (member, history) in members.iter_mut().zip(histories) {
+                member.validation_losses = history;
+            }
+        }
 
         self.target_kind = Some(match &prepared.target.base {
             FlowOutcomeBase::Continuous(_) => FlowTargetKind::Continuous,
@@ -905,6 +949,30 @@ enum Observations {
 }
 
 impl Observations {
+    fn read_validation(
+        v: &PTFrame,
+        dtype: LogicalDType,
+        support: Option<ContinuousSupport>,
+    ) -> Result<Self, FitError> {
+        let semantics = FieldSemantics::decode(v.batch().schema_ref().field(0))
+            .map_err(FitError::InvalidInput)?;
+        if semantics.support.is_some() && semantics.support != support {
+            return Err(FitError::InvalidInput(format!(
+                "validation target {:?}: conflicting support",
+                v.batch().schema_ref().field(0).name()
+            )));
+        }
+        Observations::read(
+            v,
+            Some(dtype),
+            "validation target",
+            &FieldSemantics {
+                support,
+                ..semantics
+            },
+        )
+    }
+
     fn read(
         y: &PTFrame,
         required: Option<LogicalDType>,
@@ -947,6 +1015,35 @@ impl Observations {
             LogicalDType::Continuous => Self::Points(values),
             LogicalDType::QuantizedContinuous(spec) => Self::Grid(values, spec),
             _ => unreachable!("unsupported Flow target"),
+        })
+    }
+
+    fn append(self, other: Self) -> Result<Self, FitError> {
+        Ok(match (self, other) {
+            (Self::Points(mut a), Self::Points(b)) => {
+                a.extend(b);
+                Self::Points(a)
+            }
+            (Self::Grid(mut a, spec), Self::Grid(b, _)) => {
+                a.extend(b);
+                Self::Grid(a, spec)
+            }
+            (Self::Intervals(mut a), Self::Intervals(b)) => {
+                a.extend(b);
+                Self::Intervals(a)
+            }
+            (Self::Intervals(mut a), Self::Points(b)) => {
+                a.extend(b.into_iter().map(|v| (v, v)));
+                Self::Intervals(a)
+            }
+            (Self::Points(a), Self::Intervals(b)) => {
+                Self::Intervals(a.into_iter().map(|v| (v, v)).chain(b).collect())
+            }
+            _ => {
+                return Err(FitError::InvalidInput(
+                    "incompatible refit target domains".into(),
+                ));
+            }
         })
     }
 

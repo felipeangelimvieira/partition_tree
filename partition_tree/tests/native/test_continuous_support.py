@@ -49,14 +49,15 @@ def test_joint_density_uses_each_coordinates_support(cls, options, expansion):
 
 
 @pytest.mark.parametrize("interval", [False, True])
-def test_affine_support_covers_unobserved_values_and_validation(interval):
+@pytest.mark.parametrize("refit", [False, True])
+def test_affine_support_covers_unobserved_values_and_validation(interval, refit):
     x = pt.PTFrame({"x": [1., 2.] * 12})
     values = pt.Interval([.4] * 24, [.6] * 24) if interval else [.4, .6] * 12
     y = pt.PTFrame({"y": values}).with_field("y", support=(0., 1.))
     val = pt.PTFrame({"y": [.1, .9]})
     query = x.take([0, 1])
     model = pt.FlowPartitionTree(n_members=1, n_rounds=1, max_leaves=1,
-                                 boundaries_expansion_factor=2., validation_criterion="nll")
+                                 refit=refit, boundaries_expansion_factor=2., validation_criterion="nll")
     model.fit(x, y, X_val=query, Y_val=val)
     dist = pickle.loads(pickle.dumps(model)).predict(query)
     assert dist.density(val).to_arrow()["density"].to_pylist() == pytest.approx([1., 1.])
