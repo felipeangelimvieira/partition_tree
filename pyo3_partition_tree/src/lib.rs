@@ -92,9 +92,13 @@ fn capabilities<T: EstimatorCapabilities>(py: Python<'_>) -> PyResult<PyEstimato
         outcomes: PyFrozenSet::new(py, forms)?.unbind(),
         target_domains: PyFrozenSet::new(
             py,
-            T::TARGET_DOMAINS
-                .iter()
-                .map(|&inner| Domain { inner }.kind()),
+            T::TARGET_DOMAINS.iter().map(|&inner| {
+                Domain {
+                    inner,
+                    support: None,
+                }
+                .kind()
+            }),
         )?
         .unbind(),
     })
@@ -127,21 +131,33 @@ fn validate_outcomes<T: EstimatorCapabilities>(
 #[pyclass(module = "pyo3_partition_tree", name = "Domain", frozen)]
 pub struct Domain {
     inner: LogicalDType,
+    support: Option<partition_tree::frame::ContinuousSupport>,
 }
 
 #[pymethods]
 impl Domain {
     #[staticmethod]
-    pub fn continuous() -> Self {
-        Self {
+    #[pyo3(signature = (support=None))]
+    pub fn continuous(support: Option<(f64, f64)>) -> PyResult<Self> {
+        Ok(Self {
             inner: LogicalDType::Continuous,
-        }
+            support: support
+                .map(|(lo, hi)| partition_tree::frame::ContinuousSupport::new(lo, hi))
+                .transpose()
+                .map_err(PyValueError::new_err)?,
+        })
+    }
+
+    #[getter]
+    fn support(&self) -> Option<(f64, f64)> {
+        self.support.map(|s| s.bounds())
     }
 
     #[staticmethod]
     pub fn categorical() -> Self {
         Self {
             inner: LogicalDType::Categorical,
+            support: None,
         }
     }
 
@@ -149,6 +165,7 @@ impl Domain {
     pub fn integer() -> Self {
         Self {
             inner: LogicalDType::Integer,
+            support: None,
         }
     }
 
@@ -156,7 +173,10 @@ impl Domain {
     pub fn quantized_continuous(resolution: f64) -> PyResult<Self> {
         let inner = LogicalDType::quantized_continuous(resolution)
             .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            support: None,
+        })
     }
 
     /// Infer a quantized domain from the populated-bin fraction of fitting values.
@@ -172,7 +192,10 @@ impl Domain {
             .map_err(PyValueError::new_err)?;
         let inner = QuantizedContinuousSpec::infer(&values, lattice)
             .map_or(LogicalDType::Continuous, LogicalDType::QuantizedContinuous);
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            support: None,
+        })
     }
 
     #[getter]
@@ -194,6 +217,9 @@ impl Domain {
     }
 
     pub fn __repr__(&self) -> String {
+        if let Some(bounds) = self.support() {
+            return format!("Domain.continuous(support={bounds:?})");
+        }
         match self.inner {
             LogicalDType::Continuous => "Domain.continuous()".to_string(),
             LogicalDType::Categorical => "Domain.categorical()".to_string(),
@@ -215,6 +241,7 @@ impl Domain {
         let constructor = py.get_type::<Self>().getattr(self.kind())?;
         let args = match self.resolution() {
             Some(resolution) => PyTuple::new(py, [resolution])?,
+            None if self.support.is_some() => PyTuple::new(py, [self.support()])?,
             None => PyTuple::empty(py),
         };
         Ok((constructor, args))
@@ -241,6 +268,11 @@ fn parse_dtype_overrides(
                 "dtype_overrides['{column}'] must be a Domain"
             ))
         })?;
+        if domain.support.is_some() {
+            return Err(PyValueError::new_err(format!(
+                "declare support for {column:?} on the PTFrame field"
+            )));
+        }
         parsed.insert(column, domain.inner);
     }
 

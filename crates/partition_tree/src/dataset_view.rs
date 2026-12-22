@@ -245,6 +245,11 @@ pub trait ColumnView: Send + Sync {
     /// Logical data type.
     fn logical_dtype(&self) -> LogicalDType;
 
+    /// Fixed bounds in this column's coordinate system.
+    fn support(&self) -> Option<crate::frame::ContinuousSupport> {
+        None
+    }
+
     /// Get a continuous (f64) value at row `idx`. Returns `None` for nulls.
     fn get_f64(&self, idx: usize) -> Option<f64>;
 

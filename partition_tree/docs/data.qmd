@@ -173,6 +173,6 @@ For constructor examples across all interfaces, see [Specify the target domain](
 
 ## Check support and generalization
 
-Record training ranges and category levels, then compare held-out and incoming rows against them. A finite prediction outside an observed feature range is not evidence of reliable extrapolation. Continuous target laws have fitted support: events outside it can receive zero density, and their negative log score can be infinite. Tree and forest target boundary expansion is controlled by `boundaries_expansion_factor`.
+Record training ranges and category levels, then compare held-out and incoming rows against them. A finite prediction outside an observed feature range is not evidence of reliable extrapolation. Continuous target laws have fitted support: events outside it can receive zero density, and their negative log score can be infinite. Tree and forest targets use `boundaries_expansion_factor` for inferred bounds. [Declared continuous support](target-domain.qmd#set-continuous-support-by-column) fixes each specified range exactly.
 
 Evaluate the quantity you will use: class probabilities with log loss, point predictions with MAE, distributions with interval coverage and CRPS, and treatment weights with overlap, balance, and weight-concentration diagnostics. Report nonfinite predictions and excluded rows alongside scores. Choose a representative validation split before tuning and reserve a final test set. Follow the task tutorials and [Estimator Guide](estimators.qmd) for concrete examples.

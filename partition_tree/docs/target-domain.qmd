@@ -18,10 +18,40 @@ from partitiontree import Domain
 | Integer lattice | `Domain.integer()` | Counts with unit spacing |
 | Unordered categories | `Domain.categorical()` | Treatment groups |
 
-Resolution must be positive and uses the target's units. These declarations
-specify the kind of domain; they do not supply a minimum, maximum, or a list of
-allowed categories. Numeric support and category levels come from the training
-data. See [support and generalization](data.qmd#check-support-and-generalization).
+Resolution must be positive and uses the target's units. By default, numeric
+support and category levels come from training data. See
+[support and generalization](data.qmd#check-support-and-generalization).
+
+## Set continuous support by column
+
+If a fraction can range from zero to one even though your sample only spans
+0.4 to 0.6, declare the full range on its field.
+
+```python
+from partitiontree import Domain, PTFrame
+
+Y = PTFrame(
+    {"fraction": [0.4, 0.5, 0.6], "minutes": [10., 12., 18.]},
+    schema={"fraction": Domain.continuous(support=(0, 1))},
+)
+Y.schema["fraction"].support  # (0.0, 1.0)
+Y.schema["minutes"].support   # None
+```
+
+Partition Tree and Partition Forest use exactly [0, 1] for the fraction.
+Only minutes receive automatic boundary expansion. Every forest member uses
+the declared range, even when it trains on a subsample. To set bounds on an
+existing frame, use `Y = Y.with_field("minutes", support=(0, 60))`.
+The sklearn and skpro regressors accept the same continuous declaration
+through `dtype_overrides`.
+
+Flow with `base_cdf="affine"` maps the declared endpoints to zero and one
+for point and interval observations. The bounds must be finite and strictly
+increasing. All training and validation observations must lie inside them,
+including both ends of each interval. Validation may omit the declaration
+or repeat the training bounds. A constant sample is valid inside a declared
+range. Other Flow bases, grid measurements, integers and categories do not
+accept continuous bounds. Feature splits keep their usual unbounded routing.
 
 ## sklearn and skpro regressors
 
@@ -70,7 +100,7 @@ lie within the fitted grid for NLL, MAE and CRPS.
 
 ## Continuous Flow targets
 
-Flow applies any boundary padding in the target's original units when fitting
+For inferred support, Flow applies any boundary padding in the target's original units when fitting
 the base CDF. Every layer, including the first, uses a uniform reference on
 $[0, 1]$, so an interval $[a, b]$ has reference probability $b - a$.
 Saved models keep their fitted domains. Refit to apply this training rule.
@@ -111,11 +141,12 @@ example, a first cut at 14 minutes splits the observation `[13, 15)` evenly.
 An exact reading goes to one child. Bounds can overlap and widths can vary.
 
 Use finite bounds, a continuous domain and an affine base. Flow cannot fit
-missing outcomes, infinite endpoints or a single repeated exact value.
+missing outcomes or infinite endpoints. For a single repeated exact value,
+declare a continuous support with positive width.
 For a worked example of approximating an open-ended observation with a
 finite upper bound, see [Fit right-censored durations](tutorials/censored.qmd).
 
-Flow fits the support to the smallest lower and largest
+Without declared bounds, Flow fits the support to the smallest lower and largest
 upper bounds, with the usual padding. An internal holdout contributes to
 these extrema. External validation leaves this support fixed.
 

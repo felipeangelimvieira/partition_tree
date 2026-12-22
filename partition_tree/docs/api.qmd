@@ -251,6 +251,13 @@ grid inference. Categorical columns retain their type. The resulting grid is
 subject to the estimator's domain constraints. Specify a width when the
 measurement precision is known.
 
+Use `Domain.continuous(support=(lower, upper))` in a frame schema or a
+regression adapter override. On an existing continuous field, use
+`Y.with_field("outcome", support=(lower, upper))`. Read the bounds from
+`Y.schema["outcome"].support`. Partition Tree, Partition Forest and affine
+Flow use [declared support](target-domain.qmd#set-continuous-support-by-column)
+exactly and apply boundary expansion only to inferred ranges.
+
 For a geometric law, a continuous density has units of inverse outcome
 volume. A probability mass is dimensionless. On a quantized coordinate,
 density is atom mass divided by the bin width.

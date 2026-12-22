@@ -25,8 +25,14 @@ impl PyField {
     fn domain(&self) -> Option<crate::Domain> {
         self.semantics.domain.map(|inner| crate::Domain {
             inner: inner.domain(),
+            support: self.semantics.support,
         })
     }
+    #[getter]
+    fn support(&self) -> Option<(f64, f64)> {
+        self.semantics.support.map(|s| s.bounds())
+    }
+
     #[getter]
     fn observation(&self) -> &str {
         if self.semantics.observation == "range" {
@@ -405,6 +411,14 @@ impl PyPTFrame {
                         )));
                     }
 
+                    if let Some(support) = domain.support {
+                        if current.support.is_some_and(|bounds| bounds != support) {
+                            return Err(PyValueError::new_err(format!(
+                                "field {name:?}: conflicting support"
+                            )));
+                        }
+                        support.write_metadata(&mut metadata);
+                    }
                     metadata.insert("pt.logical_dtype".into(), domain.kind().into());
                     if let Some(step) = domain.resolution() {
                         metadata.insert("pt.resolution".into(), step.to_string());
@@ -699,7 +713,7 @@ impl PyPTFrame {
     }
 
     /// Return a frame sharing the data and carrying updated field semantics.
-    #[pyo3(signature = (name, *, logical_dtype=None, resolution=None, reference_measure=None, atom_weight=None))]
+    #[pyo3(signature = (name, *, logical_dtype=None, resolution=None, reference_measure=None, atom_weight=None, support=None))]
     fn with_field(
         &self,
         name: &str,
@@ -707,6 +721,7 @@ impl PyPTFrame {
         resolution: Option<f64>,
         reference_measure: Option<&str>,
         atom_weight: Option<f64>,
+        support: Option<(f64, f64)>,
     ) -> PyResult<Self> {
         let schema = self.inner.batch().schema_ref();
         let field = schema
@@ -714,6 +729,11 @@ impl PyPTFrame {
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         let mut metadata = field.metadata().clone();
         let invalid = |why: &str| PyValueError::new_err(format!("field {name:?}: {why}"));
+        if let Some((low, high)) = support {
+            partition_tree::frame::ContinuousSupport::new(low, high)
+                .map_err(|e| invalid(&e))?
+                .write_metadata(&mut metadata);
+        }
         if let Some(kind) = logical_dtype {
             if !matches!(
                 kind,

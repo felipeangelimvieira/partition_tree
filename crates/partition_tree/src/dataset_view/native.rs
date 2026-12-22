@@ -16,6 +16,7 @@ use crate::conf::{TARGET_PREFIX, target_name};
 pub struct NativeColumn {
     name: String,
     dtype: LogicalDType,
+    support: Option<crate::frame::ContinuousSupport>,
     data: Values,
     len: usize,
     validity: Option<NullBuffer>,
@@ -114,6 +115,9 @@ impl NativeColumn {
                 inferred
             }
         });
+        if semantics.support.is_some() && dtype != LogicalDType::Continuous {
+            return Err("support requires a continuous field".into());
+        }
         if declared.is_some_and(|d| d != dtype) {
             return Err(format!(
                 "declared dtype {declared:?} conflicts with required {dtype:?}"
@@ -202,6 +206,7 @@ impl NativeColumn {
         let col = Self {
             name,
             dtype,
+            support: semantics.support,
             data: values,
             len: data.len(),
             validity: validity.filter(|v| v.null_count() != 0),
@@ -314,6 +319,10 @@ impl NativeColumn {
 }
 
 impl ColumnView for NativeColumn {
+    fn support(&self) -> Option<crate::frame::ContinuousSupport> {
+        self.support
+    }
+
     fn name(&self) -> &str {
         &self.name
     }
@@ -486,6 +495,18 @@ impl NativeDataset {
                         }
                     )
                 })?;
+                if weights.is_some()
+                    && col.is_target()
+                    && let Some(support) = col.support()
+                {
+                    for row in 0..col.len() {
+                        if let Some(v) = col.get_f64(row) {
+                            support
+                                .check(v, v, row)
+                                .map_err(|e| format!("target field {:?}: {e}", field.name()))?;
+                        }
+                    }
+                }
                 if weights.is_some() {
                     sorted_indices.insert(name, col.sorted_indices());
                 }

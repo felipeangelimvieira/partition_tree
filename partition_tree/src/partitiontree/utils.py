@@ -323,7 +323,7 @@ def _resolve_dtype_overrides(
             frame = targets if outcome else features
             if isinstance(frame, PTFrame):
                 batch = frame.to_arrow()
-                if b"pt.logical_dtype" in (batch.schema.field(column).metadata or {}):
+                if frame.schema[column].support is not None or b"pt.logical_dtype" in (batch.schema.field(column).metadata or {}):
                     continue
                 series = batch[column].to_pandas()
             else:
@@ -368,12 +368,6 @@ def _prepare_regression_training_data(X, y, dtype_overrides=None):
         targets = y
         y_df = y
         target_input_names = y_columns
-        batch = y.to_arrow()
-        for field, column in zip(batch.schema, batch.columns, strict=True):
-            if pa.types.is_floating(field.type) or pa.types.is_integer(field.type):
-                bounds = pc.min_max(column.cast(pa.float32()) if pa.types.is_float16(field.type) else column).as_py()
-                if bounds["min"] is not None and bounds["min"] == bounds["max"]:
-                    raise ValueError(f"Training outcome column {field.name!r} is constant. Expected at least two distinct values.")
     else:
         y_df = _coerce_target_dataframe(y)
         y_columns = y_df.columns.to_list()
@@ -381,9 +375,6 @@ def _prepare_regression_training_data(X, y, dtype_overrides=None):
         y_df, _ = _preprocess_y(y_df)
         y_df = y_df.astype(float)
         targets = PTFrame(y_df)
-        for name, (_, values) in zip(target_input_names, y_df.items(), strict=True):
-            if values.nunique(dropna=True) == 1:
-                raise ValueError(f"Training outcome column {name!r} is constant. Expected at least two distinct values.")
 
     if isinstance(X, PTFrame):
         features = X
@@ -400,6 +391,15 @@ def _prepare_regression_training_data(X, y, dtype_overrides=None):
     feature_domains = resolved if isinstance(X, PTFrame) else _feature_domains(features, resolved)
     features = _apply_frame_domains(features, feature_domains)
     targets = _apply_frame_domains(targets, resolved)
+    batch = targets.to_arrow()
+    schema = targets.schema
+    for name, field, column in zip(target_input_names, batch.schema, batch.columns, strict=True):
+        if schema[field.name].support is not None:
+            continue
+        if pa.types.is_floating(field.type) or pa.types.is_integer(field.type):
+            bounds = pc.min_max(column.cast(pa.float32()) if pa.types.is_float16(field.type) else column).as_py()
+            if bounds["min"] is not None and bounds["min"] == bounds["max"]:
+                raise ValueError(f"Training outcome column {name!r} is constant. Expected at least two distinct values.")
     return features, targets, y_columns, categories
 
 
