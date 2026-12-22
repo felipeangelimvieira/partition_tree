@@ -279,7 +279,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h2 class="anchored" data-anchor-id="keep-a-stable-schema">Keep a stable schema</h2>
 <p>Use a pandas DataFrame with unique, meaningful column names. Keep the same feature names and meanings at prediction time; use the training column order when constructing arrays, because arrays carry no names. Numeric measurements must keep their units. Sparse matrices are not supported by the sklearn feature preprocessing.</p>
 <p>The following small, simulated table illustrates the schema. Replace it with your own observations while keeping the same row alignment and column meanings.</p>
-<div id="691c07d5" class="cell" data-execution_count="1">
+<div id="7d3f73cc" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">pandas</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pd</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">observations</span> <span class="pt-o">=</span> <span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">({</span></span>
@@ -329,7 +329,7 @@ dtype: object</code></pre>
 <section id="explicit-intervals" class="level3">
 <h3 class="anchored" data-anchor-id="explicit-intervals">Explicit intervals</h3>
 <p>Construct bounds by row position, or supply an Arrow struct containing <code>low</code>, <code>high</code>, <code>lower_closed</code> and <code>upper_closed</code>. A struct supplies its own closures and parent null mask. Two missing bounds make a missing observation.</p>
-<div id="17acae03" class="cell" data-execution_count="2">
+<div id="4c3afbfb" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">partitiontree</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pt</span></span>
 <span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">ranges</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PTFrame</span><span class="pt-p">({</span></span>
@@ -342,7 +342,7 @@ dtype: object</code></pre>
 <span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>                    <span class="pt-n">schema</span><span class="pt-o">=</span><span class="pt-p">{</span><span class="pt-s2">"visits"</span><span class="pt-p">:</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-n">Domain</span><span class="pt-o">.</span><span class="pt-nf">integer</span><span class="pt-p">()})</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>Intervals default to a continuous domain, preserving endpoint storage precision. An integer domain requires at least one integer between the stated limits. Only open outward infinities are valid unbounded limits. Plain structs remain ordinary data unless their field schema explicitly marks interval observations.</p>
-<div id="fa991ff9" class="cell" data-execution_count="3">
+<div id="a2818971" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">matplotlib.pyplot</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">plt</span></span>
 <span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">preview</span> <span class="pt-o">=</span> <span class="pt-n">ranges</span><span class="pt-o">.</span><span class="pt-nf">take</span><span class="pt-p">([</span><span class="pt-mi">0</span><span class="pt-p">,</span> <span class="pt-mi">1</span><span class="pt-p">])</span><span class="pt-o">.</span><span class="pt-nf">intervals</span><span class="pt-p">(</span><span class="pt-s2">"temperature"</span><span class="pt-p">)</span></span>
@@ -388,7 +388,7 @@ dtype: object</code></pre>
 <section id="set-outcome-resolution-from-the-measurement-process" class="level2">
 <h2 class="anchored" data-anchor-id="set-outcome-resolution-from-the-measurement-process">Set outcome resolution from the measurement process</h2>
 <p>A continuously measured target and a value recorded on a grid define different laws. For a two-minute recording interval, specify the grid explicitly:</p>
-<div id="dbdeaa38" class="cell" data-execution_count="4">
+<div id="33137695" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">from</span><span class="pt-w"> </span><span class="pt-nn">partitiontree</span><span class="pt-w"> </span><span class="pt-kn">import</span> <span class="pt-n">Domain</span><span class="pt-p">,</span> <span class="pt-n">skpro</span></span>
 <span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">X_train</span> <span class="pt-o">=</span> <span class="pt-n">pd</span><span class="pt-o">.</span><span class="pt-nf">DataFrame</span><span class="pt-p">({</span><span class="pt-s2">"route_km"</span><span class="pt-p">:</span> <span class="pt-p">[</span><span class="pt-mf">2.0</span><span class="pt-p">,</span> <span class="pt-mf">4.0</span><span class="pt-p">,</span> <span class="pt-mf">6.0</span><span class="pt-p">,</span> <span class="pt-mf">8.0</span><span class="pt-p">,</span> <span class="pt-mf">10.0</span><span class="pt-p">,</span> <span class="pt-mf">12.0</span><span class="pt-p">]})</span></span>
