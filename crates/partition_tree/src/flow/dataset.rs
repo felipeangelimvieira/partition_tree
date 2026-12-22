@@ -9,6 +9,10 @@ struct FlowTargetColumn {
 }
 
 impl ColumnView for FlowTargetColumn {
+    fn support(&self) -> Option<crate::frame::ContinuousSupport> {
+        Some(crate::frame::ContinuousSupport::UNIT)
+    }
+
     fn name(&self) -> &str {
         flow_target_name()
     }
@@ -223,8 +227,10 @@ mod tests {
     }
 
     fn prepared(x: &PTFrame, u: &[f64]) -> NativeDataset {
-        let target =
-            PTFrame::from_columns([(flow_target_name(), floats(u.iter().copied()))]).unwrap();
+        let target = PTFrame::from_columns([(flow_target_name(), floats(u.iter().copied()))])
+            .unwrap()
+            .with_support(flow_target_name(), crate::frame::ContinuousSupport::UNIT)
+            .unwrap();
         NativeDataset::training(x, &target, None, &HashMap::new()).unwrap()
     }
 

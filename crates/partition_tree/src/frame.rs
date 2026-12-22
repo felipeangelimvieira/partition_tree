@@ -7,10 +7,46 @@ use crate::dataset_view::{ColumnView, LogicalDType, NativeColumn, QuantizedConti
 use arrow_array::{ArrayRef, RecordBatch, RecordBatchOptions};
 use arrow_schema::{DataType, Field, Schema};
 
+/// Closed bounds in the original units of a continuous field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContinuousSupport(f64, f64);
+
+impl ContinuousSupport {
+    pub const UNIT: Self = Self(0.0, 1.0);
+
+    pub fn new(lower: f64, upper: f64) -> Result<Self, String> {
+        if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+            return Err("support requires finite endpoints with lower < upper".into());
+        }
+        Ok(Self(lower, upper))
+    }
+
+    pub fn bounds(self) -> (f64, f64) {
+        (self.0, self.1)
+    }
+
+    pub fn write_metadata(self, metadata: &mut HashMap<String, String>) {
+        metadata.insert("pt.support.lower".into(), self.0.to_string());
+        metadata.insert("pt.support.upper".into(), self.1.to_string());
+    }
+
+    pub(crate) fn check(self, low: f64, high: f64, row: usize) -> Result<(), String> {
+        if low >= self.0 && high <= self.1 {
+            Ok(())
+        } else {
+            Err(format!(
+                "row {row}: observation outside support [{}, {}]",
+                self.0, self.1
+            ))
+        }
+    }
+}
+
 /// The interpretation of one Arrow field, shared by storage and consumers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FieldSemantics {
     pub domain: Option<LogicalDType>,
+    pub support: Option<ContinuousSupport>,
     pub declared: bool,
     pub observation: String,
     pub reference_measure: Option<String>,
@@ -29,12 +65,14 @@ impl FieldSemantics {
         }
     }
 
-    pub const METADATA_KEYS: [&'static str; 5] = [
+    pub const METADATA_KEYS: [&'static str; 7] = [
         "pt.logical_dtype",
         "pt.resolution",
         "pt.observation",
         "pt.reference_measure",
         "pt.atom_weight",
+        "pt.support.lower",
+        "pt.support.upper",
     ];
 
     pub fn decode(field: &Field) -> Result<Self, String> {
@@ -68,6 +106,20 @@ impl FieldSemantics {
                     .map_err(|_| "invalid quantization resolution")?,
             )?),
             Some(other) => return Err(format!("unknown logical dtype {other:?}")),
+        };
+        let support = match (
+            metadata.get("pt.support.lower"),
+            metadata.get("pt.support.upper"),
+        ) {
+            (None, None) => None,
+            (Some(low), Some(high)) if domain == Some(LogicalDType::Continuous) => {
+                Some(ContinuousSupport::new(
+                    low.parse().map_err(|_| "invalid lower support endpoint")?,
+                    high.parse().map_err(|_| "invalid upper support endpoint")?,
+                )?)
+            }
+            (Some(_), Some(_)) => return Err("support requires a continuous field".into()),
+            _ => return Err("support requires both endpoints".into()),
         };
         if metadata.contains_key("pt.resolution")
             && !matches!(domain, Some(LogicalDType::QuantizedContinuous(_)))
@@ -144,6 +196,7 @@ impl FieldSemantics {
         }
         Ok(Self {
             domain,
+            support,
             declared: metadata.contains_key("pt.logical_dtype"),
             observation: if matches!(domain, Some(LogicalDType::QuantizedContinuous(_))) {
                 "interval".into()
@@ -371,6 +424,18 @@ impl PTFrame {
 
     pub fn batch(&self) -> &RecordBatch {
         &self.batch
+    }
+
+    /// Set the closed range of a continuous coordinate, preserving other field metadata.
+    pub fn with_support(&self, name: &str, support: ContinuousSupport) -> Result<Self, String> {
+        let field = self
+            .batch
+            .schema_ref()
+            .field_with_name(name)
+            .map_err(|e| e.to_string())?;
+        let mut metadata = field.metadata().clone();
+        support.write_metadata(&mut metadata);
+        self.with_field_metadata(name, metadata)
     }
 
     /// Replace the selected field's metadata, sharing all column buffers.

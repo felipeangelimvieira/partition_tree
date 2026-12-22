@@ -27,28 +27,20 @@ use crate::rule::DynRule;
 ///   the observed range.
 pub struct ContinuousPlugin {
     searcher: ContinuousColumnSplitSearcher,
-    target_domain: Option<(f64, f64)>,
 }
 
 impl ContinuousPlugin {
     /// Create a new `ContinuousPlugin`.
     pub fn new() -> Self {
         Self {
-            target_domain: None,
             searcher: ContinuousColumnSplitSearcher::new(),
         }
-    }
-
-    pub(crate) fn with_target_domain(mut self, domain: (f64, f64)) -> Self {
-        self.target_domain = Some(domain);
-        self
     }
 
     pub(crate) fn with_target_candidate_generator(
         generator: Arc<dyn ContinuousTargetCandidateGenerator>,
     ) -> Self {
         Self {
-            target_domain: None,
             searcher: ContinuousColumnSplitSearcher::with_target_candidate_generator(generator),
         }
     }
@@ -73,13 +65,14 @@ impl DTypePlugin for ContinuousPlugin {
         let is_target = col.name().starts_with(TARGET_PREFIX);
 
         if is_target {
-            if let Some((low, high)) = self.target_domain {
+            if let Some(support) = col.support() {
+                let (low, high) = support.bounds();
                 return Box::new(ContinuousInterval::new(
                     low,
                     high,
                     true,
                     true,
-                    self.target_domain,
+                    Some((low, high)),
                     true,
                 ));
             }

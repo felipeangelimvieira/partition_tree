@@ -11,6 +11,15 @@ from partitiontree.sklearn import PartitionForestRegressor, PartitionTreeRegress
 from partitiontree.utils import _infer_quantized_resolution
 
 
+def test_constant_sample_predicts_midpoint_of_declared_support():
+    x = pd.DataFrame({"x": [1., 2., 3.]})
+    y = pd.DataFrame({"fraction": [.3] * 3})
+    model = PartitionTreeRegressor(
+        max_leaves=1, dtype_overrides={"fraction": Domain.continuous(support=(0, 1))}
+    ).fit(x, y)
+    np.testing.assert_allclose(model.predict(x), .5)
+
+
 def test_regressor_fits_and_predicts_with_bounded_targets():
     features, target = make_regression(
         n_samples=2_000, noise=10, n_features=2, n_informative=1, random_state=20

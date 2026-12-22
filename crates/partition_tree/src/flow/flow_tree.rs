@@ -13,6 +13,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::api::{EstimatorCapabilities, FitError, OutcomeForm, PredictError};
+use crate::frame::{ContinuousSupport, FieldSemantics};
 
 use crate::binning::{default_max_bins, validate_max_bins};
 use crate::conf::{original_target_name, target_name};
@@ -511,41 +512,52 @@ impl FlowPartitionTree {
     fn prepare_target(
         &self,
         rows: Observations,
+        support: Option<ContinuousSupport>,
         split: Option<&(Vec<usize>, Vec<usize>)>,
         external: Option<&PTFrame>,
     ) -> Result<PreparedFlowTarget, FitError> {
         // The full input determines support, including an internal holdout.
         // A separate validation frame never contributes to this fit.
-        let base = match &rows {
-            Observations::Grid(values, spec) => FlowOutcomeBase::Quantized(
-                QuantizedFlowBase::fit(values, *spec, self.boundaries_expansion_factor)
-                    .map_err(FitError::InvalidInput)?,
-            ),
-            Observations::Points(values) => FlowOutcomeBase::Continuous(BaseCdf::fit(
-                values,
-                self.base_cdf_kind,
-                self.base_cdf_knots,
-                self.boundaries_expansion_factor,
-            )),
-            Observations::Intervals(bounds) => {
-                if self.base_cdf_kind != BaseCdfKind::Affine {
-                    return Err(FitError::InvalidInput(
-                        "explicit intervals require an affine Flow base".into(),
-                    ));
-                }
-                let low = bounds.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
-                let high = bounds.iter().map(|b| b.1).fold(f64::NEG_INFINITY, f64::max);
-                if low == high {
-                    return Err(FitError::InvalidInput(
-                        "constant interval target has no continuous support".into(),
-                    ));
-                }
-                FlowOutcomeBase::Continuous(BaseCdf::fit(
-                    &[low, high],
-                    BaseCdfKind::Affine,
+        let base = if let Some(bounds) = support {
+            if self.base_cdf_kind != BaseCdfKind::Affine {
+                return Err(FitError::InvalidInput(
+                    "declared support requires an affine Flow base".into(),
+                ));
+            }
+            let (lo, hi) = bounds.bounds();
+            FlowOutcomeBase::Continuous(BaseCdf::Affine { lo, hi })
+        } else {
+            match &rows {
+                Observations::Grid(values, spec) => FlowOutcomeBase::Quantized(
+                    QuantizedFlowBase::fit(values, *spec, self.boundaries_expansion_factor)
+                        .map_err(FitError::InvalidInput)?,
+                ),
+                Observations::Points(values) => FlowOutcomeBase::Continuous(BaseCdf::fit(
+                    values,
+                    self.base_cdf_kind,
                     self.base_cdf_knots,
                     self.boundaries_expansion_factor,
-                ))
+                )),
+                Observations::Intervals(bounds) => {
+                    if self.base_cdf_kind != BaseCdfKind::Affine {
+                        return Err(FitError::InvalidInput(
+                            "explicit intervals require an affine Flow base".into(),
+                        ));
+                    }
+                    let low = bounds.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
+                    let high = bounds.iter().map(|b| b.1).fold(f64::NEG_INFINITY, f64::max);
+                    if low == high {
+                        return Err(FitError::InvalidInput(
+                            "constant interval target has no continuous support".into(),
+                        ));
+                    }
+                    FlowOutcomeBase::Continuous(BaseCdf::fit(
+                        &[low, high],
+                        BaseCdfKind::Affine,
+                        self.base_cdf_knots,
+                        self.boundaries_expansion_factor,
+                    ))
+                }
             }
         };
         if let FlowOutcomeBase::Continuous(cdf) = &base {
@@ -561,7 +573,25 @@ impl FlowPartitionTree {
             (rows.take(training), Some(rows.take(validation)))
         } else {
             let holdout = external
-                .map(|v| Observations::read(v, Some(base.logical_dtype()), "validation target"))
+                .map(|v| {
+                    let semantics = FieldSemantics::decode(v.batch().schema_ref().field(0))
+                        .map_err(FitError::InvalidInput)?;
+                    if semantics.support.is_some() && semantics.support != support {
+                        return Err(FitError::InvalidInput(format!(
+                            "validation target {:?}: conflicting support",
+                            v.batch().schema_ref().field(0).name()
+                        )));
+                    }
+                    Observations::read(
+                        v,
+                        Some(base.logical_dtype()),
+                        "validation target",
+                        &FieldSemantics {
+                            support,
+                            ..semantics
+                        },
+                    )
+                })
                 .transpose()?;
             (rows, holdout)
         };
@@ -639,7 +669,9 @@ impl FlowPartitionTree {
                 ));
             }
         }
-        let rows = Observations::read(y, target_override, "target")?;
+        let semantics = FieldSemantics::decode(y.batch().schema_ref().field(0))
+            .map_err(FitError::InvalidInput)?;
+        let rows = Observations::read(y, target_override, "target", &semantics)?;
         let n_validation = self.validation_size(y.height(), external.map(|(vx, _)| vx.height()))?;
         let split = n_validation.map(|size| holdout_indices(y.height(), size, resolved_seed));
         let x_train_storage = split
@@ -648,7 +680,12 @@ impl FlowPartitionTree {
             .transpose()?;
         let x_train = x_train_storage.as_ref().unwrap_or(x);
 
-        let target = self.prepare_target(rows, split.as_ref(), external.map(|(_, frame)| frame))?;
+        let target = self.prepare_target(
+            rows,
+            semantics.support,
+            split.as_ref(),
+            external.map(|(_, frame)| frame),
+        )?;
 
         let feature_overrides = x
             .column_names()
@@ -868,15 +905,23 @@ enum Observations {
 }
 
 impl Observations {
-    fn read(y: &PTFrame, required: Option<LogicalDType>, role: &str) -> Result<Self, FitError> {
+    fn read(
+        y: &PTFrame,
+        required: Option<LogicalDType>,
+        role: &str,
+        semantics: &FieldSemantics,
+    ) -> Result<Self, FitError> {
         if y.height() == 0 {
             return Err(FitError::InvalidInput(
                 "target column must not be empty".into(),
             ));
         }
         let field = y.batch().schema_ref().field(0);
-        let semantics =
-            crate::frame::FieldSemantics::decode(field).map_err(FitError::InvalidInput)?;
+        let check = |bounds: ContinuousSupport, low, high, row| {
+            bounds
+                .check(low, high, row)
+                .map_err(|e| FitError::InvalidInput(format!("{role} {:?}: {e}", field.name())))
+        };
         if semantics.outcome_form() == OutcomeForm::ExplicitInterval {
             if required.is_some_and(|dtype| dtype != LogicalDType::Continuous) {
                 return Err(FitError::InvalidInput(format!(
@@ -884,9 +929,20 @@ impl Observations {
                     field.name()
                 )));
             }
-            return read_intervals(y, &semantics, role).map(Self::Intervals);
+            let intervals = read_intervals(y, semantics, role)?;
+            if let Some(bounds) = semantics.support {
+                for (row, &(low, high)) in intervals.iter().enumerate() {
+                    check(bounds, low, high, row)?;
+                }
+            }
+            return Ok(Self::Intervals(intervals));
         }
         let (dtype, values) = numeric_flow_outcomes(y, required)?;
+        if let Some(bounds) = semantics.support {
+            for (row, &v) in values.iter().enumerate() {
+                check(bounds, v, v, row)?;
+            }
+        }
         Ok(match dtype {
             LogicalDType::Continuous => Self::Points(values),
             LogicalDType::QuantizedContinuous(spec) => Self::Grid(values, spec),
@@ -1052,7 +1108,7 @@ fn registry_for_member(pair_budget: Option<usize>, seed: Option<u64>) -> Arc<DTy
         }
         None => ContinuousPlugin::new(),
     };
-    registry.register(Box::new(plugin.with_target_domain((0.0, 1.0))));
+    registry.register(Box::new(plugin));
     Arc::new(registry)
 }
 
@@ -1841,6 +1897,10 @@ mod tests {
         }
 
         impl ColumnView for CountingTarget {
+            fn support(&self) -> Option<ContinuousSupport> {
+                Some(ContinuousSupport::UNIT)
+            }
+
             fn name(&self) -> &str {
                 flow_target_name()
             }
