@@ -293,6 +293,7 @@ class FlowPartitionTree(BasePartitionEstimator):
         min_volume_fraction=0.0,
         validation_fraction=0.15,
         early_stopping_rounds=200,
+        refit=False,
         seed=None,
         row_subsampling_per_tree=None,
         row_subsampling_per_tree_with_replacement=False,
@@ -329,6 +330,7 @@ class FlowPartitionTree(BasePartitionEstimator):
         self.min_volume_fraction = min_volume_fraction
         self.validation_fraction = validation_fraction
         self.early_stopping_rounds = early_stopping_rounds
+        self.refit = refit
         self.seed = seed
         self.row_subsampling_per_tree = row_subsampling_per_tree
         self.row_subsampling_per_tree_with_replacement = row_subsampling_per_tree_with_replacement

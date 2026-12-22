@@ -105,3 +105,19 @@ def test_transport_errors_identify_input_row_across_holdout_split(seed):
     )
     with pytest.raises(ValueError, match="row 98"):
         model.fit(X, Y)
+
+
+def test_refit_combines_point_and_interval_evidence():
+    x = pt.PTFrame({"x": [0., 1.] * 24})
+    low = np.tile([0., 1., 2., 3.], 12)
+    high = low.copy()
+    high[32:] = np.minimum(high[32:] + .5, 3.)
+    y = pt.PTFrame({"y": pt.Interval(low, high, closed="both")})
+    train = pt.PTFrame({"y": low[:32]})
+    params = dict(n_members=1, n_rounds=1, max_leaves=4, seed=7, validation_criterion="nll")
+    refitted = pt.FlowPartitionTree(**params, refit=True).fit(
+        x.take(list(range(32))), train, X_val=x.take(list(range(32, 48))),
+        Y_val=y.take(list(range(32, 48))),
+    )
+    direct = pt.FlowPartitionTree(**params, validation_fraction=0., early_stopping_rounds=None).fit(x, y)
+    assert refitted.predict(x).mean().to_arrow().equals(direct.predict(x).mean().to_arrow())

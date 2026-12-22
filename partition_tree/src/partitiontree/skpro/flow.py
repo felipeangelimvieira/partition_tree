@@ -92,6 +92,7 @@ class FlowPartitionTreeRegressor(FlowAdapterMixin, ReferenceMarginalMixin, Frame
         n_jobs=None,
         col_subsample_per_tree=None,
         split_selection="max_gain",
+        refit: bool = False,
     ):
         """Create a skpro probabilistic flow-partition-tree regressor.
 
@@ -178,6 +179,9 @@ class FlowPartitionTreeRegressor(FlowAdapterMixin, ReferenceMarginalMixin, Frame
             Per-member patience. Retain the earliest best prefix when patience
             is set. Without patience, retain every fitted layer. Validation
             histories include every attempted score.
+        refit : bool, default=False
+            After early stopping, retrain each member on all rows for its
+            selected number of layers. Validation losses describe selection.
         col_subsample_per_tree : float or None, default=None
             Fraction of X columns sampled for each tree. Counts round up.
         random_state : int or None, default=None
@@ -265,6 +269,7 @@ class FlowPartitionTreeRegressor(FlowAdapterMixin, ReferenceMarginalMixin, Frame
         self.leaf_density_floor = leaf_density_floor
         self.split_gain_mode = split_gain_mode
         self.early_stopping_rounds = early_stopping_rounds
+        self.refit = refit
         self.col_subsample_per_tree = col_subsample_per_tree
         self.random_state = random_state
         self.row_subsampling_per_tree = row_subsampling_per_tree

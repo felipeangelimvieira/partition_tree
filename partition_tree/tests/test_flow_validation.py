@@ -153,3 +153,28 @@ def test_random_pairs_wrapper_clone_fit_and_pickle(cls):
         for name, value in options.items():
             assert candidate.get_params()[name] == value
     np.testing.assert_array_equal(restored.predict(X), fitted.predict(X))
+
+
+@pytest.mark.parametrize("cls", [SklearnFlow, SkproFlow])
+def test_refit_combines_external_rows_after_selection(cls):
+    x = pd.DataFrame({"x": np.arange(80.)})
+    y = pd.DataFrame({"y": np.sin(x.x)})
+    config = dict(n_members=2, n_rounds=5, max_leaves=1, random_state=42,
+                  validation_criterion="mae", early_stopping_rounds=2,
+                  learning_rate={"kind": "cosine", "initial": .4, "final": .1})
+    holdout = dict(X_val=x[60:], y_val=y[60:] + 10.)
+    selection = cls(**config).fit(x[:60], y[:60], **holdout)
+    fitted = clone(cls(refit=True, **config)).fit(x[:60], y[:60], **holdout)
+    full_y = pd.concat([y[:60], holdout["y_val"]])
+    restored = pickle.loads(pickle.dumps(fitted))
+    assert restored.refit
+    assert restored.member_layer_counts_ == [1, 1]
+    np.testing.assert_array_equal(restored.validation_losses_, selection.validation_losses_)
+    np.testing.assert_allclose(restored.predict(x), (full_y.y.min() + full_y.y.max()) / 2)
+
+
+def test_refit_requires_model_selection():
+    x = pd.DataFrame({"x": np.arange(16.)})
+    y = pd.DataFrame({"y": np.arange(16.)})
+    with pytest.raises(ValueError, match="early_stopping_rounds"):
+        SklearnFlow(refit=True, early_stopping_rounds=None).fit(x, y)

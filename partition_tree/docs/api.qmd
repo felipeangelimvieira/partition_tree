@@ -68,6 +68,19 @@ Trees and forests accept `sample_weights`. Flow accepts one continuous
 outcome observed as points, [bounded intervals](target-domain.qmd#bounded-flow-targets)
 or grid readings. Supply `X_val` and `Y_val` together for external validation.
 
+With early stopping, each Flow member selects its earliest best layer count.
+By default (`refit=False`) the fitted model keeps those layers. Set
+`refit=True` to train fresh members for their selected counts using all rows,
+including explicitly supplied validation rows. Use a separate test set to
+evaluate the resulting model. External feature columns must have compatible
+Arrow types for concatenation.
+
+Refitting rebuilds the outcome base and feature histograms from the full data.
+It keeps each member's seed, the original `n_rounds` learning-rate schedule
+and the configured per-layer sampling. Validation losses describe the selection
+pass. Split counts and predictions describe the final fit. The same option is
+available on the sklearn and skpro Flow regressors.
+
 ```python
 import partitiontree as pt
 
