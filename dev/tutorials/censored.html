@@ -324,7 +324,7 @@ window.Quarto = {
 </tbody>
 </table>
 <p>Here we simulate two job sizes. Monitoring ends independently of job duration, between hours 2 and 12. In your own data, start with <code>size</code>, <code>observed</code> and a Boolean <code>finished</code> flag. Check the flag’s meaning first. Some datasets use 1 to mean censored, in which case <code>finished</code> is false.</p>
-<div id="06a0820b" class="cell" data-execution_count="1">
+<div id="2c1c6a53" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">numpy</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">np</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">partitiontree</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pt</span></span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -346,7 +346,7 @@ window.Quarto = {
 <section id="encode-both-kinds-of-observations-in-one-column" class="level2">
 <h2 class="anchored" data-anchor-id="encode-both-kinds-of-observations-in-one-column">Encode both kinds of observations in one column</h2>
 <p>Use <code>observed</code> as the lower endpoint for every job. For a completed job, repeat the value as the upper endpoint and close both ends. For a censored job, use the cap as the upper endpoint and leave the lower end open. The flag determines the bounds and closures. Job size is the only predictor.</p>
-<div id="34eaacbb" class="cell" data-execution_count="2">
+<div id="aa13851c" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">X</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PTFrame</span><span class="pt-p">({</span><span class="pt-s2">"size"</span><span class="pt-p">:</span> <span class="pt-n">size</span><span class="pt-p">})</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="pt-k">def</span><span class="pt-w"> </span><span class="pt-nf">make_target</span><span class="pt-p">(</span><span class="pt-n">cap</span><span class="pt-p">):</span></span>
@@ -390,7 +390,7 @@ window.Quarto = {
 <section id="fit-flow-and-ask-about-hour-eight" class="level2">
 <h2 class="anchored" data-anchor-id="fit-flow-and-ask-about-hour-eight">Fit Flow and ask about hour eight</h2>
 <p>Use an affine base with zero boundary expansion so the fitted support ends at the cap. Choose <code>"nll"</code> for the internal validation set. Flow scores a window by the probability assigned to it and a closed singleton by the point density in transformed coordinates. MAE and CRPS require exact validation times for continuous durations.</p>
-<div id="6ea3f1ef" class="cell" data-execution_count="3">
+<div id="3c4cb3e4" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="pt-k">def</span><span class="pt-w"> </span><span class="pt-nf">fit_flow</span><span class="pt-p">(</span><span class="pt-n">target</span><span class="pt-p">):</span></span>
 <span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-k">return</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">FlowPartitionTree</span><span class="pt-p">(</span></span>
 <span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>        <span class="pt-n">base_cdf</span><span class="pt-o">=</span><span class="pt-s2">"affine"</span><span class="pt-p">,</span></span>
@@ -423,7 +423,7 @@ probability: [0.025931406378496395,0.2082872205262615]</code></pre>
 <p><span class="math display">\[
 P(T &gt; 8 \mid T &gt; 4, X) = \frac{S(8)}{S(4)}.
 \]</span></p>
-<div id="b3b62943" class="cell" data-execution_count="4">
+<div id="cb6470b8" class="cell" data-execution_count="4">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-k">def</span><span class="pt-w"> </span><span class="pt-nf">survival</span><span class="pt-p">(</span><span class="pt-n">prediction</span><span class="pt-p">,</span> <span class="pt-n">t</span><span class="pt-p">):</span></span>
 <span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">result</span> <span class="pt-o">=</span> <span class="pt-n">prediction</span><span class="pt-o">.</span><span class="pt-nf">probability</span><span class="pt-p">(</span><span class="pt-n">hours</span> <span class="pt-o">&gt;</span> <span class="pt-n">t</span><span class="pt-p">)</span></span>
 <span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="pt-k">return</span> <span class="pt-n">result</span><span class="pt-o">.</span><span class="pt-nf">to_arrow</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">column</span><span class="pt-p">(</span><span class="pt-s2">"probability"</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">to_numpy</span><span class="pt-p">()</span></span>
@@ -445,7 +445,7 @@ large job still running at hour four: 27.3% chance of passing hour eight</code><
 <section id="check-how-much-the-upper-bound-matters" class="level2">
 <h2 class="anchored" data-anchor-id="check-how-much-the-upper-bound-matters">Check how much the upper bound matters</h2>
 <p>Keep the observations, split and model settings fixed. Extend only the censored windows and compare the same large job in each fit.</p>
-<div id="58240f20" class="cell" data-execution_count="5">
+<div id="1d4073e6" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">wider</span> <span class="pt-o">=</span> <span class="pt-nf">fit_flow</span><span class="pt-p">(</span><span class="pt-nf">make_target</span><span class="pt-p">(</span><span class="pt-mf">48.0</span><span class="pt-p">))</span><span class="pt-o">.</span><span class="pt-nf">predict</span><span class="pt-p">(</span><span class="pt-n">jobs</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">materialize</span><span class="pt-p">()</span></span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="pt-k">for</span> <span class="pt-n">cap</span><span class="pt-p">,</span> <span class="pt-n">prediction</span> <span class="pt-ow">in</span> <span class="pt-p">[(</span><span class="pt-mi">24</span><span class="pt-p">,</span> <span class="pt-n">forecast</span><span class="pt-p">),</span> <span class="pt-p">(</span><span class="pt-mi">48</span><span class="pt-p">,</span> <span class="pt-n">wider</span><span class="pt-p">)]:</span></span>

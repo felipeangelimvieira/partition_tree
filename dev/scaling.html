@@ -301,7 +301,7 @@ window.Quarto = {
 <section id="fitting" class="level2">
 <h2 class="anchored" data-anchor-id="fitting">Fitting</h2>
 <p>Fit time includes constructing a fresh estimator and calling <code>fit</code> on pandas inputs. It excludes data generation. Each tree has a limit of 16 leaves. Forests use eight trees.</p>
-<div id="117e9334" class="cell" data-execution_count="1">
+<div id="83399202" class="cell" data-execution_count="1">
 <div class="cell-output cell-output-display">
 <div>
 <figure class="figure">
@@ -314,7 +314,7 @@ window.Quarto = {
 <section id="prediction" class="level2">
 <h2 class="anchored" data-anchor-id="prediction">Prediction</h2>
 <p>Every call to <code>predict_proba</code> returns conditional distributions for the same 100 held-out rows. The training set size changes on the left, while the prediction batch size stays fixed. The timings include the skpro adapter for Tree and Forest. Compare scaling within a family when deciding how much data to use.</p>
-<div id="bf5fcdd2" class="cell" data-execution_count="2">
+<div id="a5903c0d" class="cell" data-execution_count="2">
 <div class="cell-output cell-output-display">
 <div>
 <figure class="figure">

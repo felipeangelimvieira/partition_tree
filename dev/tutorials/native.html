@@ -277,7 +277,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="prepare-training-and-test-deliveries" class="level2">
 <h2 class="anchored" data-anchor-id="prepare-training-and-test-deliveries">Prepare training and test deliveries</h2>
 <p>These simulated routes have the same average delivery time, but regional deliveries vary more. Generate independent training and test rows with a fixed seed so the example is reproducible.</p>
-<div id="2144b66c" class="cell" data-execution_count="1">
+<div id="ac62f17e" class="cell" data-execution_count="1">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">matplotlib.pyplot</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">plt</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">numpy</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">np</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="pt-kn">import</span><span class="pt-w"> </span><span class="pt-nn">partitiontree</span><span class="pt-w"> </span><span class="pt-k">as</span><span class="pt-w"> </span><span class="pt-nn">pt</span></span>
@@ -299,7 +299,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="fit-once-and-query-two-routes" class="level2">
 <h2 class="anchored" data-anchor-id="fit-once-and-query-two-routes">Fit once and query two routes</h2>
-<div id="76edc7f5" class="cell" data-execution_count="2">
+<div id="e9aab8dc" class="cell" data-execution_count="2">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">model</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PartitionTree</span><span class="pt-p">(</span><span class="pt-n">max_leaves</span><span class="pt-o">=</span><span class="pt-mi">16</span><span class="pt-p">,</span> <span class="pt-n">seed</span><span class="pt-o">=</span><span class="pt-mi">42</span><span class="pt-p">)</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">fit</span><span class="pt-p">(</span><span class="pt-n">X_train</span><span class="pt-p">,</span> <span class="pt-n">Y_train</span><span class="pt-p">)</span></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a></span>
@@ -348,7 +348,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="ask-about-the-deadline" class="level2">
 <h2 class="anchored" data-anchor-id="ask-about-the-deadline">Ask about the deadline</h2>
 <p>Both means should be near 2.5 days. To distinguish their risks, query the probability of arriving after day three. Materialize the forecast first to reuse its computed distributions across several operations.</p>
-<div id="df7f0b88" class="cell" data-execution_count="3">
+<div id="9b96970d" class="cell" data-execution_count="3">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forecast</span> <span class="pt-o">=</span> <span class="pt-n">forecast</span><span class="pt-o">.</span><span class="pt-nf">materialize</span><span class="pt-p">()</span></span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">days</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">field</span><span class="pt-p">(</span><span class="pt-s2">"days"</span><span class="pt-p">)</span></span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">deadline</span> <span class="pt-o">=</span> <span class="pt-mf">3.0</span></span>
@@ -433,7 +433,7 @@ Figure&nbsp;1: The same average delivery time can imply very different deadline 
 </div>
 </div>
 <p>Combine parenthesized comparisons with <code>&amp;</code> to describe a time window.</p>
-<div id="a4e8a02f" class="cell" data-execution_count="5">
+<div id="59b8476b" class="cell" data-execution_count="5">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">forecast</span><span class="pt-o">.</span><span class="pt-nf">probability</span><span class="pt-p">((</span><span class="pt-n">days</span> <span class="pt-o">&gt;=</span> <span class="pt-mf">2.0</span><span class="pt-p">)</span> <span class="pt-o">&amp;</span> <span class="pt-p">(</span><span class="pt-n">days</span> <span class="pt-o">&lt;</span> <span class="pt-mf">3.0</span><span class="pt-p">))</span><span class="pt-o">.</span><span class="pt-nf">display</span><span class="pt-p">()</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
 <div style="overflow-x:auto">
@@ -472,7 +472,7 @@ Figure&nbsp;1: The same average delivery time can imply very different deadline 
 </section>
 <section id="report-intervals-and-simulate-deliveries" class="level2">
 <h2 class="anchored" data-anchor-id="report-intervals-and-simulate-deliveries">Report intervals and simulate deliveries</h2>
-<div id="803129fa" class="cell" data-execution_count="6">
+<div id="7df09ae2" class="cell" data-execution_count="6">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">lower</span> <span class="pt-o">=</span> <span class="pt-n">forecast</span><span class="pt-o">.</span><span class="pt-nf">quantile</span><span class="pt-p">(</span><span class="pt-mf">0.05</span><span class="pt-p">)</span></span>
 <span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">lower</span><span class="pt-o">.</span><span class="pt-nf">display</span><span class="pt-p">()</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
@@ -508,7 +508,7 @@ Figure&nbsp;1: The same average delivery time can imply very different deadline 
 <p>2 rows × 2 columns</p></div>
 </div>
 </div>
-<div id="f96f3872" class="cell" data-execution_count="7">
+<div id="4ee2f37d" class="cell" data-execution_count="7">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">upper</span> <span class="pt-o">=</span> <span class="pt-n">forecast</span><span class="pt-o">.</span><span class="pt-nf">quantile</span><span class="pt-p">(</span><span class="pt-mf">0.95</span><span class="pt-p">)</span></span>
 <span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">upper</span><span class="pt-o">.</span><span class="pt-nf">display</span><span class="pt-p">()</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
@@ -580,7 +580,7 @@ Figure&nbsp;2: Dots mark the fitted means. Each line spans the 5th to the 95th p
 </div>
 </div>
 <p>For a simulation, draw several outcomes per order:</p>
-<div id="df243140" class="cell" data-execution_count="9">
+<div id="523cbb3f" class="cell" data-execution_count="9">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">draws</span> <span class="pt-o">=</span> <span class="pt-n">forecast</span><span class="pt-o">.</span><span class="pt-nf">sample</span><span class="pt-p">(</span><span class="pt-n">n</span><span class="pt-o">=</span><span class="pt-mi">3</span><span class="pt-p">,</span> <span class="pt-n">seed</span><span class="pt-o">=</span><span class="pt-mi">42</span><span class="pt-p">)</span></span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">draws</span><span class="pt-o">.</span><span class="pt-nf">display</span><span class="pt-p">()</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
@@ -650,7 +650,7 @@ Figure&nbsp;2: Dots mark the fitted means. Each line spans the 5th to the 95th p
 <section id="check-forecasts-on-held-out-deliveries" class="level2">
 <h2 class="anchored" data-anchor-id="check-forecasts-on-held-out-deliveries">Check forecasts on held-out deliveries</h2>
 <p>Compare the predicted late probability with the observed late fraction for each route. All values below refer to deliveries excluded from fitting.</p>
-<div id="5441f6c3" class="cell" data-execution_count="10">
+<div id="7ad7b6c2" class="cell" data-execution_count="10">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">predicted</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">asarray</span><span class="pt-p">(</span></span>
 <span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    <span class="pt-n">model</span><span class="pt-o">.</span><span class="pt-nf">predict</span><span class="pt-p">(</span><span class="pt-n">X_test</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">probability</span><span class="pt-p">(</span><span class="pt-n">days</span> <span class="pt-o">&gt;</span> <span class="pt-n">deadline</span><span class="pt-p">)</span><span class="pt-o">.</span><span class="pt-nf">to_arrow</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">column</span><span class="pt-p">(</span><span class="pt-s2">"probability"</span><span class="pt-p">)</span></span>
 <span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="pt-p">)</span></span>
@@ -701,7 +701,7 @@ Figure&nbsp;3: Deadline risk on deliveries excluded from fitting.
 <section id="extend-the-forecast-to-joint-outcomes" class="level2">
 <h2 class="anchored" data-anchor-id="extend-the-forecast-to-joint-outcomes">Extend the forecast to joint outcomes</h2>
 <p>A target frame can contain several outcomes, including a mix of numeric values and categorical labels. Here damage is more likely on slow deliveries, so its association with delivery time matters.</p>
-<div id="f723f63e" class="cell" data-execution_count="12">
+<div id="21a901bd" class="cell" data-execution_count="12">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">training_days</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">asarray</span><span class="pt-p">(</span><span class="pt-n">Y_train</span><span class="pt-o">.</span><span class="pt-nf">to_arrow</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">column</span><span class="pt-p">(</span><span class="pt-s2">"days"</span><span class="pt-p">))</span></span>
 <span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="pt-n">damage_rate</span> <span class="pt-o">=</span> <span class="pt-n">np</span><span class="pt-o">.</span><span class="pt-nf">where</span><span class="pt-p">(</span><span class="pt-n">training_days</span> <span class="pt-o">&gt;</span> <span class="pt-mf">3.0</span><span class="pt-p">,</span> <span class="pt-mf">0.3</span><span class="pt-p">,</span> <span class="pt-mf">0.05</span><span class="pt-p">)</span></span>
 <span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="pt-n">Y_joint</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">PTFrame</span><span class="pt-p">({</span></span>
@@ -749,7 +749,7 @@ Figure&nbsp;3: Deadline risk on deliveries excluded from fitting.
 </div>
 <p>This asks for the chance of being <strong>both late and damaged</strong> under the joint distribution. Multiplying separate marginal probabilities would assume independence. <code>joint.sample(n=3, seed=42)</code> likewise draws paired outcomes.</p>
 <p>Select numeric outputs before requesting means or quantiles, since an unordered category has neither:</p>
-<div id="d4edf9b4" class="cell" data-execution_count="13">
+<div id="0697c330" class="cell" data-execution_count="13">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">joint</span><span class="pt-o">.</span><span class="pt-nf">marginal</span><span class="pt-p">([</span><span class="pt-s2">"days"</span><span class="pt-p">])</span><span class="pt-o">.</span><span class="pt-nf">mean</span><span class="pt-p">()</span><span class="pt-o">.</span><span class="pt-nf">display</span><span class="pt-p">()</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display">
 <div style="overflow-x:auto">
@@ -788,7 +788,7 @@ Figure&nbsp;3: Deadline risk on deliveries excluded from fitting.
 <section id="find-an-estimator-for-your-targets" class="level2">
 <h2 class="anchored" data-anchor-id="find-an-estimator-for-your-targets">Find an estimator for your targets</h2>
 <p>Discover classes that support every field of your target schema before constructing a model:</p>
-<div id="b75d9b2a" class="cell" data-execution_count="14">
+<div id="4d3fdf9a" class="cell" data-execution_count="14">
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="pt-n">candidates</span> <span class="pt-o">=</span> <span class="pt-n">pt</span><span class="pt-o">.</span><span class="pt-nf">all_estimators</span><span class="pt-p">(</span><span class="pt-n">Y</span><span class="pt-o">=</span><span class="pt-n">Y_joint</span><span class="pt-p">,</span> <span class="pt-n">sample_weights</span><span class="pt-o">=</span><span class="pt-kc">True</span><span class="pt-p">,</span> <span class="pt-n">reference</span><span class="pt-o">=</span><span class="pt-s2">"product"</span><span class="pt-p">)</span></span>
 <span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="pt-p">[</span><span class="pt-bp">cls</span><span class="pt-o">.</span><span class="pt-vm">__name__</span> <span class="pt-k">for</span> <span class="pt-bp">cls</span> <span class="pt-ow">in</span> <span class="pt-n">candidates</span><span class="pt-p">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-display" data-execution_count="14">
