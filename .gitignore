@@ -189,4 +189,6 @@ cython_debug/
 Cargo.lock
 !/Cargo.lock
 .superpowers/
+/skills/
+/superpowers/
 /docs/superpowers/

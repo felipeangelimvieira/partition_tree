@@ -72,6 +72,7 @@ class FlowPartitionTreeRegressor(FlowAdapterMixin, ReferenceRegressorMixin, Regr
         max_candidate_split_points=None,
         min_samples_split=50.0,
         split_selection="max_gain",
+        refit: bool = False,
     ):
         """Initialize flow-partition-tree hyperparameters.
 
@@ -158,6 +159,9 @@ class FlowPartitionTreeRegressor(FlowAdapterMixin, ReferenceRegressorMixin, Regr
             Per-member patience. Retain the earliest best prefix when patience
             is set. Without patience, retain every fitted layer. Validation
             histories include every attempted score.
+        refit : bool, default=False
+            After early stopping, retrain each member on all rows for its
+            selected number of layers. Validation losses describe selection.
         row_subsampling_per_tree : float, str or None, default=0.8
             Fraction of training rows drawn at the root of each layer.
         row_subsampling_per_tree_with_replacement : bool, default=False
@@ -243,6 +247,7 @@ class FlowPartitionTreeRegressor(FlowAdapterMixin, ReferenceRegressorMixin, Regr
         self.leaf_density_floor = leaf_density_floor
         self.split_gain_mode = split_gain_mode
         self.early_stopping_rounds = early_stopping_rounds
+        self.refit = refit
         self.col_subsample_per_tree = col_subsample_per_tree
         self.col_subsample_per_node = col_subsample_per_node
         self.row_subsampling_per_tree = row_subsampling_per_tree

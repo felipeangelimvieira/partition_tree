@@ -65,6 +65,7 @@ fn flow_artifacts_preserve_conditional_laws_and_attempted_scores() {
                     LogicalDType::quantized_continuous(0.5).unwrap(),
                 );
             }
+            m.refit = quantized;
             m.fit_with_validation(&x, &y, &probe, &observed).unwrap();
             let law = m.predict_distribution(&probe).unwrap();
             let bytes = m.to_bytes(ArtifactOptions::production()).unwrap();
@@ -73,6 +74,7 @@ fn flow_artifacts_preserve_conditional_laws_and_attempted_scores() {
                 ModelKind::FlowPartitionTree
             );
             let loaded = FlowPartitionTree::from_bytes(&bytes, LoadOptions::default()).unwrap();
+            assert_eq!(loaded.refit, m.refit);
             assert_eq!(loaded.col_subsample_per_tree, Some(0.5));
             assert_eq!(loaded.col_subsample_per_node, Some(0.8));
             let reloaded = loaded.predict_distribution(&probe).unwrap();

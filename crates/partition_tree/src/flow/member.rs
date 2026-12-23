@@ -313,6 +313,7 @@ pub(super) struct ProjectedMemberFitInputs<'a> {
 pub(super) fn fit_member(
     estimator: &FlowPartitionTree,
     inputs: MemberFitInputs<'_>,
+    rounds: usize,
 ) -> Result<FlowMember, FitError> {
     let mut u_train = inputs.initial_u_train.to_vec();
     let mut training_view = FlowDatasetView::new(inputs.training_features, &u_train)?;
@@ -320,9 +321,9 @@ pub(super) fn fit_member(
         .validation
         .map(|v| v.start(estimator.early_stopping_rounds))
         .transpose()?;
-    let mut layers = Vec::with_capacity(estimator.n_rounds);
+    let mut layers = Vec::with_capacity(rounds);
     let mut validation_losses = Vec::new();
-    for layer_index in 0..estimator.n_rounds {
+    for layer_index in 0..rounds {
         let eta = estimator
             .learning_rate
             .rate_at(layer_index, estimator.n_rounds);
@@ -388,6 +389,7 @@ pub(super) fn fit_member(
 pub(super) fn fit_projected_member(
     estimator: &FlowPartitionTree,
     inputs: ProjectedMemberFitInputs<'_>,
+    rounds: usize,
 ) -> Result<FlowMember, FitError> {
     let mut train = inputs
         .initial_train
@@ -400,9 +402,9 @@ pub(super) fn fit_projected_member(
         .validation
         .map(|v| v.start(estimator.early_stopping_rounds))
         .transpose()?;
-    let mut layers = Vec::with_capacity(estimator.n_rounds);
+    let mut layers = Vec::with_capacity(rounds);
     let mut validation_losses = Vec::new();
-    for layer_index in 0..estimator.n_rounds {
+    for layer_index in 0..rounds {
         let eta = estimator
             .learning_rate
             .rate_at(layer_index, estimator.n_rounds);
@@ -698,6 +700,7 @@ mod tests {
                 registry: Arc::new(DTypeRegistry::default()),
                 resolved_seed: Some(19),
             },
+            estimator.n_rounds,
         )
         .unwrap();
 

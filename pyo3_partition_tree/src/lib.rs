@@ -3159,7 +3159,7 @@ impl PyFlowPartitionTree {
         validation_criterion="nll".to_string(),
         objective=default_split_objective_py(), leaf_density_floor=0.0,
         split_gain_mode="unconstrained".to_string(),
-        max_x_splits=None, max_y_splits=None, member_pair_budget=Some(32), n_jobs=None, col_subsample_per_tree=None, split_selection="max_gain"
+        max_x_splits=None, max_y_splits=None, member_pair_budget=Some(32), n_jobs=None, col_subsample_per_tree=None, split_selection="max_gain", refit=false
     ))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -3200,6 +3200,7 @@ impl PyFlowPartitionTree {
         n_jobs: Option<i64>,
         col_subsample_per_tree: Option<f64>,
         split_selection: &str,
+        refit: bool,
     ) -> PyResult<Self> {
         let dtype_overrides = parse_dtype_overrides(py, dtype_overrides)?;
         let objective = parse_split_objective(py, objective)?;
@@ -3371,6 +3372,7 @@ impl PyFlowPartitionTree {
                 validation_criterion,
                 objective,
                 early_stopping_rounds,
+                refit,
                 seed,
                 ..Default::default()
             },
