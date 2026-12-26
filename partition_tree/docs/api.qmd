@@ -81,6 +81,9 @@ and the configured per-layer sampling. Validation losses describe the selection
 pass. Split counts and predictions describe the final fit. The same option is
 available on the sklearn and skpro Flow regressors.
 
+Flow model artifacts use schema 5 and store `refit` with the model parameters.
+Loading requires this schema version.
+
 ```python
 import partitiontree as pt
 
