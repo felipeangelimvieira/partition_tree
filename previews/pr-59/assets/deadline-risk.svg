@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 180" role="img" aria-labelledby="title desc">
+  <title id="title">Delivery time densities</title>
+  <desc id="desc">The local density is uniform over 2.1 to 2.9 days and the regional density is uniform over 1.3 to 3.7 days. The shaded tail past day three contains 29 percent of regional deliveries.</desc>
+  <g fill="#21473d" font-family="system-ui,sans-serif" font-size="16">
+    <text x="5" y="71">Local</text><text x="5" y="123">Regional</text>
+    <g stroke="#adbdb1"><path d="M100 72H610M100 124H610"/></g>
+    <path d="M287 72V24H423V72Z" fill="#288176"/>
+    <path d="M151 124V108H559V124Z" fill="#288176"/>
+    <path d="M440 124V108H559V124Z" fill="#bc603c"/>
+    <path d="M440 26V137" stroke="#6b4631" stroke-dasharray="4 4"/>
+    <text x="448" y="23" fill="#8d4329">Deadline</text>
+    <text x="480" y="100" fill="#8d4329">29%</text>
+    <g text-anchor="middle" fill="#53665a" font-size="14"><text x="100" y="150">1</text><text x="270" y="150">2</text><text x="440" y="150">3</text><text x="610" y="150">4</text><text x="355" y="174">Delivery time (days)</text></g>
+  </g>
+</svg>

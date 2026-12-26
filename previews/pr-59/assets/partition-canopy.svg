@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="65 10 506 358" role="img" aria-labelledby="title desc">
+  <title id="title">Two paths through a Partition Tree</title>
+  <desc id="desc">A binary tree descends from the root, omega, to sixteen tiles in a joint partition. A teal and a terracotta path trace the opposite corner cells A and B.</desc>
+  <defs>
+    <pattern id="dots" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".7" fill="#78978c" opacity=".35"/></pattern>
+    <radialGradient id="paper"><stop stop-color="#ddede1"/><stop offset="1" stop-color="#f5f4e9"/></radialGradient>
+    <linearGradient id="tile" x2=".7" y2="1"><stop stop-color="#e6eee4"/><stop offset="1" stop-color="#cfdbcd"/></linearGradient>
+    <path id="left" d="M317 46 243 105 205 131 168 189 149 232" pathLength="1"/>
+    <path id="right" d="M317 46 391 105 429 195 466 253 485 327" pathLength="1"/>
+  </defs>
+  <style>
+    .trace { stroke-dasharray: 1; stroke-dashoffset: 0 }
+    @media (prefers-reduced-motion: no-preference) {
+      .trace { animation: grow 2.6s cubic-bezier(.28,.65,.28,1) both }
+      .second { animation-delay: .65s }
+      @keyframes grow { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
+    }
+  </style>
+  <rect x="65" y="10" width="506" height="358" fill="url(#paper)"/>
+  <rect x="65" y="10" width="506" height="358" fill="url(#dots)"/>
+  <g transform="matrix(74 0 38.4 31.7 92.5 215.9)" stroke-linejoin="round">
+    <path d="M0 0H4V4H0Z" fill="url(#tile)"/>
+    <path d="M0 0H1V1H0Z" fill="#81c6b2"/><path d="M3 3H4V4H3Z" fill="#e9a87f"/>
+    <path d="M0 0H4V4H0ZM0 1H4M0 2H4M0 3H4M1 0V4M2 0V4M3 0V4" fill="none" stroke="#91a297" stroke-width="1" vector-effect="non-scaling-stroke"/>
+  </g>
+  <g fill="none" stroke="#839b8e" stroke-width="1.25" stroke-linejoin="round">
+    <path d="M317 46 243 105 205 131 168 189 149 232 M168 189 187 264 M205 131 242 189 222 232 M242 189 261 264 M243 105 281 195 244 253 225 295 M244 253 264 327 M281 195 318 253 299 295 M318 253 337 327"/>
+    <path d="M317 46 391 105 352 131 315 189 296 232 M315 189 335 264 M352 131 389 189 370 232 M389 189 408 264 M391 105 429 195 392 253 373 295 M392 253 411 327 M429 195 466 253 447 295 M466 253 485 327"/>
+  </g>
+  <g fill="none" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#left" class="trace" stroke="#006d68"/><use href="#right" class="trace second" stroke="#b74d26"/>
+  </g>
+  <g fill="#80988a" stroke="#f4f4e9" stroke-width="1.1">
+    <circle cx="242" cy="189" r="3"/><circle cx="281" cy="195" r="3"/><circle cx="244" cy="253" r="3"/><circle cx="318" cy="253" r="3"/><circle cx="352" cy="131" r="3"/><circle cx="315" cy="189" r="3"/><circle cx="389" cy="189" r="3"/><circle cx="392" cy="253" r="3"/>
+    <g fill="#006d68"><circle cx="243" cy="105" r="4"/><circle cx="205" cy="131" r="4"/><circle cx="168" cy="189" r="4"/><circle cx="149" cy="232" r="4"/></g>
+    <g fill="#b74d26"><circle cx="391" cy="105" r="4"/><circle cx="429" cy="195" r="4"/><circle cx="466" cy="253" r="4"/><circle cx="485" cy="327" r="4"/></g>
+    <circle cx="317" cy="46" r="5" fill="#203f36"/>
+  </g>
+  <g fill="#203f36" font-family="Georgia,serif" font-size="15" font-style="italic">
+    <text x="317" y="35" text-anchor="middle" font-size="19">Ω</text><text x="153" y="248">A</text><text x="493" y="340">B</text>
+  </g>
+</svg>
