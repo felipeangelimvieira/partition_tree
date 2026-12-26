@@ -174,6 +174,7 @@ struct Params {
     validation_fraction: Option<f64>,
     validation_criterion: Criterion,
     early_stopping_rounds: Option<u64>,
+    refit: bool,
     n_jobs: Option<i64>,
 }
 impl Params {
@@ -215,6 +216,7 @@ impl Params {
             validation_fraction: m.validation_fraction,
             validation_criterion: m.validation_criterion.into(),
             early_stopping_rounds: m.early_stopping_rounds.map(|i| i as u64),
+            refit: m.refit,
             n_jobs: m.n_jobs.requested(),
         })
     }
@@ -223,7 +225,6 @@ impl Params {
         o: &LoadOptions,
         budget: &mut LoadBudget,
         col_subsample_per_tree: Option<f64>,
-        refit: bool,
     ) -> Result<FlowPartitionTree, LoadError> {
         let m = FlowPartitionTree {
             n_rounds: size(self.n_rounds)?,
@@ -262,7 +263,7 @@ impl Params {
             validation_fraction: self.validation_fraction,
             validation_criterion: self.validation_criterion.into(),
             early_stopping_rounds: self.early_stopping_rounds.map(size).transpose()?,
-            refit,
+            refit: self.refit,
             n_jobs: WorkerBudget::new(self.n_jobs)
                 .map_err(|e| invalid_artifact("params.n_jobs", e))?,
             ..Default::default()
@@ -664,8 +665,7 @@ impl Fitted {
     }
 }
 
-const SCHEMA_VERSION: u32 = 4;
-const REFIT_SCHEMA_VERSION: u32 = 5;
+const SCHEMA_VERSION: u32 = 5;
 
 impl ModelPersistence for FlowPartitionTree {
     const MODEL_KIND: ModelKind = ModelKind::FlowPartitionTree;
@@ -677,40 +677,17 @@ impl ModelPersistence for FlowPartitionTree {
             fitted: Fitted::encode(self)?,
             col_subsample_per_tree: self.col_subsample_per_tree,
         };
-        // Schema 4 artifacts must round-trip byte for byte.
-        if self.refit {
-            encode_enveloped(
-                Self::MODEL_KIND,
-                REFIT_SCHEMA_VERSION,
-                &(dto, self.refit),
-                options,
-            )
-        } else {
-            encode_enveloped(Self::MODEL_KIND, SCHEMA_VERSION, &dto, options)
-        }
+        encode_enveloped(Self::MODEL_KIND, SCHEMA_VERSION, &dto, options)
     }
 
     fn from_bytes(bytes: &[u8], options: LoadOptions) -> Result<Self, LoadError> {
-        let ((dto, refit), header, mut budget) = if crate::artifact::EnvelopeHeader::parse(bytes)?
-            .model_schema_version
-            == SCHEMA_VERSION
-        {
-            let (dto, header, budget) =
-                decode_model::<Artifact>(bytes, Self::MODEL_KIND, SCHEMA_VERSION, &options)?;
-            ((dto, false), header, budget)
-        } else {
-            decode_model::<(Artifact, bool)>(
-                bytes,
-                Self::MODEL_KIND,
-                REFIT_SCHEMA_VERSION,
-                &options,
-            )?
-        };
+        let (dto, header, mut budget) =
+            decode_model::<Artifact>(bytes, Self::MODEL_KIND, SCHEMA_VERSION, &options)?;
         validate_payload_profile(dto.profile, header.profile)?;
         dto.provenance.validate()?;
         let mut m = dto
             .params
-            .decode(&options, &mut budget, dto.col_subsample_per_tree, refit)?;
+            .decode(&options, &mut budget, dto.col_subsample_per_tree)?;
         if let Some(f) = dto.fitted {
             f.restore(&mut m, &options, &mut budget)?;
         }

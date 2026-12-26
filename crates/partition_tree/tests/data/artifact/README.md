@@ -1,7 +1,6 @@
 # Model artifact fixtures
 
-The Partition Tree, Partition Forest, Balancing Tree, and Balancing Forest fixtures
-use schema 5; Flow uses schema 4. All fixtures store the maximum-gain split
+All model fixtures use schema 5 and store the maximum-gain split
 selection policy. Tree and forest fit options store `leaf_smoothing_lambda=0.0`.
 
 ## `partition_tree.bin`
